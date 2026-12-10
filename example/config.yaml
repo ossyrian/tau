@@ -23,6 +23,17 @@ packages:
       unzip -q /tmp/terraform.zip -d /usr/local/bin
       rm -f /tmp/terraform.zip
 
+# Browser review of agent-written HTML (slideshows, reports). The agent writes a
+# file, you annotate it in your browser, and the notes go back to the session.
+# See the tau-lavish skill. Remove this package to drop the feature.
+  lavish:
+    check: command -v lavish-axi
+    script: npm install -g lavish-axi
+    env:
+      LAVISH_AXI_PORT: "8409"      # must be in PI_PORTS (default 8400-8409)
+      LAVISH_AXI_NO_OPEN: "1"      # no browser inside the container
+      LAVISH_AXI_TELEMETRY: "off"  # the CLI reports usage to its author by default
+
 # Credentialed commands. The agent types `gh`, `git` or `linear`; the real
 # program runs as another user, with credentials from ~/.tau/secrets/<proxy>.env.
 proxies:

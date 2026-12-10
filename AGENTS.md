@@ -253,6 +253,25 @@ browser event is queued with no poll running. To close every live session, use t
 `live_stop` tool (so you can tell the agent "close the debug sessions") or the
 `/live-stop` command inside pi. See the `tau-live-debug` skill.
 
+## Browser Review of HTML (Lavish, optional)
+
+Requires the `lavish` package in `config.yaml` (see `example/config.yaml`); the
+`lavish-bridge` extension does nothing without `lavish-axi` on `PATH`. The agent writes an
+HTML file (a slideshow, report or plan) and calls `lavish_open`. The user opens the URL,
+annotates elements or text, and presses Send. The extension runs `lavish-axi poll` in the
+background and sends each batch of notes to the session as a `[lavish-bridge]` message.
+`lavish_stop` or `/lavish-stop` ends it; `/lavish-status` lists the watched files. See the
+`tau-lavish` skill.
+
+Lavish serves on `LAVISH_AXI_PORT` (set to 8409 in the example), which must be inside
+`PI_PORTS`; `lavish_open` warns when it is not. It shares the loopback network with every
+profile and has no authentication, so another profile's agent can reach the page. The
+example turns off Lavish's usage telemetry. `lavish-axi share` uploads to a third-party
+site, and the skill tells the agent not to use it.
+
+Tests for the poll loop: `node --test pi-config/agent/extensions/lavish-bridge/core.test.ts`
+(Node 24 runs TypeScript directly; `make test` does not run them).
+
 ## Talking to Other Sessions
 
 Multiple Pi sessions run in the same tmux server.
