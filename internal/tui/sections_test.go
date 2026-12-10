@@ -106,6 +106,18 @@ func TestEnvSearchCoversEveryColumnIncludingAMaskedValue(t *testing.T) {
 	}
 }
 
+func TestEmptyEnvSaysHowToAddAVariableAsTheOtherSectionsDo(t *testing.T) {
+	m := newRoot(t, newFixture(t))
+	open(t, m, "env")
+	if !strings.Contains(screen(m), "no variables. Press n to add one.") {
+		t.Errorf("no hint:\n%s", screen(m))
+	}
+	send(t, m, "n")
+	if !m.sections[m.active].Capturing() {
+		t.Error("n did not start a new variable")
+	}
+}
+
 func TestSkillsShowTheSelectedSkillsMarkdownInAScrollableViewport(t *testing.T) {
 	f := newFixture(t)
 	f.addSkill("big", "# Title\n"+strings.Repeat("line of text\n", 80)+"THE-END\n")

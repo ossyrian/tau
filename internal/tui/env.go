@@ -84,5 +84,8 @@ func (e *envSection) View(w, h int) string {
 	if msg := stateMessage(e.err, e.loaded); msg != "" {
 		return messagePane("env", w, h, e.vars.on(0), msg)
 	}
+	if e.vars.step == varBrowse && e.vars.pick.Total() == 0 {
+		return messagePane("env", w, h, e.vars.on(0), "no variables. Press n to add one.")
+	}
 	return varsPane("env", w, h, e.vars)
 }
