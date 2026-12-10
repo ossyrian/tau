@@ -1,14 +1,17 @@
 package tui
 
 import (
-	bkey "charm.land/bubbles/v2/key"
+	"strings"
 
+	bkey "charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // detail is the lower pane: scrollable text about the selected row. The
-// scrolling, soft wrapping and key handling are bubbles' viewport.
+// scrolling and key handling are bubbles' viewport. The detail wraps the text
+// at spaces itself, because the viewport's soft wrap cuts words in two.
 type detail struct {
 	vp      viewport.Model
 	content string // what the viewport shows now; reset only when it changes
@@ -19,7 +22,6 @@ type detail struct {
 
 func newDetail() *detail {
 	vp := viewport.New()
-	vp.SoftWrap = true
 	// Only keys that scroll vertically. h and l move between the menu and the
 	// main area, and the letters the sections use (d, b, f, u, space) stay theirs.
 	vp.KeyMap = viewport.KeyMap{
@@ -33,10 +35,22 @@ func newDetail() *detail {
 	return &detail{vp: vp}
 }
 
-// SetSize fits the viewport to w×h cells.
+// SetSize fits the viewport to w×h cells. A new width wraps the text again.
 func (d *detail) SetSize(w, h int) {
-	d.vp.SetWidth(w)
 	d.vp.SetHeight(h)
+	if w == d.vp.Width() {
+		return
+	}
+	d.vp.SetWidth(w)
+	y := d.vp.YOffset()
+	d.vp.SetContent(d.wrapped())
+	d.vp.SetYOffset(y)
+}
+
+// wrapped is the text cut into lines that fit the width, at spaces where it
+// can. Tabs become spaces first, so the width counts them.
+func (d *detail) wrapped() string {
+	return ansi.Wrap(strings.ReplaceAll(d.content, "\t", "    "), max(d.vp.Width(), 1), "")
 }
 
 // Set shows text. The scroll position changes only when the text differs from
@@ -47,7 +61,7 @@ func (d *detail) Set(text string) {
 	}
 	d.content = text
 	atBottom := d.vp.AtBottom()
-	d.vp.SetContent(text)
+	d.vp.SetContent(d.wrapped())
 	switch {
 	case !d.follow:
 		d.vp.GotoTop()
