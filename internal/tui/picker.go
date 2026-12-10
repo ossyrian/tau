@@ -187,6 +187,12 @@ func (p *picker) apply(keep string) {
 	p.SetCursor(max(slices.IndexFunc(p.shown, func(r pickerRow) bool { return r.Key == keep }), 0))
 }
 
+// SetColumns replaces the column titles. The rows must hold that many cells.
+func (p *picker) SetColumns(cols []string) {
+	p.cols = cols
+	p.layout()
+}
+
 // SetSize fits the picker to w×h cells.
 func (p *picker) SetSize(w, h int) {
 	p.w, p.h = w, h

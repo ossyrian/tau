@@ -58,8 +58,9 @@ Run `tau -h` for every command. Besides the session commands above:
 
 An effort is the work to do one thing, such as creating a service, across sessions and
 repos. Its log, `~/.tau/efforts/<date>-<name>.jsonl`, holds one event per line. Agents
-log their decisions in it. You log a verdict on a decision, good, bad or neutral, and
-comments on the whole effort. The log is your record for judging the work. To have a
+log their decisions in it. To correct a decision, an agent logs the one that
+supersedes it, and the log shows which decision replaced which. You log a verdict on a
+decision, good, bad or neutral, and comments on the whole effort. The log is your record for judging the work. To have a
 session act on what you wrote, send it feedback.
 
 ```bash

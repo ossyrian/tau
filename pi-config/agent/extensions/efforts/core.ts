@@ -34,7 +34,7 @@ export const TAXONOMY = {
 	envelope: ["id", "ts", "type", "actor"],
 	actors: { agent: ["kind", "session", "session_id"], human: ["kind", "user"] },
 	events: {
-		decided: { actor: "agent", fields: ["phase", "decision", "evidence", "result"] },
+		decided: { actor: "agent", fields: ["phase", "decision", "evidence", "result", "supersedes"] },
 		annotated: { actor: "human", fields: ["event", "verdict", "comment"] },
 		commented: { actor: "human", fields: ["comment"] },
 	},
@@ -153,11 +153,12 @@ export function effortName(file: string): string {
 	return LOG_FILE.exec(file)?.[1] ?? file;
 }
 
-export type EntryInput = { phase: string; decision: string; evidence: string; result: string };
+export type EntryInput = { phase: string; decision: string; evidence: string; result: string; supersedes: string[] };
 
 /** Why entry cannot be logged, or undefined when it can. */
 export function checkEntry(entry: EntryInput): string | undefined {
-	for (const [field, value] of Object.entries(entry)) {
+	const { phase, decision, evidence, result } = entry;
+	for (const [field, value] of Object.entries({ phase, decision, evidence, result })) {
 		if (/[\r\n\t]/.test(value)) return `${field} must be one line.`;
 		if (!value.trim()) return `${field} is empty.`;
 	}
@@ -174,8 +175,11 @@ export function checkEntry(entry: EntryInput): string | undefined {
 export const QUALIFIED =
 	"Evidence must resolve for a session that is not this one, in any repo. Qualify each artifact: a commit as repo@sha, a PR as owner/repo#N, a file as repo:path:line, a run or anything else as its URL, an event of this log as event ID.";
 
-/** Refuses an artifact that only resolves inside this session. */
+/** Refuses an artifact that only resolves inside this session, and a supersession written as evidence. */
 function checkEvidence(evidence: string): string | undefined {
+	if (/\b(supersed|replac)\w*\s+event\b/i.test(evidence)) {
+		return "Name the decisions this one replaces in supersedes, not in evidence. Evidence is the artifact that shows this decision.";
+	}
 	const tokens = evidence.split(/[\s,;()]+/);
 	for (const [i, token] of tokens.entries()) {
 		if (token === "" || token.includes("://") || tokens[i - 1] === "event") continue;
@@ -208,7 +212,147 @@ export function decidedEvent(entry: EntryInput, author: Author, now: Date, id: s
 		decision: entry.decision,
 		evidence: entry.evidence,
 		result: entry.result,
+		supersedes: entry.supersedes,
 	});
+}
+
+/** An event of a log, as far as the extension reads it. */
+export type LogEvent = {
+	id: string;
+	type: string;
+	actor?: { session_id?: string };
+	phase?: string;
+	evidence?: string;
+	supersedes?: string[];
+};
+
+/** A log read for the questions effort_log and the checks ask of it. */
+export type LogView = {
+	byId: Map<string, LogEvent>;
+	/** The id of each decision that no longer holds, to the first decision that superseded it. */
+	supersededBy: Map<string, string>;
+};
+
+/** Reads a log's text. A line that is not an event with an id and a type is skipped. */
+export function viewLog(text: string): LogView {
+	const view: LogView = { byId: new Map(), supersededBy: new Map() };
+	for (const line of text.split("\n")) {
+		let event: LogEvent;
+		try {
+			event = JSON.parse(line);
+		} catch {
+			continue;
+		}
+		if (typeof event?.id !== "string" || typeof event.type !== "string") continue;
+		view.byId.set(event.id, event);
+		if (event.type !== "decided" || !Array.isArray(event.supersedes)) continue;
+		for (const old of event.supersedes) {
+			if (view.byId.get(old)?.type === "decided" && !view.supersededBy.has(old)) view.supersededBy.set(old, event.id);
+		}
+	}
+	return view;
+}
+
+/** The decisions that still hold, in the log's order. */
+export function standingDecisions(view: LogView): LogEvent[] {
+	return [...view.byId.values()].filter((e) => e.type === "decided" && !view.supersededBy.has(e.id));
+}
+
+/**
+ * Why a decision of phase cannot supersede the events ids names, or
+ * undefined. Only a decision of the same phase that still holds can be
+ * superseded, so each workstream has one chain of decisions, and the user's
+ * own events always stand.
+ */
+export function checkSupersedes(ids: readonly string[], phase: string, view: LogView): string | undefined {
+	for (const [i, id] of ids.entries()) {
+		if (ids.indexOf(id) !== i) return `supersedes names event ${id} twice.`;
+		const old = view.byId.get(id);
+		if (!old) return `supersedes names ${id}, which is no event of this log. Copy the decision's full id from the log, such as 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f.`;
+		if (old.type !== "decided") return `event ${id} is ${old.type}, not decided. Only a decision can be superseded; the user's annotations and comments stand.`;
+		const by = view.supersededBy.get(id);
+		if (by) return `event ${id} no longer holds: event ${by} superseded it. Supersede event ${by}, the decision that holds.`;
+		if (old.phase !== phase) return `event ${id} is in phase ${old.phase}. A decision supersedes only decisions of its own phase: log this one in phase ${old.phase}, or leave event ${id} standing.`;
+	}
+	return undefined;
+}
+
+/** A commit evidence cites as repo@sha. */
+export type CitedCommit = { repo: string; sha: string };
+
+/** The commits evidence cites. */
+export function citedCommits(evidence: string): CitedCommit[] {
+	return [...evidence.matchAll(/(?:^|[\s,;(])([\w.-]+(?:\/[\w.-]+)*)@([0-9a-f]{7,40})\b/gi)].map(([, repo, sha]) => ({ repo, sha }));
+}
+
+function git(dir: string, args: string[]): string | undefined {
+	try {
+		return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+	} catch {
+		return undefined;
+	}
+}
+
+/** The names a repo cited as repo@sha may go by when it is the repo at dir: its directory's and its origin's. */
+export function repoNames(dir: string): string[] {
+	const top = git(dir, ["rev-parse", "--show-toplevel"]);
+	if (!top) return [];
+	const origin = git(dir, ["remote", "get-url", "origin"]) ?? "";
+	const fromOrigin = /([^/:]+)\/([^/:]+?)(?:\.git)?$/.exec(origin);
+	return [...new Set([path.basename(top), ...(fromOrigin ? [fromOrigin[2], `${fromOrigin[1]}/${fromOrigin[2]}`] : [])])];
+}
+
+/** Whether a repo cited as repo, such as fabric, o/fabric or github.com/o/fabric, is one of names. */
+function isRepo(repo: string, names: readonly string[]): boolean {
+	const parts = repo.replace(/\.git$/, "").split("/");
+	return names.includes(parts.slice(-2).join("/")) || (parts.length === 1 && names.includes(parts[0]));
+}
+
+/**
+ * What became of a commit of the repo at dir: it stands on a branch, a commit
+ * on a branch reverts it, it is on no branch, or this clone does not have it.
+ */
+export type CommitState = "standing" | "reverted" | "off-branch" | "unknown";
+
+export function commitState(dir: string, sha: string): CommitState {
+	const full = git(dir, ["rev-parse", "--verify", "--quiet", `${sha}^{commit}`]);
+	if (!full) return "unknown";
+	const reverts = git(dir, ["log", "--all", `^${full}`, "--format=%H", "-F", `--grep=This reverts commit ${full}`]);
+	if (reverts === undefined) return "unknown";
+	if (reverts !== "") return "reverted";
+	const branches = git(dir, ["branch", "--all", "--contains", full, "--format=%(refname)"]);
+	if (branches === undefined) return "unknown";
+	return branches === "" ? "off-branch" : "standing";
+}
+
+/** A commit of a decision that holds, and what became of it. */
+export type CitedState = { event: LogEvent; sha: string; state: CommitState };
+
+/** What became of each commit of the repo at dir that a decision that holds cites. */
+export function citedStates(dir: string, decisions: readonly LogEvent[]): CitedState[] {
+	const names = repoNames(dir);
+	if (names.length === 0) return [];
+	return decisions.flatMap((event) =>
+		citedCommits(event.evidence ?? "")
+			.filter((c) => isRepo(c.repo, names))
+			.map((c) => ({ event, sha: c.sha, state: commitState(dir, c.sha) })),
+	);
+}
+
+/** The cited commits that stood in before and no longer stand in after. */
+export function lostCommits(before: readonly CitedState[], after: readonly CitedState[]): CitedState[] {
+	const stood = new Set(before.filter((c) => c.state === "standing").map((c) => `${c.event.id} ${c.sha}`));
+	return after.filter((c) => (c.state === "reverted" || c.state === "off-branch") && stood.has(`${c.event.id} ${c.sha}`));
+}
+
+/** A git command that can revert a commit or take it off every branch. */
+export const REWRITES_HISTORY =
+	/\bgit(\s+(-[Cc]\s+\S+|--?[\w-]+(=\S+)?))*\s+(revert|reset|rebase|filter-branch|filter-repo|commit\b[^;&|]*\s--amend|push\b[^;&|]*(\s-f\b|\s--force)|branch\b[^;&|]*\s-D)\b/;
+
+/** What to tell the agent about a decision whose commit was reverted or is on no branch. */
+export function lostCommitNote(c: Readonly<CitedState>): string {
+	const state = c.state === "reverted" ? "reverted" : "on no branch";
+	return `Commit ${c.sha}, which decision event ${c.event.id} (phase ${c.event.phase}) cites, is ${state}. If that decision no longer holds, or holds on another commit, log the decision that replaces it with event ${c.event.id} in supersedes.`;
 }
 
 /**
@@ -216,19 +360,9 @@ export function decidedEvent(entry: EntryInput, author: Author, now: Date, id: s
  * named as "event ID", with its full id, so a grep for the id finds the event
  * and every line that names it.
  */
-export function checkEventRefs(evidence: string, log: string): string | undefined {
-	const ids = new Set(
-		log.split("\n").flatMap((line) => {
-			try {
-				const id = (JSON.parse(line) as { id?: unknown }).id;
-				return typeof id === "string" ? [id] : [];
-			} catch {
-				return [];
-			}
-		}),
-	);
+export function checkEventRefs(evidence: string, view: LogView): string | undefined {
 	for (const [, ref] of evidence.matchAll(/\bevent\s+([^\s,;()]*)/g)) {
-		if (!ids.has(ref)) return `event ${ref} names no event of this log. Copy the event's full id from the log, such as event 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f.`;
+		if (!view.byId.has(ref)) return `event ${ref} names no event of this log. Copy the event's full id from the log, such as event 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f.`;
 	}
 	return undefined;
 }

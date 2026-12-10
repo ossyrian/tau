@@ -101,9 +101,9 @@ type expansion struct {
 
 func newEfforts(prof *tau.Profile) *effortsSection {
 	return &effortsSection{
-		prof:   prof,
-		list:   newPicker("PROFILE", "NAME", "CREATED", "EVENTS", "LAST EVENT", "SESSIONS"),
-		log:    newPicker(append([]string{" "}, effort.Columns...)...),
+		prof:     prof,
+		list:     newPicker("PROFILE", "NAME", "CREATED", "EVENTS", "LAST EVENT", "SESSIONS"),
+		log:      newPicker(append([]string{" "}, effort.Columns...)...),
 		target:   newPicker("SESSION"),
 		verdicts: newVerdicts(),
 		marked:   map[string]bool{},
@@ -254,13 +254,14 @@ func (s *effortsSection) syncLog() {
 
 func (s *effortsSection) fillLog() {
 	log := s.logs[s.shown]
+	s.log.SetColumns(append([]string{" "}, log.Columns()...))
 	rows := make([]pickerRow, 0, len(log.Events)+len(log.Bad))
 	for _, e := range log.Events {
 		mark := " "
 		if s.marked[e.ID] {
 			mark = "●"
 		}
-		cells := e.Cells(time.Local)
+		cells := log.Cells(e, time.Local)
 		rows = append(rows, pickerRow{Key: e.ID, Cells: append([]string{mark}, cells...), Search: strings.Join(cells, " ")})
 	}
 	for _, n := range log.Bad {
@@ -682,8 +683,11 @@ func (s *effortsSection) dialog(w int) (dialog, bool) {
 	case effortNote:
 		return text(fmt.Sprintf("feedback on %s, %s", s.shown, eventsText(s.markedEvents())))
 	case effortVerdict:
-		what := ansi.Truncate(s.annotating.Cells(time.Local)[5], dialogInner(w), "…")
-		return dialog{title: "annotate " + event, body: theme.Dim.Render(what) + "\n\n" + menu(s.verdicts, w), keys: s.Keys()}, true
+		what := theme.Dim.Render(ansi.Truncate(s.annotating.Cells(time.Local)[5], dialogInner(w), "…"))
+		if by, ok := s.logs[s.shown].SupersededBy(s.annotating.ID); ok {
+			what += "\n" + theme.Err.Render("no longer holds: event "+effort.Short(by)+" superseded it")
+		}
+		return dialog{title: "annotate " + event, body: what + "\n\n" + menu(s.verdicts, w), keys: s.Keys()}, true
 	case effortAnnotate:
 		return text(effort.VerdictText(s.verdict) + " on " + event)
 	case effortComment:

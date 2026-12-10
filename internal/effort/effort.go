@@ -66,6 +66,56 @@ type Log struct {
 	Effort
 	Events []Event
 	Bad    []int
+	// supersededBy maps the id of each decision that no longer holds to the
+	// first decision that superseded it.
+	supersededBy map[string]string
+}
+
+// SupersededBy is the id of the decision that superseded the event id
+// names, if one did.
+func (l Log) SupersededBy(id string) (string, bool) {
+	by, ok := l.supersededBy[id]
+	return by, ok
+}
+
+// Columns are the titles of Cells: Columns, and SUPERSEDED BY when a
+// decision of the log supersedes another.
+func (l Log) Columns() []string {
+	if len(l.supersededBy) == 0 {
+		return slices.Clone(Columns)
+	}
+	return append(slices.Clone(Columns), "SUPERSEDED BY")
+}
+
+// Cells are e's columns, as Columns names them. SUPERSEDED BY is the decision
+// that replaced e, which no longer holds.
+func (l Log) Cells(e Event, loc *time.Location) []string {
+	if len(l.supersededBy) == 0 {
+		return e.Cells(loc)
+	}
+	by, ok := l.SupersededBy(e.ID)
+	if !ok {
+		return append(e.Cells(loc), "")
+	}
+	return append(e.Cells(loc), Short(by))
+}
+
+// linkSupersessions fills supersededBy. Only a decision supersedes, and only
+// an earlier decision of the log; the first to name one wins.
+func (l *Log) linkSupersessions() {
+	l.supersededBy = map[string]string{}
+	decided := map[string]bool{}
+	for _, e := range l.Events {
+		if e.Type != Decided {
+			continue
+		}
+		for _, id := range e.Supersedes {
+			if _, done := l.supersededBy[id]; decided[id] && !done {
+				l.supersededBy[id] = e.ID
+			}
+		}
+		decided[e.ID] = true
+	}
 }
 
 // Find returns the event that ref names: its id, or a prefix of at least
@@ -437,6 +487,7 @@ func read(e Effort) (Log, error) {
 		}
 		log.Events = append(log.Events, event)
 	}
+	log.linkSupersessions()
 	return log, sc.Err()
 }
 

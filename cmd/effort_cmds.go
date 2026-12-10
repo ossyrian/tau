@@ -46,13 +46,14 @@ func (a *App) effortsCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		cols := make([]render.Column, len(effort.Columns))
-		for i, c := range effort.Columns {
+		titles := log.Columns()
+		cols := make([]render.Column, len(titles))
+		for i, c := range titles {
 			cols[i] = render.Column{Title: c}
 		}
 		rows := make([][]string, len(log.Events))
 		for i, e := range log.Events {
-			rows[i] = e.Cells(time.Local)
+			rows[i] = log.Cells(e, time.Local)
 		}
 		a.out().Table(cols, rows)
 		for _, n := range log.Bad {
@@ -123,6 +124,13 @@ func (a *App) effortsCmd() *cobra.Command {
 				return err
 			}
 			a.out().Done("annotated", "event "+effort.Short(e.Event), effort.VerdictText(e.Verdict)+", as event "+effort.Short(e.ID))
+			log, err := a.p.Efforts.Read(args[0])
+			if err != nil {
+				return err
+			}
+			if by, ok := log.SupersededBy(e.Event); ok {
+				a.note("event %s no longer holds: event %s superseded it", effort.Short(e.Event), effort.Short(by))
+			}
 			return nil
 		},
 	}

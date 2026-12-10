@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -271,5 +272,33 @@ func TestEffortsMigrateTypesAnOldLog(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `"type":"decided"`) {
 		t.Errorf("log %s", data)
+	}
+}
+
+func TestEffortsShowAndAnnotateSayWhichDecisionSupersededAnother(t *testing.T) {
+	h := newHarness(t, "", "")
+	path := newEffort(t, h)
+	h.env["USER"] = "reuben"
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(`{"id":"33333333-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"2026-12-10T10:00:00Z","type":"decided","actor":{"kind":"agent","session":"main","session_id":"a1"},"phase":"infra","decision":"two regions","evidence":"o/svc@ce4efb1cd7","result":"applied","supersedes":["11111111-0b4d-4c1a-9e2f-7a6b5c4d3e2f"]}` + "\n")
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.app.Run([]string{"efforts", "show", "svc"}); code != 0 {
+		t.Fatalf("show: %s", h.err)
+	}
+	for _, want := range []string{"SUPERSEDED BY", "33333333"} {
+		if !strings.Contains(h.out.String(), want) {
+			t.Errorf("show lacks %q:\n%s", want, h.out)
+		}
+	}
+	if code := h.app.Run([]string{"efforts", "annotate", "svc", "1111", "bad"}); code != 0 {
+		t.Fatalf("annotate: %s", h.err)
+	}
+	if !strings.Contains(h.err.String(), "event 11111111 no longer holds: event 33333333 superseded it") {
+		t.Errorf("annotating a superseded decision does not say so:\n%s", h.err)
 	}
 }

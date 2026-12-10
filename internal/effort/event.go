@@ -44,7 +44,7 @@ var (
 	envelope    = []string{"id", "ts", "type", "actor"}
 	actorFields = map[string][]string{Agent: {"kind", "session", "session_id"}, Human: {"kind", "user"}}
 	eventSpecs  = map[string]eventSpec{
-		Decided:   {Agent, []string{"phase", "decision", "evidence", "result"}},
+		Decided:   {Agent, []string{"phase", "decision", "evidence", "result", "supersedes"}},
 		Annotated: {Human, []string{"event", "verdict", "comment"}},
 		Commented: {Human, []string{"comment"}},
 	}
@@ -57,8 +57,12 @@ type Event struct {
 	TS    time.Time
 	Type  string
 	Actor Actor
-	// Phase, Decision, Evidence and Result belong to a decided event.
+	// Phase, Decision, Evidence, Result and Supersedes belong to a decided
+	// event.
 	Phase, Decision, Evidence, Result string
+	// Supersedes are the ids of the decisions a decided event replaces. They
+	// no longer hold.
+	Supersedes []string
 	// Event is the id of the event an annotation is about.
 	Event string
 	// Verdict is an annotation's Good, Bad or Neutral.
@@ -116,7 +120,11 @@ func (e Event) fields() []field {
 	out := []field{{"id", e.ID}, {"ts", e.TS}, {"type", e.Type}, {"actor", e.Actor.fields()}}
 	switch e.Type {
 	case Decided:
-		return append(out, field{"phase", e.Phase}, field{"decision", e.Decision}, field{"evidence", e.Evidence}, field{"result", e.Result})
+		supersedes := e.Supersedes
+		if supersedes == nil {
+			supersedes = []string{}
+		}
+		return append(out, field{"phase", e.Phase}, field{"decision", e.Decision}, field{"evidence", e.Evidence}, field{"result", e.Result}, field{"supersedes", supersedes})
 	case Annotated:
 		var verdict any
 		if e.Verdict != Neutral {
@@ -184,6 +192,11 @@ func (e Event) check() error {
 		if e.Phase == "" || e.Decision == "" || e.Evidence == "" || e.Result == "" {
 			return errors.New("a decided event needs a phase, a decision, evidence and a result")
 		}
+		for i, id := range e.Supersedes {
+			if id == "" || id == e.ID || slices.Contains(e.Supersedes[:i], id) {
+				return fmt.Errorf("supersedes %q: an id of another event, once", id)
+			}
+		}
 	case Annotated:
 		if e.Event == "" {
 			return errors.New("an annotation needs the event it is about")
@@ -216,6 +229,10 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 	if !ok {
 		return fmt.Errorf("no event type %q", out.Type)
 	}
+	if _, ok := raw["supersedes"]; out.Type == Decided && !ok {
+		// A decided event from before supersedes existed replaces nothing.
+		raw["supersedes"] = json.RawMessage("[]")
+	}
 	if err := exactKeys(raw, append(slices.Clone(envelope), spec.Fields...)); err != nil {
 		return err
 	}
@@ -238,6 +255,14 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 		}
 		if err := json.Unmarshal(msg, dst); err != nil {
 			return err
+		}
+	}
+	if out.Type == Decided {
+		if string(raw["supersedes"]) == "null" {
+			return errors.New("supersedes is null, not a list")
+		}
+		if err := json.Unmarshal(raw["supersedes"], &out.Supersedes); err != nil {
+			return fmt.Errorf("supersedes: %w", err)
 		}
 	}
 	if err := json.Unmarshal(raw["ts"], &out.TS); err != nil {
@@ -273,12 +298,14 @@ func exactKeys(raw map[string]json.RawMessage, want []string) error {
 	return nil
 }
 
-// Columns are the titles of Cells, in order.
+// Columns are the titles of Event.Cells, in order. Log.Columns adds
+// SUPERSEDED BY to a log that holds a supersession.
 var Columns = []string{"ID", "TIME", "BY", "TYPE", "PHASE", "WHAT", "EVIDENCE", "RESULT"}
 
-// Cells are an event's columns, with escape sequences, control characters
-// and line breaks removed. The time is in loc. An annotation's WHAT is its
-// verdict and comment, and its EVIDENCE is the event it is about.
+// Cells are an event's columns up to RESULT, with escape sequences, control
+// characters and line breaks removed. The time is in loc. An annotation's
+// WHAT is its verdict and comment, and its EVIDENCE is the event it is about.
+// Log.Cells adds SUPERSEDED BY, which needs the rest of the log.
 func (e Event) Cells(loc *time.Location) []string {
 	cells := []string{Short(e.ID), e.TS.In(loc).Format("01-02 15:04"), clean(e.Actor.Name()), e.Type}
 	switch e.Type {

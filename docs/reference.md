@@ -188,12 +188,12 @@ A human's `user` is `$USER` on the host.
 
 | Type | Actor | Fields |
 |---|---|---|
-| `decided` | agent | `phase`: the workstream, a lowercase word or hyphenated words. `decision`: what was chosen or done, at most 160 characters. `evidence`: the artifact that shows it, qualified: `repo@sha`, `owner/repo#N`, `repo:path:line`, a URL, or `event ID` with the full id of an event of the log. `result`: the outcome, at most 80 characters |
+| `decided` | agent | `phase`: the workstream, a lowercase word or hyphenated words. `decision`: what was chosen or done, at most 160 characters. `evidence`: the artifact that shows it, qualified: `repo@sha`, `owner/repo#N`, `repo:path:line`, a URL, or `event ID` with the full id of an event of the log. `result`: the outcome, at most 80 characters. `supersedes`: the full ids of the decisions it replaces, `[]` when none. A decision that another supersedes no longer holds |
 | `annotated` | human | `event`: the id of the event it is about. `verdict`: `"good"`, `"bad"`, or `null` for neutral. `comment`: may be `""`, except on a neutral annotation |
 | `commented` | human | `comment`: a remark on the effort as a whole |
 
 ```json
-{"id":"3f9c2a1e-…","ts":"…","type":"decided","actor":{"kind":"agent","session":"main","session_id":"01a2…"},"phase":"restack","decision":"…","evidence":"o/fabric@ce4efb1cd7","result":"pushed"}
+{"id":"3f9c2a1e-…","ts":"…","type":"decided","actor":{"kind":"agent","session":"main","session_id":"01a2…"},"phase":"restack","decision":"…","evidence":"o/fabric@ce4efb1cd7","result":"pushed","supersedes":[]}
 {"id":"b81d07c4-…","ts":"…","type":"annotated","actor":{"kind":"human","user":"reuben"},"event":"3f9c2a1e-…","verdict":"bad","comment":""}
 ```
 
@@ -202,7 +202,8 @@ in the feedback tau sends an agent, is its full id, so a `grep` for an id finds 
 event and every line that names it. `tau efforts show` and the terminal UI show the
 first 8 characters of an id, and tau's commands take any prefix of at least 4
 characters that names only one event.
-A line that is not a fully formed event shows as one that is not an event.
+A line that is not a fully formed event shows as one that is not an event. A `decided`
+event written before `supersedes` existed reads as one that supersedes none.
 `tau efforts migrate NAME` rewrites a log from before events had types, once: each
 decision becomes a `decided` event with a new id, `line N` in its evidence becomes
 `event ID`, and the start lines go. Every event names the session that wrote it, so a
@@ -245,13 +246,27 @@ What enforces the rules:
   events. It checks each against the limits above, and refuses evidence that resolves
   only inside the session: a SHA or `#N` with no repo, a path on the machine, or a
   relative path with no repo. It refuses `event ID` when ID is not the full id of an
-  event of the log. It stamps `id`, `ts` and `actor`. Only tau writes
+  event of the log. It refuses a `supersedes` id that is not a decision of the log, a
+  decision that another already superseded (supersede the one that holds), or a
+  decision of another phase. It refuses evidence that says it supersedes or replaces
+  an event: that goes in `supersedes`. It stamps `id`, `ts` and `actor`. Only tau writes
   `annotated` and `commented` events, from `tau efforts annotate`, `tau efforts
   comment` and the terminal UI. Each writer appends an event as one line in one write,
   so two writers never mix their lines. A `tool_call` guard blocks `write`, `edit`
   and `bash` commands that would change a log.
+- **Lost commits.** Before a `git` command that can revert a commit or take it off
+  every branch (`revert`, `reset`, `rebase`, `commit --amend`, `push --force`,
+  `branch -D`), the extension notes the commits of the repo in the agent's working
+  directory that decisions which still hold cite as `repo@sha`. When the command
+  reverts one, or leaves it on no branch, the command's result tells the agent which
+  decision cites it and to supersede that decision if it no longer holds. Before the
+  agent hands back, it hears once more of each such decision that still holds, and of
+  each of its own decisions whose commit a later commit reverts.
 - **Showing.** `tau efforts show` and the terminal UI strip escape sequences and
-  control characters from what an agent wrote before they draw it.
+  control characters from what an agent wrote before they draw it. When a decision of
+  the log supersedes another, they add a `SUPERSEDED BY` column with the id of the
+  decision that replaced each one. Annotating a decision that no longer holds says
+  which decision superseded it. The verdict stays in the log.
 
 The sessions of one profile are one OS user. An agent that sets out to subvert another
 session of its profile, for example by typing into it with `tmux send-keys`, can make

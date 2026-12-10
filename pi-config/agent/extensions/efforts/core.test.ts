@@ -2,11 +2,35 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
-import { assignedLog, chainFor, checkEntry, effortName, findLog, guardBash, guardPath, checkEventRefs, decidedEvent, LogReminder, parseIdentity, resolveLog, TAXONOMY, writeChoice } from "./core.ts";
+import {
+	assignedLog,
+	chainFor,
+	checkEntry,
+	checkEventRefs,
+	checkSupersedes,
+	citedCommits,
+	citedStates,
+	commitState,
+	decidedEvent,
+	effortName,
+	findLog,
+	guardBash,
+	guardPath,
+	LogReminder,
+	lostCommits,
+	parseIdentity,
+	resolveLog,
+	REWRITES_HISTORY,
+	standingDecisions,
+	TAXONOMY,
+	viewLog,
+	writeChoice,
+} from "./core.ts";
 
 const HOME = "/home/pi";
-const entry = { phase: "infra", decision: "one region", evidence: "svc:infra/main.tf:4", result: "applied" };
+const entry = { phase: "infra", decision: "one region", evidence: "svc:infra/main.tf:4", result: "applied", supersedes: [] as string[] };
 const at = new Date("2026-12-10T09:00:00Z");
 
 describe("chainFor", () => {
@@ -106,7 +130,8 @@ describe("checkEntry", () => {
 		{ name: "a PR with its repo", change: { evidence: "humanitylabs/fabric#3810" }, error: undefined },
 		{ name: "a URL", change: { evidence: "https://github.com/o/svc/actions/runs/9" }, error: undefined },
 		{ name: "a host path", change: { evidence: "github.com/o/svc" }, error: undefined },
-		{ name: "an event of the log it supersedes", change: { evidence: "supersedes event 3f9c2a1e" }, error: undefined },
+		{ name: "a supersession written as evidence", change: { evidence: "supersedes event 3f9c2a1e" }, error: /in supersedes, not in evidence/ },
+		{ name: "a replacement written as evidence", change: { evidence: "fabric@ce4efb1cd7, replaces event 3f9c2a1e" }, error: /in supersedes/ },
 		{ name: "an event by its full id", change: { evidence: "event 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f" }, error: undefined },
 		{ name: "several qualified artifacts", change: { evidence: "fabric@01389422fc, fabric:tools/ctx.py:40" }, error: undefined },
 		{ name: "a bare commit", change: { evidence: "ce4efb1cd7" }, error: /ce4efb1cd7.*repo@sha/ },
@@ -149,10 +174,9 @@ describe("decidedEvent", () => {
 });
 
 describe("checkEventRefs", () => {
-	const log = ["3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f", "3f9d0000-0b4d-4c1a-9e2f-7a6b5c4d3e2f"].map((id) => JSON.stringify({ id, type: "decided", actor: {} })).join("\n") + "\nnot json\n";
+	const log = viewLog(["3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f", "3f9d0000-0b4d-4c1a-9e2f-7a6b5c4d3e2f"].map((id) => JSON.stringify({ id, type: "decided", actor: {} })).join("\n") + "\nnot json\n");
 	const rows: { evidence: string; error: RegExp | undefined }[] = [
 		{ evidence: "fabric@ce4efb1cd7", error: undefined },
-		{ evidence: "supersedes event 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f", error: undefined },
 		{ evidence: "event 3f9d0000-0b4d-4c1a-9e2f-7a6b5c4d3e2f, fabric@ce4efb1", error: undefined },
 		{ evidence: "event deadbeef-0b4d-4c1a-9e2f-7a6b5c4d3e2f", error: /deadbeef.* names no event/ },
 		{ evidence: "event 3f9c2a1e", error: /3f9c2a1e names no event.*full id/ },
@@ -165,6 +189,105 @@ describe("checkEventRefs", () => {
 			assert.match(got ?? "", error);
 		});
 	}
+});
+
+/** A log of decided events and annotations, one per line, with ids a, b, c… */
+function logOf(...events: Record<string, unknown>[]): string {
+	return events.map((e) => JSON.stringify({ type: "decided", actor: { kind: "agent", session_id: "s1" }, phase: "infra", supersedes: [], ...e })).join("\n") + "\n";
+}
+
+describe("viewLog", () => {
+	it("links each decision to the first that superseded it", () => {
+		const view = viewLog(logOf({ id: "a" }, { id: "b", supersedes: ["a"] }, { id: "c", supersedes: ["a"] }));
+		assert.deepEqual([...view.supersededBy], [["a", "b"]]);
+		assert.deepEqual(standingDecisions(view).map((e) => e.id), ["b", "c"]);
+	});
+	it("lets only a decision supersede, and only an earlier decision", () => {
+		const view = viewLog(logOf({ id: "a", supersedes: ["b"] }, { id: "b" }, { id: "n", type: "annotated", event: "b", supersedes: ["b"] }));
+		assert.equal(view.supersededBy.size, 0);
+	});
+	it("reads a decision from before supersedes as replacing none", () => {
+		const view = viewLog(JSON.stringify({ id: "a", type: "decided", phase: "infra" }) + "\nnot json\n");
+		assert.deepEqual(standingDecisions(view).map((e) => e.id), ["a"]);
+	});
+});
+
+describe("checkSupersedes", () => {
+	const view = viewLog(logOf({ id: "a" }, { id: "b", supersedes: ["a"] }, { id: "d", phase: "api" }, { id: "n", type: "annotated", event: "b" }));
+	const rows: { name: string; ids: string[]; error: RegExp | undefined }[] = [
+		{ name: "none", ids: [], error: undefined },
+		{ name: "a decision of the phase that holds", ids: ["b"], error: undefined },
+		{ name: "an id the log does not hold", ids: ["z"], error: /z, which is no event of this log/ },
+		{ name: "an id twice", ids: ["b", "b"], error: /b twice/ },
+		{ name: "the user's annotation", ids: ["n"], error: /n is annotated, not decided/ },
+		{ name: "a decision already superseded", ids: ["a"], error: /event a no longer holds: event b superseded it. Supersede event b/ },
+		{ name: "a decision of another phase", ids: ["d"], error: /event d is in phase api/ },
+	];
+	for (const { name, ids, error } of rows) {
+		it(`${error ? "refuses" : "takes"} ${name}`, () => {
+			const got = checkSupersedes(ids, "infra", view);
+			if (!error) return assert.equal(got, undefined);
+			assert.match(got ?? "", error);
+		});
+	}
+});
+
+describe("citedCommits", () => {
+	it("finds each repo@sha", () =>
+		assert.deepEqual(citedCommits("fabric@ce4efb1, o/svc@01389422fc (github.com/o/x@abcdef0) svc:main.tf:4 me@example.com"), [
+			{ repo: "fabric", sha: "ce4efb1" },
+			{ repo: "o/svc", sha: "01389422fc" },
+			{ repo: "github.com/o/x", sha: "abcdef0" },
+		]));
+});
+
+describe("REWRITES_HISTORY", () => {
+	const rows: { command: string; rewrites: boolean }[] = [
+		{ command: "git revert --no-edit abc1234", rewrites: true },
+		{ command: "git reset --hard HEAD~1", rewrites: true },
+		{ command: "git -C svc rebase -i main", rewrites: true },
+		{ command: "git commit --amend --no-edit", rewrites: true },
+		{ command: "git push --force-with-lease origin x", rewrites: true },
+		{ command: "git push -f", rewrites: true },
+		{ command: "git branch -D topic", rewrites: true },
+		{ command: "git commit -m 'reset the cache'", rewrites: false },
+		{ command: "git push origin main", rewrites: false },
+		{ command: "git log --oneline && echo revert", rewrites: false },
+		{ command: "git fetch --prune", rewrites: false },
+	];
+	for (const { command, rewrites } of rows) it(`${rewrites ? "matches" : "skips"} ${command}`, () => assert.equal(REWRITES_HISTORY.test(command), rewrites));
+});
+
+describe("what became of a cited commit", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "svc-"));
+	const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+	git("init", "-q", "-b", "main");
+	git("remote", "add", "origin", "https://github.com/o/svc.git");
+	const commit = (msg: string) => {
+		fs.writeFileSync(path.join(dir, msg), msg);
+		git("add", msg);
+		git("commit", "-q", "-m", msg);
+		return git("rev-parse", "--short=10", "HEAD");
+	};
+	const base = commit("base");
+	const kept = commit("kept");
+	const reverted = commit("revert-me");
+	const dropped = commit("drop-me");
+	const decision = (id: string, sha: string, repo = "o/svc") => ({ id, type: "decided", phase: "infra", evidence: `${repo}@${sha}` });
+	const decisions = [decision("k", kept), decision("r", reverted, "svc"), decision("d", dropped, "github.com/o/svc"), decision("x", kept, "other")];
+	const before = citedStates(dir, decisions);
+	git("reset", "-q", "--hard", reverted);
+	git("revert", "--no-edit", reverted);
+	const after = citedStates(dir, decisions);
+
+	it("stands on a branch", () => assert.equal(commitState(dir, base), "standing"));
+	it("is reverted", () => assert.equal(commitState(dir, reverted), "reverted"));
+	it("is on no branch once reset away", () => assert.equal(commitState(dir, dropped), "off-branch"));
+	it("is unknown to a clone without it", () => assert.equal(commitState(dir, "deadbeef00"), "unknown"));
+	it("reads only commits of the repo at dir, by its directory or origin name", () =>
+		assert.deepEqual(before.map((c) => `${c.event.id} ${c.state}`), ["k standing", "r standing", "d standing"]));
+	it("names the commits a command reverted or dropped", () => assert.deepEqual(lostCommits(before, after).map((c) => `${c.event.id} ${c.state}`), ["r reverted", "d off-branch"]));
+	it("reads nothing outside a repo", () => assert.deepEqual(citedStates(os.tmpdir(), decisions), []));
 });
 
 describe("guards", () => {

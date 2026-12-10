@@ -265,12 +265,19 @@ func TestMatchesRankExistingEffortsByFuzzyMatch(t *testing.T) {
 }
 
 // decidedLine is a decided event, as a line of a log, whose id starts with
-// prefix.
-func decidedLine(prefix, ts, decision string) string {
-	return `{"id":"` + prefix + `-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"` + ts + `","type":"decided",` +
+// prefix, that supersedes the decisions whose ids start with supersedes.
+func decidedLine(prefix, ts, decision string, supersedes ...string) string {
+	ids := make([]string, len(supersedes))
+	for i, p := range supersedes {
+		ids[i] = `"` + fullID(p) + `"`
+	}
+	return `{"id":"` + fullID(prefix) + `","ts":"` + ts + `","type":"decided",` +
 		`"actor":{"kind":"agent","session":"main","session_id":"a1"},"phase":"frame","decision":"` + decision +
-		`","evidence":"fabric@3a9f1c2","result":"ok"}`
+		`","evidence":"fabric@3a9f1c2","result":"ok","supersedes":[` + strings.Join(ids, ",") + `]}`
 }
+
+// fullID is the id of a test event whose id starts with prefix.
+func fullID(prefix string) string { return prefix + "-0b4d-4c1a-9e2f-7a6b5c4d3e2f" }
 
 func TestReadKeepsEventsAndPointsAtLinesThatAreNot(t *testing.T) {
 	s := newStore(t)
@@ -301,6 +308,13 @@ func TestAnEventIsReadOnlyWhenFullyFormed(t *testing.T) {
 		ok         bool
 	}{
 		{"a decision", decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), true},
+		{"a decision that supersedes two", decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x", "bbbb2222", "cccc3333"), true},
+		{"a decision from before supersedes", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `,"supersedes":[]`, "", 1), true},
+		{"a decision that supersedes null", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `[]`, "null", 1), false},
+		{"a decision that supersedes a string", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `[]`, `"bbbb2222"`, 1), false},
+		{"a decision that supersedes one twice", decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x", "bbbb2222", "bbbb2222"), false},
+		{"a decision that supersedes itself", decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x", "aaaa1111"), false},
+		{"an annotation with supersedes", strings.Replace(annotation, `"comment":""`, `"comment":"","supersedes":[]`, 1), false},
 		{"a bad annotation with no comment", annotation, true},
 		{"a neutral annotation with a comment", strings.Replace(strings.Replace(annotation, `"bad"`, "null", 1), `"comment":""`, `"comment":"see the diff"`, 1), true},
 		{"a comment", `{"id":"dddd4444-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"2026-12-10T10:00:00Z","type":"commented","actor":{"kind":"human","user":"reuben"},"comment":"ship it"}`, true},
@@ -338,6 +352,61 @@ func TestAnEventWritesBackAsItWasRead(t *testing.T) {
 	}
 }
 
+func TestADecisionFromBeforeSupersedesWritesBackWithNone(t *testing.T) {
+	line := decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x")
+	var e Event
+	if err := json.Unmarshal([]byte(strings.Replace(line, `,"supersedes":[]`, "", 1)), &e); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := json.Marshal(e); err != nil || string(out) != line {
+		t.Errorf("wrote back %s, %v; want %s", out, err, line)
+	}
+}
+
+func TestALogLinksEachDecisionToTheOneThatSupersededIt(t *testing.T) {
+	s := newStore(t)
+	e, _ := s.New("svc")
+	appendLines(t, e.Path,
+		decidedLine("aaaa1111", "2026-12-10T09:00:00Z", "one region"),
+		decidedLine("bbbb2222", "2026-12-10T09:10:00Z", "two regions", "aaaa1111"),
+		decidedLine("cccc3333", "2026-12-10T09:20:00Z", "three regions", "aaaa1111", "ffff9999"),
+		`{"id":"dddd4444-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"2026-12-10T10:00:00Z","type":"annotated","actor":{"kind":"human","user":"reuben"},"event":"`+fullID("bbbb2222")+`","verdict":"bad","comment":""}`,
+		decidedLine("eeee5555", "2026-12-10T10:10:00Z", "no, one region", "dddd4444"),
+	)
+	log, err := s.Read("svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"aaaa1111": "bbbb2222"}
+	for _, prefix := range []string{"aaaa1111", "bbbb2222", "cccc3333", "dddd4444", "eeee5555"} {
+		by, ok := log.SupersededBy(fullID(prefix))
+		if wantBy, wantOK := want[prefix]; ok != wantOK || (ok && by != fullID(wantBy)) {
+			t.Errorf("%s superseded by %q, %v; want %q: the first decision to name an earlier decision supersedes it, and an annotation cannot be superseded", prefix, by, ok, wantBy)
+		}
+	}
+	if got := log.Columns(); got[len(got)-1] != "SUPERSEDED BY" {
+		t.Errorf("columns %v end without SUPERSEDED BY", got)
+	}
+	for i, want := range []string{"bbbb2222", "", "", "", ""} {
+		if c := log.Cells(log.Events[i], time.UTC); c[len(c)-1] != want {
+			t.Errorf("event %d superseded by %q, want %q", i, c[len(c)-1], want)
+		}
+	}
+}
+
+func TestALogWithNoSupersessionHasNoSupersededByColumn(t *testing.T) {
+	s := newStore(t)
+	e, _ := s.New("svc")
+	appendLines(t, e.Path, decidedLine("aaaa1111", "2026-12-10T09:00:00Z", "one region"))
+	log, err := s.Read("svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := log.Columns(); !slices.Equal(got, Columns) || len(log.Cells(log.Events[0], time.UTC)) != len(Columns) {
+		t.Errorf("columns %v, want %v", got, Columns)
+	}
+}
+
 // TestTheTaxonomyMatchesTheExtensions checks that this package reads and
 // writes the events that core.ts defines.
 func TestTheTaxonomyMatchesTheExtensions(t *testing.T) {
@@ -346,7 +415,7 @@ func TestTheTaxonomyMatchesTheExtensions(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := `const m = await import(require("node:url").pathToFileURL(process.argv[1]));
-		const decided = m.decidedEvent({ phase: "infra", decision: "one region", evidence: "svc:main.tf:4", result: "applied" }, { session: "main", sessionId: "a1" }, new Date("2026-12-10T09:00:00.125Z"));
+		const decided = m.decidedEvent({ phase: "infra", decision: "one region", evidence: "svc:main.tf:4", result: "applied", supersedes: ["3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f"] }, { session: "main", sessionId: "a1" }, new Date("2026-12-10T09:00:00.125Z"));
 		console.log(JSON.stringify({ taxonomy: m.TAXONOMY, decided }))`
 	out, err := exec.Command("node", "--input-type=commonjs", "-e", "(async () => { "+script+" })()", core).Output()
 	if err != nil {

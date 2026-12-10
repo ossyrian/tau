@@ -325,3 +325,25 @@ func TestAAnnotatesTheEventUnderTheCursorFromAMenuAndCCommentsOnTheEffort(t *tes
 		t.Errorf("the log gained\n%s\nwant\n%s\nA cancelled neutral annotation writes nothing.", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestASupersededDecisionSaysSoInTheLogAndWhenAnnotated(t *testing.T) {
+	f := newFixture(t)
+	path := f.addEffort()
+	line := strings.Replace(decided("44444444", "2026-12-10T11:00:00Z", "main", "two regions", "o/svc@ce4efb1cd7"), `}`+"\n", `,"supersedes":["11111111-0b4d-4c1a-9e2f-7a6b5c4d3e2f"]}`+"\n", 1)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, line...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newRoot(t, f)
+	open(t, m, "efforts")
+	if miss := onScreen(m, "SUPERS", "ok      444444…"); len(miss) > 0 {
+		t.Errorf("the log lacks %q:\n%s", miss, screen(m))
+	}
+	send(t, m, "tab", "a")
+	if miss := onScreen(m, "annotate event 11111111", "no longer holds: event 44444444 superseded it"); len(miss) > 0 {
+		t.Errorf("the verdict menu lacks %q:\n%s", miss, screen(m))
+	}
+}
