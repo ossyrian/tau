@@ -8,6 +8,8 @@ work in progress. Its security model is not hardened yet.
 Tau is a Go binary with a CLI, `tau`, and a terminal UI, `tau -i`. It needs Docker with
 BuildKit, Go to build it, and rsync for workspaces.
 
+![tau -i: start a session, ask the agent, detach, and ask again from the terminal UI](docs/demo.gif)
+
 ## Quick start
 
 ```bash
