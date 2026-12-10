@@ -482,19 +482,16 @@ func cleanText(s string) string {
 const ContainerDir = "~/efforts"
 
 // Feedback is the message that gives an agent the user's one-time note on
-// some events of a log. It names the events and the log rather than copying
-// them: the log is the source of truth, and the agent reads it there.
+// some events of a log. It names the events by their full ids, and the log,
+// rather than copying them: the log is the source of truth, and the agent
+// greps it for the ids.
 func Feedback(e Effort, ids []string, note string) string {
-	short := make([]string, len(ids))
-	for i, id := range ids {
-		short[i] = Short(id)
-	}
 	noun := "event"
 	if len(ids) > 1 {
 		noun = "events"
 	}
 	return fmt.Sprintf("Feedback on effort %s, %s %s of %s/%s: %s",
-		e.Name, noun, strings.Join(short, ", "), ContainerDir, e.File, clean(note))
+		e.Name, noun, strings.Join(ids, ", "), ContainerDir, e.File, clean(note))
 }
 
 // clean keeps a cell to one line of printable text.

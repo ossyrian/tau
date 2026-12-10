@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { assignedLog, chainFor, checkEntry, effortName, findLog, guardBash, guardPath, checkEventRefs, decidedEvent, readLog, LogReminder, parseIdentity, resolveLog, shortId, TAXONOMY, writeChoice } from "./core.ts";
+import { assignedLog, chainFor, checkEntry, effortName, findLog, guardBash, guardPath, checkEventRefs, decidedEvent, LogReminder, parseIdentity, resolveLog, TAXONOMY, writeChoice } from "./core.ts";
 
 const HOME = "/home/pi";
 const entry = { phase: "infra", decision: "one region", evidence: "svc:infra/main.tf:4", result: "applied" };
@@ -146,20 +146,17 @@ describe("decidedEvent", () => {
 		assert.match(a, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 		assert.notEqual(a, b);
 	});
-	it("names an event by its first 8 characters", () => assert.equal(shortId("3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f"), "3f9c2a1e"));
 });
 
 describe("checkEventRefs", () => {
 	const log = ["3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f", "3f9d0000-0b4d-4c1a-9e2f-7a6b5c4d3e2f"].map((id) => JSON.stringify({ id, type: "decided", actor: {} })).join("\n") + "\nnot json\n";
 	const rows: { evidence: string; error: RegExp | undefined }[] = [
 		{ evidence: "fabric@ce4efb1cd7", error: undefined },
-		{ evidence: "supersedes event 3f9c2a1e", error: undefined },
+		{ evidence: "supersedes event 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f", error: undefined },
 		{ evidence: "event 3f9d0000-0b4d-4c1a-9e2f-7a6b5c4d3e2f, fabric@ce4efb1", error: undefined },
-		{ evidence: "event 3f9c (supersedes)", error: undefined },
-		{ evidence: "event deadbeef", error: /deadbeef names no event/ },
-		{ evidence: "event 3f9", error: /3f9 names no event/ },
-		{ evidence: "event 3f9", error: /at least its first 8/ },
-		{ evidence: "event 3f9c2a1e, event 7", error: /event 7 names no event/ },
+		{ evidence: "event deadbeef-0b4d-4c1a-9e2f-7a6b5c4d3e2f", error: /deadbeef.* names no event/ },
+		{ evidence: "event 3f9c2a1e", error: /3f9c2a1e names no event.*full id/ },
+		{ evidence: "event 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f, event 7", error: /event 7 names no event/ },
 	];
 	for (const { evidence, error } of rows) {
 		it(`${error ? "refuses" : "takes"} ${evidence}`, () => {
@@ -168,45 +165,6 @@ describe("checkEventRefs", () => {
 			assert.match(got ?? "", error);
 		});
 	}
-	it("refuses a prefix that names two events", () => {
-		const two = ["3f9caaaa", "3f9cbbbb"].map((id) => JSON.stringify({ id, type: "decided", actor: {} })).join("\n");
-		assert.match(checkEventRefs("event 3f9c", two) ?? "", /names 2 events/);
-	});
-});
-
-describe("readLog", () => {
-	const agent = (session: string) => ({ kind: "agent", session, session_id: "x" });
-	const human = { kind: "human", user: "reuben" };
-	const d = (id: string, session: string, decision: string) => ({ id, ts: "2026-12-10T09:00:00.000Z", type: "decided", actor: agent(session), phase: "code", decision, evidence: "o/r#1", result: "ok" });
-	const log = [
-		d("aaaa1111-x", "main", "one region"),
-		d("bbbb2222-x", "sa-1", "new repo"),
-		{ id: "cccc3333-x", ts: "2026-12-10T10:00:00.000Z", type: "annotated", actor: human, event: "aaaa1111-x", verdict: "bad", comment: "" },
-		{ id: "dddd4444-x", ts: "2026-12-10T10:01:00.000Z", type: "commented", actor: human, comment: "ship it" },
-		{ id: "eeee5555-x", ts: "2026-12-10T10:02:00.000Z", type: "annotated", actor: human, event: "bbbb2222-x", verdict: null, comment: "why?" },
-	]
-		.map((e) => JSON.stringify(e))
-		.concat(["not json", JSON.stringify({ ts: "old", decision: "untyped" })])
-		.join("\n");
-	const body = (filter: Parameters<typeof readLog>[1]) => readLog(log, filter).split("\n").slice(1);
-	it("puts each annotation under its event, and counts the events", () => {
-		const out = readLog(log, {});
-		assert.match(out, /^5 events in the log; 3 shown\./);
-		assert.deepEqual(body({}), [
-			"aaaa1111 2026-12-10 09:00 decided by main [code]: one region | evidence: o/r#1 | result: ok",
-			"  cccc3333 2026-12-10 10:00 bad from reuben on aaaa1111",
-			"bbbb2222 2026-12-10 09:00 decided by sa-1 [code]: new repo | evidence: o/r#1 | result: ok",
-			"  eeee5555 2026-12-10 10:02 neutral from reuben on bbbb2222: why?",
-			"dddd4444 2026-12-10 10:01 comment from reuben on the effort: ship it",
-		]);
-	});
-	it("gives a session's decisions and the annotations on them", () => assert.deepEqual(body({ session: "sa-1" }).map((l) => l.trim().slice(0, 8)), ["bbbb2222", "eeee5555"]));
-	it("gives only annotations, each with its event", () => assert.deepEqual(body({ type: "annotated" }).map((l) => l.trim().slice(0, 8)), ["aaaa1111", "cccc3333", "bbbb2222", "eeee5555"]));
-	it("gives one event and the annotations on it", () => assert.deepEqual(body({ about: "aaaa" }).map((l) => l.trim().slice(0, 8)), ["aaaa1111", "cccc3333"]));
-	it("gives what came after an event, with the older event an annotation is about", () =>
-		assert.deepEqual(body({ since: "cccc3333" }).map((l) => l.trim().slice(0, 8)), ["dddd4444", "bbbb2222", "eeee5555"]));
-	it("gives the last N", () => assert.deepEqual(body({ last: 1 }).map((l) => l.trim().slice(0, 8)), ["dddd4444"]));
-	it("refuses an id that names no event", () => assert.throws(() => readLog(log, { about: "ffff" }), /ffff names no event/));
 });
 
 describe("guards", () => {

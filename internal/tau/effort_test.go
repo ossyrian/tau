@@ -196,7 +196,7 @@ func TestFeedbackGoesToTheSessionTyped(t *testing.T) {
 			sent = strings.Join(c, " ")
 		}
 	}
-	if !strings.Contains(sent, "Feedback on effort svc, event 22222222 of ~/efforts/") || !strings.HasSuffix(sent, "Enter") {
+	if !strings.Contains(sent, "Feedback on effort svc, event 22222222-0b4d-4c1a-9e2f-7a6b5c4d3e2f of ~/efforts/") || !strings.HasSuffix(sent, "Enter") {
 		t.Errorf("sent %q", sent)
 	}
 }
@@ -216,7 +216,7 @@ func TestFeedbackToNoSessionStartsOneWithItAsThePrompt(t *testing.T) {
 			created = c[len(c)-1]
 		}
 	}
-	if !strings.Contains(created, "pi -- 'Feedback on effort svc, events 11111111, 22222222 of ") {
+	if !strings.Contains(created, "pi -- 'Feedback on effort svc, events 11111111-0b4d-4c1a-9e2f-7a6b5c4d3e2f, 22222222-0b4d-4c1a-9e2f-7a6b5c4d3e2f of ") {
 		t.Errorf("new session runs %q", created)
 	}
 }

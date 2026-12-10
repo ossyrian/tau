@@ -209,7 +209,7 @@ func TestEffortsFeedbackSendsTheNoteToTheSession(t *testing.T) {
 			sent = strings.Join(c, " ")
 		}
 	}
-	if !strings.Contains(sent, "events 11111111, 22222222 of ~/efforts/") || !strings.Contains(sent, ": use the template") {
+	if !strings.Contains(sent, "events 11111111-0b4d-4c1a-9e2f-7a6b5c4d3e2f, 22222222-0b4d-4c1a-9e2f-7a6b5c4d3e2f of ~/efforts/") || !strings.Contains(sent, ": use the template") {
 		t.Errorf("sent %q", sent)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {

@@ -213,104 +213,25 @@ export function decidedEvent(entry: EntryInput, author: Author, now: Date, id: s
 
 /**
  * Why evidence names an event that is not in log, or undefined. An event is
- * named as "event ID", where ID is its id or a prefix of at least 4
- * characters that only its id starts with.
+ * named as "event ID", with its full id, so a grep for the id finds the event
+ * and every line that names it.
  */
 export function checkEventRefs(evidence: string, log: string): string | undefined {
-	const events = parseEvents(log);
+	const ids = new Set(
+		log.split("\n").flatMap((line) => {
+			try {
+				const id = (JSON.parse(line) as { id?: unknown }).id;
+				return typeof id === "string" ? [id] : [];
+			} catch {
+				return [];
+			}
+		}),
+	);
 	for (const [, ref] of evidence.matchAll(/\bevent\s+([^\s,;()]*)/g)) {
-		const found = findEvent(events, ref);
-		if (typeof found === "string") return found;
+		if (!ids.has(ref)) return `event ${ref} names no event of this log. Copy the event's full id from the log, such as event 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f.`;
 	}
 	return undefined;
 }
-
-/** The event ref names, or why it names none. */
-function findEvent(events: LogEvent[], ref: string): LogEvent | string {
-	const found = ref.length >= 4 ? events.filter((e) => e.id.startsWith(ref)) : [];
-	if (found.length === 1) return found[0];
-	const why = found.length > 1 ? `names ${found.length} events; give more of the id` : "names no event of this log";
-	return `event ${ref} ${why}. Read the log with effort_read and give the event's id, or at least its first 8 characters.`;
-}
-
-type LogEvent = {
-	id: string;
-	ts: string;
-	type: string;
-	actor: { kind: string; session?: string; user?: string };
-	phase?: string;
-	decision?: string;
-	evidence?: string;
-	result?: string;
-	event?: string;
-	verdict?: string | null;
-	comment?: string;
-};
-
-/** The lines of log that are typed events. */
-function parseEvents(log: string): LogEvent[] {
-	return log.split("\n").flatMap((line) => {
-		try {
-			const e = JSON.parse(line) as Partial<LogEvent>;
-			return typeof e.id === "string" && typeof e.type === "string" && e.actor ? [e as LogEvent] : [];
-		} catch {
-			return [];
-		}
-	});
-}
-
-export type ReadFilter = { type?: string; session?: string; about?: string; since?: string; last?: number };
-
-/**
- * The events of log that filter picks, as text for an agent. Each event is
- * one line. An annotation goes under the event it is about, indented, and
- * that event is shown with it even when the filter does not pick it. It
- * throws when about or since names no single event.
- */
-export function readLog(log: string, filter: ReadFilter): string {
-	const events = parseEvents(log);
-	const byId = new Map(events.map((e) => [e.id, e]));
-	const ref = (r: string | undefined) => (r === undefined ? undefined : findEvent(events, r));
-	const about = ref(filter.about);
-	const since = ref(filter.since);
-	for (const r of [about, since]) if (typeof r === "string") throw new Error(r);
-	const sinceAt = since ? events.indexOf(since as LogEvent) : -1;
-	const target = (e: LogEvent) => (e.type === "annotated" && e.event ? byId.get(e.event) : undefined);
-	const picked = (e: LogEvent, i: number) =>
-		i > sinceAt &&
-		(!filter.type || e.type === filter.type) &&
-		(!filter.session || (target(e) ?? e).actor.session === filter.session) &&
-		(!about || e.id === (about as LogEvent).id || e.event === (about as LogEvent).id);
-	const groups = new Map<string, { head: LogEvent; notes: LogEvent[] }>();
-	events.forEach((e, i) => {
-		if (!picked(e, i)) return;
-		const head = target(e) ?? e;
-		const group = groups.get(head.id) ?? { head, notes: [] };
-		groups.set(head.id, group);
-		if (head !== e) group.notes.push(e);
-	});
-	const shown = [...groups.values()].slice(filter.last ? -filter.last : 0);
-	const lines = shown.flatMap(({ head, notes }) => [eventLine(head), ...notes.map((n) => "  " + eventLine(n))]);
-	const header = `${events.length} events in the log; ${shown.length} shown.`;
-	return [header, ...lines].join("\n");
-}
-
-function eventLine(e: LogEvent): string {
-	const at = `${shortId(e.id)} ${e.ts.slice(0, 16).replace("T", " ")}`;
-	const who = e.actor.session ?? e.actor.user ?? "unknown";
-	switch (e.type) {
-		case "decided":
-			return `${at} decided by ${who} [${e.phase}]: ${e.decision} | evidence: ${e.evidence} | result: ${e.result}`;
-		case "annotated":
-			return `${at} ${e.verdict ?? "neutral"} from ${who} on ${shortId(e.event ?? "")}${e.comment ? `: ${e.comment}` : ""}`;
-		case "commented":
-			return `${at} comment from ${who} on the effort: ${e.comment}`;
-	}
-	return `${at} ${e.type} by ${who}`;
-}
-
-/** How tau and the reader name an event: the first 8 characters of its id. */
-export const shortId = (id: string) => id.slice(0, 8);
 
 const APPEND_ONLY = "Effort logs are append-only and written only through effort_log, which stamps the time and session.";
 

@@ -465,7 +465,7 @@ func TestMigrateTypesTheOldLinesOnce(t *testing.T) {
 	if first.Actor != (Actor{Kind: Agent, Session: "replay", SessionID: "01a2"}) || first.Decision != "rebase" || !first.TS.Equal(time.Date(2026, 12, 10, 9, 48, 1, 125e6, time.UTC)) {
 		t.Errorf("first %+v", first)
 	}
-	if second.Evidence != "event "+Short(first.ID)+", fabric@0138942" {
+	if second.Evidence != "event "+first.ID+", fabric@0138942" {
 		t.Errorf("line 1 became %q", second.Evidence)
 	}
 	again, err := s.Migrate("svc")
@@ -553,11 +553,11 @@ comment: |-
 func TestFeedbackNamesTheEventsAndTheLogTheAgentCanRead(t *testing.T) {
 	e := Effort{Name: "svc", File: "2026-12-10-svc.jsonl"}
 	got := Feedback(e, []string{"3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f", "b81d07c4-0b4d-4c1a-9e2f-7a6b5c4d3e2f"}, "wrong region:\nuse eu-west-1")
-	want := "Feedback on effort svc, events 3f9c2a1e, b81d07c4 of ~/efforts/2026-12-10-svc.jsonl: wrong region: use eu-west-1"
+	want := "Feedback on effort svc, events 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f, b81d07c4-0b4d-4c1a-9e2f-7a6b5c4d3e2f of ~/efforts/2026-12-10-svc.jsonl: wrong region: use eu-west-1"
 	if got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
-	if got := Feedback(e, []string{"3f9c2a1e-0b4d"}, "no"); !strings.Contains(got, "event 3f9c2a1e of") {
+	if got := Feedback(e, []string{"3f9c2a1e-0b4d"}, "no"); !strings.Contains(got, "event 3f9c2a1e-0b4d of") {
 		t.Errorf("one event: %q", got)
 	}
 }

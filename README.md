@@ -87,12 +87,13 @@ changing the choice. A session started from one that works on an effort, such as
 subagent, works on it too, however it was started. Turning a session off turns off the
 sessions started from it. The session's Pi footer shows its effort, and `tau list` and
 the terminal UI show each session's effort, or `—` for none. Agents read the log with
-the `effort_read` tool and append to it with `effort_log`. Both refuse when no effort applies, and agents cannot
-edit or delete an event. `--effort` with a name that
+`cat`, `grep` or `jq`, and append to it with the `effort_log` tool. The tool refuses
+when no effort applies, and agents cannot edit or delete an event. `--effort` with a name that
 matches no effort offers the efforts like it, or a new one. Feedback goes to one
 session, or to a new session when you leave out `--to`. Tau does not write feedback to
-the log. You add to the log with annotations and comments. An event is named by its
-id, or by any prefix of at least 4 characters that names only it. Killing a session ends its effort, and a new session of the same name starts
+the log. You add to the log with annotations and comments. You name an event by
+its id, or by any prefix of at least 4 characters that names only it. Agents and the
+messages tau sends them use the full id. Killing a session ends its effort, and a new session of the same name starts
 on none. Recreating or stopping the container ends every session's effort. After 20
 model calls with changes and no log line, the agent gets a reminder. It tells the
 agent to log any decision the log lacks, and not to log a routine step.

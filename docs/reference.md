@@ -188,7 +188,7 @@ A human's `user` is `$USER` on the host.
 
 | Type | Actor | Fields |
 |---|---|---|
-| `decided` | agent | `phase`: the workstream, a lowercase word or hyphenated words. `decision`: what was chosen or done, at most 160 characters. `evidence`: the artifact that shows it, qualified: `repo@sha`, `owner/repo#N`, `repo:path:line`, a URL, or `event ID` of the log. `result`: the outcome, at most 80 characters |
+| `decided` | agent | `phase`: the workstream, a lowercase word or hyphenated words. `decision`: what was chosen or done, at most 160 characters. `evidence`: the artifact that shows it, qualified: `repo@sha`, `owner/repo#N`, `repo:path:line`, a URL, or `event ID` with the full id of an event of the log. `result`: the outcome, at most 80 characters |
 | `annotated` | human | `event`: the id of the event it is about. `verdict`: `"good"`, `"bad"`, or `null` for neutral. `comment`: may be `""`, except on a neutral annotation |
 | `commented` | human | `comment`: a remark on the effort as a whole |
 
@@ -197,8 +197,11 @@ A human's `user` is `$USER` on the host.
 {"id":"b81d07c4-…","ts":"…","type":"annotated","actor":{"kind":"human","user":"reuben"},"event":"3f9c2a1e-…","verdict":"bad","comment":""}
 ```
 
-Nothing edits an event once it is written. Tau shows an event's id by its first 8
-characters, and takes any prefix of at least 4 characters that names only one event.
+Nothing edits an event once it is written. Every reference to an event in the log, and
+in the feedback tau sends an agent, is its full id, so a `grep` for an id finds the
+event and every line that names it. `tau efforts show` and the terminal UI show the
+first 8 characters of an id, and tau's commands take any prefix of at least 4
+characters that names only one event.
 A line that is not a fully formed event shows as one that is not an event.
 `tau efforts migrate NAME` rewrites a log from before events had types, once: each
 decision becomes a `decided` event with a new id, `line N` in its evidence becomes
@@ -238,17 +241,12 @@ What enforces the rules:
 - **Writing.** The `efforts` extension's `effort_log` tool writes only `decided`
   events. It checks each against the limits above, and refuses evidence that resolves
   only inside the session: a SHA or `#N` with no repo, a path on the machine, or a
-  relative path with no repo. It refuses `event ID` when ID names no event of the log,
-  or names more than one. It stamps `id`, `ts` and `actor`. Only tau writes
+  relative path with no repo. It refuses `event ID` when ID is not the full id of an
+  event of the log. It stamps `id`, `ts` and `actor`. Only tau writes
   `annotated` and `commented` events, from `tau efforts annotate`, `tau efforts
   comment` and the terminal UI. Each writer appends an event as one line in one write,
   so two writers never mix their lines. A `tool_call` guard blocks `write`, `edit`
   and `bash` commands that would change a log.
-- **Reading.** The `effort_read` tool gives the agent the log one event per line, with
-  each annotation indented under the event it is about. Its optional filters are
-  `type`, `session` (that session's decisions and the annotations on them), `about`
-  (one event and its annotations), `since` (the events after one) and `last` (the
-  last N). Agents can also read the file with `cat` or `jq`.
 - **Showing.** `tau efforts show` and the terminal UI strip escape sequences and
   control characters from what an agent wrote before they draw it.
 
@@ -257,8 +255,8 @@ session of its profile, for example by typing into it with `tmux send-keys`, can
 that session work for it. No check inside the container can stop that. The boundary
 the kernel enforces is the profile: give work that must stay apart its own profile.
 
-The system prompt names the agent's effort and tells it to read the log with
-`effort_read` and record decisions with `effort_log`. The `effort_log` description and
+The system prompt names the agent's effort and the log's path, and tells it to read the
+log and record decisions with `effort_log`. The `effort_log` description and
 the reminder say when to log. The `tau-efforts` skill says how to treat what you wrote
 in the log. The Pi footer shows the effort as the `effort` status, and a
 custom footer reads that status from `footerData`. `tau efforts feedback`, and `f` in

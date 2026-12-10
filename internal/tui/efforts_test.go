@@ -105,7 +105,7 @@ func TestMarkedEventsGetFeedbackSentToTheChosenSession(t *testing.T) {
 	}
 	send(t, m, "j", "enter")
 	sent := f.sent()
-	if len(sent) != 2 || !strings.Contains(sent[0], "Feedback on effort svc, events 11111111, 33333333 of ~/efforts/") || !strings.Contains(sent[0], "wrong region") || !strings.Contains(sent[1], "Enter") {
+	if len(sent) != 2 || !strings.Contains(sent[0], "Feedback on effort svc, events 11111111-0b4d-4c1a-9e2f-7a6b5c4d3e2f, 33333333-0b4d-4c1a-9e2f-7a6b5c4d3e2f of ~/efforts/") || !strings.Contains(sent[0], "wrong region") || !strings.Contains(sent[1], "Enter") {
 		t.Errorf("sent %v", sent)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -127,7 +127,7 @@ func TestFeedbackWithNoMarkGoesOnTheEventUnderTheCursorToANewSession(t *testing.
 			created = c[len(c)-1]
 		}
 	}
-	if !strings.Contains(created, "Feedback on effort svc, event 22222222 of") {
+	if !strings.Contains(created, "Feedback on effort svc, event 22222222-0b4d-4c1a-9e2f-7a6b5c4d3e2f of") {
 		t.Errorf("new session runs %q", created)
 	}
 }

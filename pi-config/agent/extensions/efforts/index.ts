@@ -35,9 +35,6 @@ import {
 	resolveLog,
 	checkEventRefs,
 	decidedEvent,
-	type ReadFilter,
-	readLog,
-	shortId,
 	stateDir,
 	tmuxIdentity,
 	writeChoice,
@@ -141,7 +138,7 @@ export default function (pi: ExtensionAPI) {
 		return {
 			systemPrompt:
 				event.systemPrompt +
-				`\n\n# Effort\n\nThe user assigned this session to the effort \`${effortName(file)}\`. Its log is the effort's single source of truth. Read it with effort_read before you act on the effort, and record each decision with effort_log. The tau-efforts skill says how to treat what the user wrote in the log.\n`,
+				`\n\n# Effort\n\nThe user assigned this session to the effort \`${effortName(file)}\`. Its log, ~/efforts/${file}, is the effort's single source of truth. Read it before you act on the effort, and record each decision with effort_log.\n`,
 		};
 	});
 
@@ -172,38 +169,6 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerTool({
-		name: "effort_read",
-		label: "Read the effort log",
-		description:
-			"Read the log of the effort the user assigned to this session, one event per line, oldest first. " +
-			"Agents write `decided` events with effort_log. The user writes `good`, `bad` and `neutral` annotations on one event, shown indented under that event, and comments on the whole effort. " +
-			"An event is named by the first 8 characters of its id; cite one in evidence as event ID. With no filter, the tool returns the whole log. Filters combine.",
-		parameters: Type.Object({
-			type: Type.Optional(Type.Union([Type.Literal("decided"), Type.Literal("annotated"), Type.Literal("commented")], { description: "Only events of this type. annotated shows each annotation under the event it is about." })),
-			session: Type.Optional(Type.String({ description: "Only the decisions of this tmux session, and the annotations on them." })),
-			about: Type.Optional(Type.String({ description: "An event id: that event and the annotations on it." })),
-			since: Type.Optional(Type.String({ description: "An event id: only the events written after it." })),
-			last: Type.Optional(Type.Number({ description: "Only the last N events, each with its annotations." })),
-		}),
-		async execute(_id: string, params: ReadFilter) {
-			const file = currentLog();
-			if (!file) return reply(NO_EFFORT, true);
-			const logPath = path.join(effortsDir(HOME), file);
-			let log: string;
-			try {
-				log = fs.readFileSync(logPath, "utf8");
-			} catch (e) {
-				return reply(`Cannot read ${logPath}: ${(e as Error).message}`, true);
-			}
-			try {
-				return reply(readLog(log, params));
-			} catch (e) {
-				return reply((e as Error).message, true);
-			}
-		},
-	});
-
-	pi.registerTool({
 		name: "effort_log",
 		label: "Log an effort decision",
 		description:
@@ -215,7 +180,7 @@ export default function (pi: ExtensionAPI) {
 			decision: Type.String({ description: "What was chosen or done, one line, at most 160 characters." }),
 			evidence: Type.String({
 				description:
-					"The artifact that shows it, qualified so another session in another repo can open it: repo@sha, owner/repo#N, repo:path:line, a URL, or event ID of this log. Never a bare SHA or #N, a path on this machine, or prose.",
+					"The artifact that shows it, qualified so another session in another repo can open it: repo@sha, owner/repo#N, repo:path:line, a URL, or event ID with the full id of an event of this log. Never a bare SHA or #N, a path on this machine, or prose.",
 			}),
 			result: Type.String({ description: "The outcome, at most 80 characters: tests green, reverted, open." }),
 		}),
@@ -240,7 +205,7 @@ export default function (pi: ExtensionAPI) {
 			} catch (e) {
 				return reply(`Cannot write ${logPath}: ${(e as Error).message}`, true);
 			}
-			return reply(`Logged to ${effortName(file)} as event ${shortId(JSON.parse(event).id)}.`);
+			return reply(`Logged to ${effortName(file)} as event ${JSON.parse(event).id}.`);
 		},
 	});
 }

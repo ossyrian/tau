@@ -166,7 +166,7 @@ func fromLegacy(old legacy, ids map[int]string) (Event, error) {
 	evidence := legacyLineRef.ReplaceAllStringFunc(old.Evidence, func(ref string) string {
 		n, _ := strconv.Atoi(legacyLineRef.FindStringSubmatch(ref)[1])
 		if id, ok := ids[n]; ok {
-			return "event " + Short(id)
+			return "event " + id
 		}
 		return ref
 	})
