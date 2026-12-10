@@ -238,7 +238,8 @@ What enforces the rules:
 - **Writing.** The `efforts` extension's `effort_log` tool writes only `decided`
   events. It checks each against the limits above, and refuses evidence that resolves
   only inside the session: a SHA or `#N` with no repo, a path on the machine, or a
-  relative path with no repo. It stamps `id`, `ts` and `actor`. Only tau writes
+  relative path with no repo. It refuses `event ID` when ID names no event of the log,
+  or names more than one. It stamps `id`, `ts` and `actor`. Only tau writes
   `annotated` and `commented` events, from `tau efforts annotate`, `tau efforts
   comment` and the terminal UI. Each writer appends an event as one line in one write,
   so two writers never mix their lines. A `tool_call` guard blocks `write`, `edit`

@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { assignedLog, chainFor, checkEntry, effortName, findLog, guardBash, guardPath, decidedEvent, LogReminder, parseIdentity, resolveLog, shortId, TAXONOMY, writeChoice } from "./core.ts";
+import { assignedLog, chainFor, checkEntry, effortName, findLog, guardBash, guardPath, checkEventRefs, decidedEvent, LogReminder, parseIdentity, resolveLog, shortId, TAXONOMY, writeChoice } from "./core.ts";
 
 const HOME = "/home/pi";
 const entry = { phase: "infra", decision: "one region", evidence: "svc:infra/main.tf:4", result: "applied" };
@@ -147,6 +147,31 @@ describe("decidedEvent", () => {
 		assert.notEqual(a, b);
 	});
 	it("names an event by its first 8 characters", () => assert.equal(shortId("3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f"), "3f9c2a1e"));
+});
+
+describe("checkEventRefs", () => {
+	const log = ["3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f", "3f9d0000-0b4d-4c1a-9e2f-7a6b5c4d3e2f"].map((id) => JSON.stringify({ id })).join("\n") + "\nnot json\n";
+	const rows: { evidence: string; error: RegExp | undefined }[] = [
+		{ evidence: "fabric@ce4efb1cd7", error: undefined },
+		{ evidence: "supersedes event 3f9c2a1e", error: undefined },
+		{ evidence: "event 3f9d0000-0b4d-4c1a-9e2f-7a6b5c4d3e2f, fabric@ce4efb1", error: undefined },
+		{ evidence: "event 3f9c (supersedes)", error: undefined },
+		{ evidence: "event deadbeef", error: /deadbeef names no event/ },
+		{ evidence: "event 3f9", error: /3f9 names no event/ },
+		{ evidence: "event 3f9", error: /at least its first 8/ },
+		{ evidence: "event 3f9c2a1e, event 7", error: /event 7 names no event/ },
+	];
+	for (const { evidence, error } of rows) {
+		it(`${error ? "refuses" : "takes"} ${evidence}`, () => {
+			const got = checkEventRefs(evidence, log);
+			if (!error) return assert.equal(got, undefined);
+			assert.match(got ?? "", error);
+		});
+	}
+	it("refuses a prefix that names two events", () => {
+		const two = JSON.stringify({ id: "3f9caaaa" }) + "\n" + JSON.stringify({ id: "3f9cbbbb" });
+		assert.match(checkEventRefs("event 3f9c", two) ?? "", /names 2 events/);
+	});
 });
 
 describe("guards", () => {

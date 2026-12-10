@@ -33,6 +33,7 @@ import {
 	LogReminder,
 	REMIND_EVERY,
 	resolveLog,
+	checkEventRefs,
 	decidedEvent,
 	shortId,
 	stateDir,
@@ -190,6 +191,14 @@ export default function (pi: ExtensionAPI) {
 			const problem = checkEntry(params);
 			if (problem) return reply(problem, true);
 			const logPath = path.join(effortsDir(HOME), file);
+			let log: string;
+			try {
+				log = fs.readFileSync(logPath, "utf8");
+			} catch (e) {
+				return reply(`Cannot read ${logPath}: ${(e as Error).message}`, true);
+			}
+			const badRef = checkEventRefs(params.evidence, log);
+			if (badRef) return reply(badRef, true);
 			const session = tmuxIdentity()?.name ?? own?.name ?? "unknown";
 			const event = decidedEvent(params, { session, sessionId: ctx.sessionManager.getSessionId() }, new Date());
 			try {

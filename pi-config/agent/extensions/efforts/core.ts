@@ -211,6 +211,29 @@ export function decidedEvent(entry: EntryInput, author: Author, now: Date, id: s
 	});
 }
 
+/**
+ * Why evidence names an event that is not in log, or undefined. An event is
+ * named as "event ID", where ID is its id or a prefix of at least 4
+ * characters that only its id starts with.
+ */
+export function checkEventRefs(evidence: string, log: string): string | undefined {
+	const ids = log.split("\n").flatMap((line) => {
+		try {
+			const id = (JSON.parse(line) as { id?: unknown }).id;
+			return typeof id === "string" ? [id] : [];
+		} catch {
+			return [];
+		}
+	});
+	for (const [, ref] of evidence.matchAll(/\bevent\s+([^\s,;()]*)/g)) {
+		const found = ref.length >= 4 ? ids.filter((id) => id.startsWith(ref)) : [];
+		if (found.length === 1) continue;
+		const why = found.length > 1 ? `names ${found.length} events; give more of the id` : "names no event of this log";
+		return `event ${ref} ${why}. Read the log and give the event's id, or at least its first 8 characters.`;
+	}
+	return undefined;
+}
+
 /** How tau and the reader name an event: the first 8 characters of its id. */
 export const shortId = (id: string) => id.slice(0, 8);
 
