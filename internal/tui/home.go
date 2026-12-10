@@ -9,18 +9,18 @@ import (
 	"charm.land/bubbles/v2/table"
 	tea "charm.land/bubbletea/v2"
 	"github.com/ossyrian/tau/internal/build"
-	"github.com/ossyrian/tau/internal/core"
+	"github.com/ossyrian/tau/internal/tau"
 	"github.com/ossyrian/tau/internal/theme"
 )
 
 // home is a single pane: what needs attention, one row per fact.
 type home struct {
 	focus
-	api    API
-	status core.Status
+	prof   *tau.Profile
+	status tau.Status
 }
 
-func newHome(api API) *home { return &home{api: api} }
+func newHome(prof *tau.Profile) *home { return &home{prof: prof} }
 
 func (h *home) Name() string    { return "home" }
 func (h *home) Enter() tea.Cmd  { return nil }
@@ -34,18 +34,18 @@ func (h *home) Keys() []bkey.Binding {
 func (h *home) Update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case statusMsg:
-		h.status = core.Status(msg)
+		h.status = tau.Status(msg)
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "s":
-			return run("starting", func() (string, error) { return outcomeNotice(h.api.Start()) })
+			return run("starting", func() (string, error) { return outcomeNotice(h.prof.Tau.Start()) })
 		case "x":
 			return confirm("Stop the container? Running sessions are lost.", func() tea.Cmd {
-				return run("stopping", func() (string, error) { return outcomeNotice(h.api.Stop()) })
+				return run("stopping", func() (string, error) { return outcomeNotice(h.prof.Tau.Stop()) })
 			})
 		case "r":
 			return confirm("Restart the container? Running sessions are lost.", func() tea.Cmd {
-				return run("restarting", func() (string, error) { return outcomeNotice(h.api.Restart()) })
+				return run("restarting", func() (string, error) { return outcomeNotice(h.prof.Tau.Restart()) })
 			})
 		}
 	}

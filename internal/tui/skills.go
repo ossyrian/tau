@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/ossyrian/tau/internal/skills"
+	"github.com/ossyrian/tau/internal/tau"
 )
 
 // skillsMode is what the text input is for, while it has the keyboard.
@@ -32,7 +33,7 @@ type skillsLoadedMsg struct {
 // skillsSection is two panes: the skills as a table, and the selected skill's
 // SKILL.md below it. The "p" key swaps the table for the skill paths.
 type skillsSection struct {
-	api     API
+	prof    *tau.Profile
 	profile string
 
 	all    []skills.Skill
@@ -49,9 +50,9 @@ type skillsSection struct {
 	rename string // the path being renamed
 }
 
-func newSkills(api API) section {
+func newSkills(prof *tau.Profile) section {
 	return &skillsSection{
-		api:     api,
+		prof:    prof,
 		list:    newMaster(true, "PROFILE", "NAME", "STATE", "PATH"),
 		pathTab: newMaster(false, "PROFILE", "PATH", "STATE", "SKILLS"),
 		input:   newInput("", 50),
@@ -90,14 +91,14 @@ func (s *skillsSection) Keys() []bkey.Binding {
 }
 
 func (s *skillsSection) Enter() tea.Cmd {
-	api := s.api
+	prof := s.prof
 	return func() tea.Msg {
-		profile := api.Status().Profile
-		l, err := api.Skills()
+		profile := prof.Name
+		l, err := prof.Skills.List()
 		if err != nil {
 			return skillsLoadedMsg{profile: profile, err: err}
 		}
-		p, err := api.SkillPaths()
+		p, err := prof.Skills.Paths()
 		return skillsLoadedMsg{profile: profile, skills: l, paths: p, err: err}
 	}
 }
@@ -182,7 +183,7 @@ func (s *skillsSection) browse(msg tea.KeyPressMsg) tea.Cmd {
 		return s.edit()
 	case "r":
 		return confirm("Restart the container to apply skill changes? Running sessions are lost.", func() tea.Cmd {
-			return run("restarting", func() (string, error) { return outcomeNotice(s.api.Restart()) })
+			return run("restarting", func() (string, error) { return outcomeNotice(s.prof.Tau.Restart()) })
 		})
 	}
 	return s.list.Update(msg)
@@ -215,12 +216,12 @@ func (s *skillsSection) toggle() tea.Cmd {
 	}
 	if k.Active {
 		return run("deactivating "+k.Name, func() (string, error) {
-			_, err := s.api.DeactivateSkill(skillRef(k))
+			_, err := s.prof.Skills.Deactivate(skillRef(k))
 			return "deactivated " + k.Name + " (restart to apply)", err
 		})
 	}
 	return run("activating "+k.Name, func() (string, error) {
-		_, err := s.api.ActivateSkill(skillRef(k))
+		_, err := s.prof.Skills.Activate(skillRef(k))
 		return "activated " + k.Name + " (restart to apply)", err
 	})
 }
@@ -257,7 +258,7 @@ func (s *skillsSection) browsePaths(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return confirm(fmt.Sprintf("Remove %s from the skill paths? The directory stays.", p.Path), func() tea.Cmd {
 			return run("removing path", func() (string, error) {
-				return "removed " + p.Path, s.api.RemoveSkillPath(p.Path)
+				return "removed " + p.Path, s.prof.Skills.RemovePath(p.Path)
 			})
 		})
 	}
@@ -281,11 +282,11 @@ func (s *skillsSection) editing(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		case mode == modeRenamePath:
 			return run("renaming path", func() (string, error) {
-				return "renamed to " + path + " (restart to apply)", s.api.RenameSkillPath(old, path)
+				return "renamed to " + path + " (restart to apply)", s.prof.Skills.RenamePath(old, path)
 			})
 		}
 		return run("adding path", func() (string, error) {
-			return "added " + path, s.api.AddSkillPath(path)
+			return "added " + path, s.prof.Skills.AddPath(path)
 		})
 	}
 	var cmd tea.Cmd

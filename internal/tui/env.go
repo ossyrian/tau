@@ -6,6 +6,7 @@ import (
 	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/ossyrian/tau/internal/envfile"
+	"github.com/ossyrian/tau/internal/tau"
 )
 
 type envLoadedMsg struct {
@@ -16,27 +17,27 @@ type envLoadedMsg struct {
 
 // envSection is a single table of the profile's environment variables.
 type envSection struct {
-	api    API
+	prof   *tau.Profile
 	vars   *varEditor
 	err    error
 	loaded bool
 }
 
-func newEnv(api API) section {
-	e := &envSection{api: api, vars: newVarEditor()}
+func newEnv(prof *tau.Profile) section {
+	e := &envSection{prof: prof, vars: newVarEditor()}
 	e.vars.set = func(key, value string) tea.Cmd {
 		return run("saving "+key, func() (string, error) {
 			note := "saved " + key + " (new sessions get it)"
 			if envfile.LooksSecret(key) {
 				note += " — the agent can read this; credentials belong in proxies"
 			}
-			return note, api.SetEnv(key, value)
+			return note, envfile.Set(prof.EnvFile(), key, value)
 		})
 	}
 	e.vars.remove = func(key string) tea.Cmd {
 		return confirm(fmt.Sprintf("Delete %s from .env?", key), func() tea.Cmd {
 			return run("deleting "+key, func() (string, error) {
-				_, err := api.UnsetEnv(key)
+				_, err := envfile.Unset(prof.EnvFile(), key)
 				return "deleted " + key + " (new sessions drop it)", err
 			})
 		})
@@ -57,10 +58,10 @@ func (e *envSection) Enter() tea.Cmd {
 }
 
 func (e *envSection) load() tea.Cmd {
-	api := e.api
+	prof := e.prof
 	return func() tea.Msg {
-		v, err := api.EnvVars()
-		return envLoadedMsg{api.Status().Profile, v, err}
+		v, err := envfile.List(prof.EnvFile())
+		return envLoadedMsg{prof.Name, v, err}
 	}
 }
 

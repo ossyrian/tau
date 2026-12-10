@@ -1,45 +1,29 @@
 package cmd
 
 import (
-	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/ossyrian/tau/internal/session"
 )
 
-// sessionDocker records the docker calls Manager makes.
-type sessionDocker struct {
-	calls [][]string
-	run   [][]string
-	out   map[string]string // tmux subcommand -> output
-	err   map[string]error
+// withSessions starts the container and gives the default profile a
+// session called main, made two hours ago.
+func withSessions(h *harness) {
+	h.docker.Start()
+	h.docker.Now = func() time.Time { return time.Now().Add(-2 * time.Hour) }
+	h.docker.AddSession("pi", "main")
 }
 
-func (d *sessionDocker) Output(args ...string) (string, error) {
-	d.calls = append(d.calls, args)
-	if args[0] == "container" && args[1] == "inspect" {
-		return "true\n", nil
+// attaches counts the terminals handed to a session.
+func (h *harness) attaches() int {
+	n := 0
+	for _, c := range h.docker.Calls {
+		if slices.Contains(c, "-it") && slices.Contains(c, "attach") {
+			n++
+		}
 	}
-	sub := args[9]
-	if e := d.err[sub]; e != nil {
-		return "", e
-	}
-	return d.out[sub], nil
-}
-func (d *sessionDocker) Run(args ...string) error { d.run = append(d.run, args); return nil }
-
-func withSessions(h *harness) *sessionDocker {
-	d := &sessionDocker{out: map[string]string{}, err: map[string]error{"has-session": errors.New("none")}}
-	h.app.Sessions = &session.Manager{
-		D: d, Container: "tau", Profile: "default", User: "pi", PiCmd: "pi",
-		Rand: func() string { return "rand0001" }, Loc: time.UTC,
-	}
-	if h.app.Core != nil {
-		h.app.Core.Sess = h.app.Sessions // production wires both to one manager
-	}
-	return d
+	return n
 }
 
 func TestSessionNewVariants(t *testing.T) {
@@ -47,20 +31,24 @@ func TestSessionNewVariants(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"sessions", "new"}, "rand0001"},
+		{[]string{"sessions", "new"}, ""},
 		{[]string{"sessions", "new", "foo"}, "foo"},
 		{[]string{"sessions", "new", "--name", "foo"}, "foo"},
 		{[]string{"sessions", "new", "--name=foo"}, "foo"},
 	}
 	for _, c := range cases {
 		h := newHarness(t, "", "")
-		d := withSessions(h)
+		h.docker.Start()
 		if code := h.app.Run(c.args); code != 0 {
 			t.Errorf("%v: exit %d: %s", c.args, code, h.err)
 			continue
 		}
-		if h.out.String() != c.want+"\n" || len(d.run) != 1 {
-			t.Errorf("%v: out %q run %v", c.args, h.out, d.run)
+		want := c.want
+		if want == "" {
+			want = h.docker.State.Sessions["pi"][0].Name
+		}
+		if h.out.String() != want+"\n" || h.attaches() != 1 || len(h.docker.State.Sessions["pi"]) != 1 {
+			t.Errorf("%v: out %q attaches %d", c.args, h.out, h.attaches())
 		}
 	}
 }
@@ -75,11 +63,10 @@ func TestSessionNewRejectsBadUsage(t *testing.T) {
 		{"sessions", "new", "foo", "--name", "bar"},
 	} {
 		h := newHarness(t, "", "")
-		d := withSessions(h)
 		if code := h.app.Run(args); code != 1 {
 			t.Errorf("%v: exit %d", args, code)
 		}
-		if len(d.calls) != 0 || len(d.run) != 0 {
+		if len(h.docker.Calls) != 0 {
 			t.Errorf("%v: reached docker", args)
 		}
 	}
@@ -87,13 +74,7 @@ func TestSessionNewRejectsBadUsage(t *testing.T) {
 
 func TestSessionList(t *testing.T) {
 	h := newHarness(t, "", "")
-	d := withSessions(h)
-	d.out["list-sessions"] = "main|1700000000|1700000000\n"
-	if code := h.app.Run([]string{"sessions", "list"}); code != 0 {
-		t.Fatalf("exit %d: %s", code, h.err)
-	}
-	h.app.Now = func() time.Time { return time.Unix(1700000000, 0).Add(2 * time.Hour) }
-	h.out.Reset()
+	withSessions(h)
 	if code := h.app.Run([]string{"sessions", "list"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
@@ -106,8 +87,7 @@ func TestSessionList(t *testing.T) {
 func TestSessionKillAndAttachTakeExactlyOneName(t *testing.T) {
 	for _, sub := range []string{"kill", "attach"} {
 		h := newHarness(t, "", "")
-		d := withSessions(h)
-		d.out["list-sessions"] = "main|1700000000|1700000000\n"
+		withSessions(h)
 		if code := h.app.Run([]string{"sessions", sub, "ma"}); code != 0 {
 			t.Errorf("%s: exit %d: %s", sub, code, h.err)
 		}
@@ -121,51 +101,44 @@ func TestSessionKillAndAttachTakeExactlyOneName(t *testing.T) {
 
 func TestSessionErrorsExitOne(t *testing.T) {
 	h := newHarness(t, "", "")
-	d := withSessions(h)
-	d.out["list-sessions"] = "main|1700000000|1700000000\n"
+	withSessions(h)
 	if code := h.app.Run([]string{"sessions", "kill", "nope"}); code != 1 || !strings.Contains(h.err.String(), "no session matching") {
 		t.Errorf("exit %d err %q", code, h.err)
 	}
 }
 
-func TestSessionWithoutManagerFailsCleanly(t *testing.T) {
-	h := newHarness(t, "", "")
-	if code := h.app.Run([]string{"sessions", "list"}); code != 1 {
-		t.Errorf("exit %d", code)
+func TestSessionsNeedARunningContainer(t *testing.T) {
+	for _, args := range [][]string{{"sessions", "list"}, {"new", "x"}, {"attach", "x"}, {"kill", "x"}, {"shell"}} {
+		h := newHarness(t, "", "")
+		if code := h.app.Run(args); code != 1 || !strings.Contains(h.err.String(), "tau start") {
+			t.Errorf("%v: exit %d err %q", args, code, h.err)
+		}
 	}
 }
 
 func TestShellOpensZshInTheContainer(t *testing.T) {
 	h := newHarness(t, "", "")
-	d := withSessions(h)
+	withSessions(h)
 	if code := h.app.Run([]string{"shell"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
-	if len(d.run) != 1 || d.run[0][len(d.run[0])-1] != "umask 002 && exec zsh" {
-		t.Errorf("ran %v", d.run)
+	if last := h.docker.Calls[len(h.docker.Calls)-1]; last[len(last)-1] != "umask 002 && exec zsh" {
+		t.Errorf("ran %v", last)
 	}
 	if code := h.app.Run([]string{"shell", "extra"}); code != 1 {
 		t.Errorf("extra arg: exit %d", code)
 	}
 }
 
-func TestShellWithoutManagerFailsCleanly(t *testing.T) {
-	h := newHarness(t, "", "")
-	if code := h.app.Run([]string{"shell"}); code != 1 {
-		t.Errorf("exit %d", code)
-	}
-}
-
 func TestSessionCommandsWorkWithoutTheSessionsWord(t *testing.T) {
 	for _, args := range [][]string{
-		{"new"}, {"new", "foo"}, {"new", "--name", "foo"}, {"list"}, {"attach", "ma"}, {"kill", "ma"},
+		{"new", "foo"}, {"new", "--name", "foo"}, {"list"}, {"attach", "ma"}, {"kill", "ma"},
 	} {
 		viaSessions := append([]string{"sessions"}, args...)
 		var got [2]string
 		for i, a := range [][]string{args, viaSessions} {
 			h := newHarness(t, "", "")
-			d := withSessions(h)
-			d.out["list-sessions"] = "main|1700000000|1700000000\n"
+			withSessions(h)
 			if code := h.app.Run(a); code != 0 {
 				t.Fatalf("%v: exit %d: %s", a, code, h.err)
 			}
@@ -180,7 +153,6 @@ func TestSessionCommandsWorkWithoutTheSessionsWord(t *testing.T) {
 func TestSessionCommandsKeepTheirUsageChecksAtTheTopLevel(t *testing.T) {
 	for _, args := range [][]string{{"attach"}, {"attach", "a", "b"}, {"kill"}, {"new", "a", "b"}, {"list", "extra"}} {
 		h := newHarness(t, "", "")
-		withSessions(h)
 		if code := h.app.Run(args); code != 1 {
 			t.Errorf("%v: exit %d", args, code)
 		}

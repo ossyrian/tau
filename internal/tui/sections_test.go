@@ -4,15 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ossyrian/tau/internal/config"
-	"github.com/ossyrian/tau/internal/envfile"
-	"github.com/ossyrian/tau/internal/session"
-	"github.com/ossyrian/tau/internal/skills"
-	"github.com/ossyrian/tau/internal/workspace"
 )
 
 // open puts the named section on screen.
@@ -25,15 +21,6 @@ func open(t *testing.T, m *Root, name string) {
 		}
 	}
 	t.Fatalf("no section %q", name)
-}
-
-func hasCall(f *fakeAPI, want string) bool {
-	for _, c := range f.did() {
-		if c == want {
-			return true
-		}
-	}
-	return false
 }
 
 // A table pane is exactly what bubbles/table draws, so its rows appear on
@@ -50,15 +37,15 @@ func onScreen(m *Root, words ...string) []string {
 }
 
 func TestEveryListedSectionShowsTheProfileItsRowsBelongTo(t *testing.T) {
-	f := newFake(t)
-	f.status.Profile = "work"
-	f.sessions = []session.Info{{Name: "main", Profile: "work", Kind: "session", Created: time.Now(), Active: time.Now()}}
-	f.skills = []skills.Skill{{Name: "s", State: skills.Inactive}}
-	f.paths = []skills.PathInfo{{Path: "/p", Found: true}}
-	f.vars = []envfile.Var{{Key: "K", Value: "v"}}
-	f.proxies = config.Proxies{Defs: map[string]config.Proxy{"aws": {SystemBinary: "/x", AgentCommand: "aws"}}}
-	f.entries = []workspace.Entry{{Name: "w", Kind: workspace.Local, Container: "/workspace/w", Host: t.TempDir()}}
-	m := newRoot(t, f)
+	f := newFixture(t)
+	writeConfig(t, f, "proxies:\n  defs:\n    aws: {system_binary: /x, agent_command: aws}\n", "")
+	work := f.profile("work")
+	writeFile(t, filepath.Join(work.Dir, "config.yaml"), "packages:\n  p: {script: s}\n")
+	writeFile(t, work.EnvFile(), "K=v\n")
+	os.MkdirAll(filepath.Join(work.Workspace(), "w"), 0o755)
+	f.addSkill("s", "# s")
+	f.addSession("work", "main")
+	m := newRootOn(t, work)
 	for _, name := range []string{"sessions", "skills", "packages", "env", "proxies", "workspaces"} {
 		open(t, m, name)
 		if miss := onScreen(m, "PROFILE", "work"); len(miss) > 0 {
@@ -68,12 +55,9 @@ func TestEveryListedSectionShowsTheProfileItsRowsBelongTo(t *testing.T) {
 }
 
 func TestSessionsAreSearchableByNameAndByProfile(t *testing.T) {
-	f := newFake(t)
-	now := time.Now()
-	f.sessions = []session.Info{
-		{Name: "alpha", Profile: "default", Kind: "session", Created: now, Active: now},
-		{Name: "beta", Profile: "work", Kind: "session", Created: now, Active: now},
-	}
+	f := newFixture(t)
+	f.addSession("", "alpha")
+	f.addSession("work", "beta")
 	m := newRoot(t, f)
 	open(t, m, "sessions")
 	send(t, m, "/", "w", "o", "r", "k", "enter")
@@ -83,7 +67,7 @@ func TestSessionsAreSearchableByNameAndByProfile(t *testing.T) {
 }
 
 func TestPackagesAreSearchableByInstallMethod(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	writeConfig(t, f, "packages:\n  pg: {apt: [postgresql]}\n  tool: {script: echo hi}\n", "")
 	m := newRoot(t, f)
 	open(t, m, "packages")
@@ -95,11 +79,8 @@ func TestPackagesAreSearchableByInstallMethod(t *testing.T) {
 }
 
 func TestProxiesAreSearchableByTheCommandTheAgentTypes(t *testing.T) {
-	f := newFake(t)
-	f.proxies = config.Proxies{Defs: map[string]config.Proxy{
-		"prod-readonly": {SystemBinary: "/usr/bin/x", AgentCommand: "aws"},
-		"slack":         {SystemBinary: "/usr/bin/y", AgentCommand: "slack"},
-	}}
+	f := newFixture(t)
+	writeConfig(t, f, "proxies:\n  defs:\n    prod-readonly: {system_binary: /usr/bin/x, agent_command: aws}\n    slack: {system_binary: /usr/bin/y, agent_command: slack}\n", "")
 	m := newRoot(t, f)
 	open(t, m, "proxies")
 	send(t, m, "/", "a", "w", "s", "enter")
@@ -110,8 +91,8 @@ func TestProxiesAreSearchableByTheCommandTheAgentTypes(t *testing.T) {
 }
 
 func TestEnvSearchCoversEveryColumnIncludingAMaskedValue(t *testing.T) {
-	f := newFake(t)
-	f.vars = []envfile.Var{{Key: "ALPHA", Value: "zebra-value"}, {Key: "BETA", Value: "other"}}
+	f := newFixture(t)
+	f.setVars("ALPHA=zebra-value", "BETA=other")
 	m := newRoot(t, f)
 	open(t, m, "env")
 	send(t, m, "/", "z", "e", "b", "r", "a", "enter")
@@ -125,12 +106,8 @@ func TestEnvSearchCoversEveryColumnIncludingAMaskedValue(t *testing.T) {
 }
 
 func TestSkillsShowTheSelectedSkillsMarkdownInAScrollableViewport(t *testing.T) {
-	f := newFake(t)
-	dir := t.TempDir()
-	body := "# Title\n" + strings.Repeat("line of text\n", 80) + "THE-END\n"
-	os.MkdirAll(filepath.Join(dir, "big"), 0o755)
-	os.WriteFile(filepath.Join(dir, "big", "SKILL.md"), []byte(body), 0o644)
-	f.skills = []skills.Skill{{Name: "big", Path: filepath.Join(dir, "big"), State: skills.Inactive}}
+	f := newFixture(t)
+	f.addSkill("big", "# Title\n"+strings.Repeat("line of text\n", 80)+"THE-END\n")
 	m := newRoot(t, f)
 	open(t, m, "skills")
 	if miss := onScreen(m, "Title"); len(miss) > 0 {
@@ -149,49 +126,46 @@ func TestSkillsShowTheSelectedSkillsMarkdownInAScrollableViewport(t *testing.T) 
 }
 
 func TestSkillsHighlightingStaysInTheTerminalPalette(t *testing.T) {
-	f := newFake(t)
-	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "s"), 0o755)
-	os.WriteFile(filepath.Join(dir, "s", "SKILL.md"), []byte("---\nname: s\n---\n# Head\n`code` **bold** *em*\n"), 0o644)
-	f.skills = []skills.Skill{{Name: "s", Path: filepath.Join(dir, "s"), State: skills.Inactive}}
+	f := newFixture(t)
+	f.addSkill("s", "---\nname: s\n---\n# Head\n`code` **bold** *em*\n")
 	m := newRoot(t, f)
 	open(t, m, "skills")
 	themed(t, "skills screen", m.View().Content)
 }
 
 func TestSkillsSpaceTogglesAndPathsCanBeReachedWithP(t *testing.T) {
-	f := newFake(t)
-	f.skills = []skills.Skill{{Name: "voice", State: skills.Inactive}}
-	f.paths = []skills.PathInfo{{Path: "/some/dir", Found: true, Skills: 3}}
+	f := newFixture(t)
+	f.addSkill("voice", "# voice")
+	writeFile(t, filepath.Join(f.userHome, "some", "dir", "x", "SKILL.md"), "# x")
+	writeConfig(t, f, "skills:\n  paths: [~/.agents/skills, ~/some/dir]\n", "")
 	m := newRoot(t, f)
 	open(t, m, "skills")
 	send(t, m, "space")
-	if !hasCall(f, "activate:voice") {
-		t.Errorf("calls %v", f.did())
+	if got := f.activeSkills(); !slices.Equal(got, []string{"voice"}) {
+		t.Errorf("active %v", got)
 	}
 	send(t, m, "p")
-	if miss := onScreen(m, "/some/dir"); len(miss) > 0 {
+	if miss := onScreen(m, "~/some/dir"); len(miss) > 0 {
 		t.Errorf("paths not shown: %q", screen(m))
 	}
 }
 
 func TestSkillsXTogglesLikeSpace(t *testing.T) {
-	f := newFake(t)
-	f.skills = []skills.Skill{{Name: "voice", State: skills.Inactive}}
+	f := newFixture(t)
+	f.addSkill("voice", "# voice")
 	m := newRoot(t, f)
 	open(t, m, "skills")
 	send(t, m, "x")
-	if !hasCall(f, "activate:voice") {
-		t.Errorf("calls %v", f.did())
+	if got := f.activeSkills(); !slices.Equal(got, []string{"voice"}) {
+		t.Errorf("active %v", got)
 	}
 }
 
 func TestSkillsEOpensSKILLmdInTheEditor(t *testing.T) {
 	t.Setenv("VISUAL", "")
 	t.Setenv("EDITOR", "myeditor --wait")
-	dir := t.TempDir()
-	f := newFake(t)
-	f.skills = []skills.Skill{{Name: "voice", Path: dir, State: skills.Inactive}}
+	f := newFixture(t)
+	dir := f.addSkill("voice", "# voice")
 	m := newRoot(t, f)
 	open(t, m, "skills")
 	_, cmd := m.Update(key("e"))
@@ -205,8 +179,8 @@ func TestSkillsEOpensSKILLmdInTheEditor(t *testing.T) {
 }
 
 func TestSkillsEWithoutAPathSaysSo(t *testing.T) {
-	f := newFake(t)
-	f.skills = []skills.Skill{{Name: "gone", State: skills.Stale}}
+	f := newFixture(t)
+	writeConfig(t, f, "skills:\n  active: [gone]\n", "")
 	m := newRoot(t, f)
 	open(t, m, "skills")
 	_, cmd := m.Update(key("e"))
@@ -232,7 +206,7 @@ func TestEditorPrefersVisualThenEditorThenVi(t *testing.T) {
 }
 
 func TestPackagesShowTheSelectedPackagesYAML(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	writeConfig(t, f, "packages:\n  pg: {apt: [postgresql]}\n", "")
 	m := newRoot(t, f)
 	open(t, m, "packages")
@@ -242,7 +216,7 @@ func TestPackagesShowTheSelectedPackagesYAML(t *testing.T) {
 }
 
 func TestPackagesAcceptAndRejectDriftOnTheSelectedRow(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	writeConfig(t, f, "packages:\n  a: {script: sa}\n", "packages:\n  a: {script: sa}\n  r: {script: sr}\n")
 	m := newRoot(t, f)
 	open(t, m, "packages")
@@ -257,55 +231,49 @@ func TestPackagesAcceptAndRejectDriftOnTheSelectedRow(t *testing.T) {
 }
 
 func TestPackagesRefuseABuildWhileThereIsDrift(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	writeConfig(t, f, "packages:\n  a: {script: sa}\n", "packages:\n  a: {script: sa}\n  r: {script: sr}\n")
-	f.status.Drift = config.Diff{RuntimeOnly: []string{"r"}}
 	m := newRoot(t, f)
 	open(t, m, "packages")
 	send(t, m, "b")
-	for _, c := range f.did() {
-		if strings.HasPrefix(c, "build") {
-			t.Errorf("built with drift: %v", f.did())
-		}
+	if f.ran("build") {
+		t.Errorf("built with drift: %v", f.docker.Did())
 	}
 }
 
 func TestPackagesBuildShowsItsLogInTheDetailPane(t *testing.T) {
-	f := newFake(t)
-	f.buildOut = "Step 1/3 : FROM debian\nSuccessfully built\n"
+	f := newFixture(t)
+	f.docker.BuildLog = "Step 1/3 : FROM debian\nSuccessfully built\n"
 	m := newRoot(t, f)
 	open(t, m, "packages")
 	send(t, m, "b")
-	if !hasCall(f, "build") || !strings.Contains(screen(m), "Successfully built") {
-		t.Errorf("calls %v\n%s", f.did(), screen(m))
+	if !f.ran("build") || !strings.Contains(screen(m), "Successfully built") {
+		t.Errorf("calls %v\n%s", f.docker.Did(), screen(m))
 	}
 }
 
 func TestProxiesShowTheDefinitionAndToggleUse(t *testing.T) {
-	f := newFake(t)
-	f.proxies = config.Proxies{
-		Defs:   map[string]config.Proxy{"aws": {Package: "aws-cli", Binary: "bin/aws", AgentCommand: "aws", Deny: []string{"--debug"}}},
-		Active: []string{"aws"},
-	}
+	f := newFixture(t)
+	writeConfig(t, f, "proxies:\n  packages:\n    aws-cli: {script: install}\n  defs:\n    aws: {package: aws-cli, binary: bin/aws, agent_command: aws, deny: [--debug]}\n  active: [aws]\n", "")
 	m := newRoot(t, f)
 	open(t, m, "proxies")
 	if miss := onScreen(m, "agent_command", "--debug"); len(miss) > 0 {
 		t.Errorf("definition missing %v:\n%s", miss, screen(m))
 	}
 	send(t, m, "t")
-	if !hasCall(f, "setproxyactive:aws=false") {
-		t.Errorf("t: calls %v", f.did())
+	if got := f.activeProxies(); len(got) != 0 {
+		t.Errorf("t: active %v", got)
 	}
 	send(t, m, "space")
-	if !hasCall(f, "setproxyactive:aws=true") {
-		t.Errorf("space: calls %v", f.did())
+	if got := f.activeProxies(); !slices.Equal(got, []string{"aws"}) {
+		t.Errorf("space: active %v", got)
 	}
 }
 
 func TestEnterOpensAProxysVariablesAndEscReturns(t *testing.T) {
-	f := newFake(t)
-	f.proxies = config.Proxies{Defs: map[string]config.Proxy{"aws": {SystemBinary: "/x", AgentCommand: "aws"}}}
-	f.proxyVars = map[string][]proxyVar{"aws": {{Key: "AWS_REGION", Value: "eu-west-1"}}}
+	f := newFixture(t)
+	writeConfig(t, f, "proxies:\n  defs:\n    aws: {system_binary: /x, agent_command: aws}\n", "")
+	writeFile(t, filepath.Join(f.home, "secrets", "aws.env"), "AWS_REGION=eu-west-1\n")
 	m := newRoot(t, f)
 	open(t, m, "proxies")
 	send(t, m, "enter")
@@ -319,11 +287,11 @@ func TestEnterOpensAProxysVariablesAndEscReturns(t *testing.T) {
 }
 
 func TestWorkspacesListFilesOfTheSelectedEntry(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	host := t.TempDir()
 	os.MkdirAll(filepath.Join(host, "cmd"), 0o755)
 	os.WriteFile(filepath.Join(host, "main.go"), []byte("x"), 0o644)
-	f.entries = []workspace.Entry{{Name: "proj", Kind: workspace.Live, Container: "/workspace/proj", Host: host}}
+	writeConfig(t, f, "workspaces:\n  live:\n    proj: "+host+"\n", "")
 	m := newRoot(t, f)
 	open(t, m, "workspaces")
 	if miss := onScreen(m, "proj", "live", "main.go", "cmd/"); len(miss) > 0 {
@@ -332,45 +300,49 @@ func TestWorkspacesListFilesOfTheSelectedEntry(t *testing.T) {
 }
 
 func TestWorkspacesAddAsksForADirectoryThenAName(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := newRoot(t, f)
 	open(t, m, "workspaces")
+	app, live := filepath.Join(f.userHome, "src", "app"), filepath.Join(f.userHome, "src", "live")
+	writeFile(t, filepath.Join(app, "main.go"), "x")
+	os.MkdirAll(live, 0o755)
 	send(t, m, "a")
-	for _, r := range "/src/app" {
+	for _, r := range app {
 		send(t, m, string(r))
 	}
 	send(t, m, "enter", "enter")
-	if !hasCall(f, "addws:/src/app::false") {
-		t.Errorf("calls %v", f.did())
+	if _, err := os.Stat(filepath.Join(f.prof.Workspace(), "app", "main.go")); err != nil {
+		t.Errorf("no copy: %v", err)
 	}
 	send(t, m, "A")
-	for _, r := range "/src/live" {
+	for _, r := range live {
 		send(t, m, string(r))
 	}
 	send(t, m, "enter", "enter")
-	if !hasCall(f, "addws:/src/live::true") {
-		t.Errorf("calls %v", f.did())
+	if w, _ := config.LoadWorkspaces(f.home); w.Live["live"] != live {
+		t.Errorf("live %v", w.Live)
 	}
 }
 
 func TestWorkspacesRemoveConfirmsFirst(t *testing.T) {
-	f := newFake(t)
-	f.entries = []workspace.Entry{{Name: "proj", Kind: workspace.Local, Container: "/workspace/proj", Host: t.TempDir()}}
+	f := newFixture(t)
+	proj := filepath.Join(f.prof.Workspace(), "proj")
+	os.MkdirAll(proj, 0o755)
 	m := newRoot(t, f)
 	open(t, m, "workspaces")
 	send(t, m, "d", "n")
-	if hasCall(f, "rmws:proj") {
+	if _, err := os.Stat(proj); err != nil {
 		t.Fatal("removed without confirming")
 	}
 	send(t, m, "d", "y")
-	if !hasCall(f, "rmws:proj") {
-		t.Errorf("calls %v", f.did())
+	if _, err := os.Stat(proj); !os.IsNotExist(err) {
+		t.Errorf("still there: %v", err)
 	}
 }
 
 func TestEnvStillMasksRevealsAndEdits(t *testing.T) {
-	f := newFake(t)
-	f.vars = []envfile.Var{{Key: "TOKEN", Value: "abcdefgh1234"}}
+	f := newFixture(t)
+	f.setVars("TOKEN=abcdefgh1234")
 	m := newRoot(t, f)
 	open(t, m, "env")
 	if strings.Contains(screen(m), "abcdefgh") {
@@ -381,23 +353,24 @@ func TestEnvStillMasksRevealsAndEdits(t *testing.T) {
 		t.Error("v did not reveal")
 	}
 	send(t, m, "e", "x", "enter")
-	if !hasCall(f, "setenv:TOKEN=x") {
-		t.Errorf("calls %v", f.did())
+	if got := f.vars(); len(got) != 1 || got[0].Value != "x" {
+		t.Errorf("vars %v", got)
 	}
 }
 
 func TestHomeOffersStartStopRestart(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
+	f.docker.State.Running = false
 	m := newRoot(t, f)
 	send(t, m, "l", "s") // the menu has the focus at first; l opens the section
-	if !hasCall(f, "start") {
-		t.Errorf("calls %v", f.did())
+	if !f.ran("run") || !f.docker.State.Running {
+		t.Errorf("calls %v", f.docker.Did())
 	}
 }
 
 func TestAttachingCarriesTheProfilesClipboard(t *testing.T) {
-	f := newFake(t)
-	f.sessions = []session.Info{{Profile: "work", Name: "main", Kind: "main"}}
+	f := newFixture(t)
+	f.addSession("work", "main")
 	m := newRoot(t, f)
 	open(t, m, "sessions")
 	m.View()
@@ -406,7 +379,7 @@ func TestAttachingCarriesTheProfilesClipboard(t *testing.T) {
 	if !ok {
 		t.Fatalf("enter did not hand the terminal over: %T", msg)
 	}
-	if msg.clip != fakeClip("work") {
+	if msg.clip != f.profile("work").Sessions.Clip || msg.clip == f.prof.Sessions.Clip {
 		t.Errorf("clip %v, want the work profile's", msg.clip)
 	}
 }

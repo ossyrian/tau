@@ -14,6 +14,7 @@ import (
 
 	"github.com/ossyrian/tau/internal/config"
 	"github.com/ossyrian/tau/internal/name"
+	"github.com/ossyrian/tau/internal/skills"
 )
 
 var portPattern = regexp.MustCompile(`^(\d{1,5})(?:-(\d{1,5}))?$`)
@@ -46,12 +47,9 @@ func validPorts(s string) bool {
 	return lo >= 1 && hi <= 65535 && lo <= hi
 }
 
-// SkillMount is one skill directory to mount into Pi.
-type SkillMount struct{ Name, Path string }
-
 // SkillArgs returns a -v argument for each skill, mounted into the Pi config
 // under home.
-func SkillArgs(home string, mounts []SkillMount) []string {
+func SkillArgs(home string, mounts []skills.Mount) []string {
 	var args []string
 	for _, m := range mounts {
 		args = append(args, "-v", m.Path+":"+home+"/.pi/agent/skills/"+m.Name)

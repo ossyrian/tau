@@ -5,14 +5,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/ossyrian/tau/internal/container"
-	"github.com/ossyrian/tau/internal/core"
 	"github.com/ossyrian/tau/internal/relay"
+	"github.com/ossyrian/tau/internal/tau"
 )
 
 // Messages that sections send to the root model, and the root sends back.
 type (
 	// statusMsg carries a fresh snapshot to every section.
-	statusMsg core.Status
+	statusMsg tau.Status
 	// tickMsg fires on a timer; the active section may refresh itself.
 	tickMsg struct{}
 	// frameMsg fires often; the active section may refresh something live.

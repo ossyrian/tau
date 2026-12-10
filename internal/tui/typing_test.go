@@ -12,14 +12,11 @@ func init() { echoDelay = 0 }
 
 // openSessionPane opens the sessions section with the screen pane focused, in
 // normal mode.
-func openSessionPane(t *testing.T, f *fakeAPI) *Root {
+func openSessionPane(t *testing.T, f *fixture) *Root {
 	t.Helper()
-	f.sessions = []session.Info{
-		{Profile: "default", Name: "main", Kind: "session"},
-		{Profile: "work", Name: "other", Kind: "session"},
-	}
-	f.screens = map[string][]string{"default/main": {"\x1b[31mred text\x1b[0m"}}
-	f.preview = f.screens
+	f.addSession("", "main")
+	f.addSession("work", "other")
+	f.docker.State.Screens = map[string]string{"main": "\x1b[31mred text\x1b[0m"}
 	m := newRoot(t, f)
 	open(t, m, "sessions")
 	send(t, m, "l", "tab") // into the list, then the screen pane
@@ -27,18 +24,8 @@ func openSessionPane(t *testing.T, f *fakeAPI) *Root {
 	return m
 }
 
-func sent(f *fakeAPI) []string {
-	var out []string
-	for _, c := range f.did() {
-		if strings.HasPrefix(c, "send:") {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
 func TestSessionPreviewKeepsTheSessionsColours(t *testing.T) {
-	m := openSessionPane(t, newFake(t))
+	m := openSessionPane(t, newFixture(t))
 	if out := m.View().Content; !strings.Contains(out, "\x1b[31mred text") {
 		t.Errorf("the session's red was lost: %q", out)
 	}
@@ -57,14 +44,14 @@ func TestSessionPaneTakesTwoThirdsOfTheHeight(t *testing.T) {
 }
 
 func TestInsertModeSendsEveryKeyToTheSession(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
 	send(t, m, "ctrl+i", "l", "s", "q", "1", "space", "enter")
 	want := []string{
 		`send:default/main:"l"/""`, `send:default/main:"s"/""`, `send:default/main:"q"/""`,
 		`send:default/main:"1"/""`, `send:default/main:" "/""`, `send:default/main:""/"Enter"`,
 	}
-	got := sent(f)
+	got := f.sent()
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("sent %v", got)
 	}
@@ -74,9 +61,9 @@ func TestInsertModeSendsEveryKeyToTheSession(t *testing.T) {
 }
 
 func TestTypingShowsTheScreenTheSessionDrew(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
-	f.screens["default/main"] = []string{"$ \x1b[32mls\x1b[0m"}
+	f.docker.State.Screens["main"] = "$ \x1b[32mls\x1b[0m"
 	send(t, m, "ctrl+i", "l")
 	if out := m.View().Content; !strings.Contains(out, "\x1b[32mls") {
 		t.Errorf("screen not refreshed after typing: %q", out)
@@ -84,10 +71,10 @@ func TestTypingShowsTheScreenTheSessionDrew(t *testing.T) {
 }
 
 func TestNormalModeNavigatesAndTypesNothing(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
 	send(t, m, "j", "k", "down", "up", "x")
-	if got := sent(f); len(got) != 0 {
+	if got := f.sent(); len(got) != 0 {
 		t.Errorf("typed in normal mode: %v", got)
 	}
 	send(t, m, "h")
@@ -97,10 +84,10 @@ func TestNormalModeNavigatesAndTypesNothing(t *testing.T) {
 }
 
 func TestCtrlNLeavesInsertModeAndNavigationWorksAgain(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
 	send(t, m, "ctrl+i", "a", "ctrl+n", "h")
-	if got := sent(f); len(got) != 1 {
+	if got := f.sent(); len(got) != 1 {
 		t.Errorf("sent %v, want only the a", got)
 	}
 	if m.focus != -1 {
@@ -109,10 +96,10 @@ func TestCtrlNLeavesInsertModeAndNavigationWorksAgain(t *testing.T) {
 }
 
 func TestInsertModeTakesTabAndCtrlCToo(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
 	send(t, m, "ctrl+i", "tab", "ctrl+c")
-	got := sent(f)
+	got := f.sent()
 	if len(got) != 2 || !strings.HasSuffix(got[0], `""/"Tab"`) || !strings.HasSuffix(got[1], `""/"C-c"`) {
 		t.Errorf("sent %v", got)
 	}
@@ -122,7 +109,7 @@ func TestInsertModeTakesTabAndCtrlCToo(t *testing.T) {
 }
 
 func TestInsertModeEndsWhenTheFocusLeavesTheScreenPane(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
 	send(t, m, "ctrl+i", "tab") // tab is typed into the session; use the mouse's route instead
 	m.sections[m.active].Focus(0)
@@ -133,19 +120,19 @@ func TestInsertModeEndsWhenTheFocusLeavesTheScreenPane(t *testing.T) {
 }
 
 func TestCtrlIDoesNothingOutsideTheScreenPane(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
 	send(t, m, "tab", "tab") // the list
 	send(t, m, "ctrl+i", "a")
-	if isTyping(m.sections[m.active]) || len(sent(f)) != 0 {
-		t.Errorf("insert mode in the list: %v", sent(f))
+	if isTyping(m.sections[m.active]) || len(f.sent()) != 0 {
+		t.Errorf("insert mode in the list: %v", f.sent())
 	}
 }
 
 func TestTheScreenPaneRefreshesOnEveryFrame(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
-	f.screens["default/main"] = []string{"new output"}
+	f.docker.State.Screens["main"] = "new output"
 	drive(t, m, frameMsg{})
 	if out := screen(m); !strings.Contains(out, "new output") {
 		t.Errorf("no refresh on a frame:\n%s", out)
@@ -153,7 +140,7 @@ func TestTheScreenPaneRefreshesOnEveryFrame(t *testing.T) {
 }
 
 func TestFramesDoNotPileUpWhileAReadIsOnItsWay(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
 	sec := m.sections[m.active].(*sessions)
 	if cmd := sec.Update(frameMsg{}); cmd == nil {
@@ -165,33 +152,33 @@ func TestFramesDoNotPileUpWhileAReadIsOnItsWay(t *testing.T) {
 }
 
 func TestKeysInTheListAreNotTypedIntoTheSession(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
 	send(t, m, "tab", "tab") // back to the list
 	send(t, m, "ctrl+i", "j", "k")
-	if len(sent(f)) != 0 {
-		t.Errorf("typed from the list: %v", sent(f))
+	if len(f.sent()) != 0 {
+		t.Errorf("typed from the list: %v", f.sent())
 	}
 }
 
 func TestTypingGoesToTheSessionItWasTypedInto(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
 	send(t, m, "ctrl+i", "a", "ctrl+n")
 	send(t, m, "tab", "tab", "j", "tab") // select the second session, return to the pane
 	send(t, m, "ctrl+i", "b")
-	got := sent(f)
+	got := f.sent()
 	if len(got) != 2 || !strings.Contains(got[0], "default/main") || !strings.Contains(got[1], "work/other") {
 		t.Errorf("sent %v", got)
 	}
 }
 
 func TestPastedTextIsTypedIntoTheSession(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := openSessionPane(t, f)
 	send(t, m, "ctrl+i")
 	drive(t, m, tea.PasteMsg{Content: "hello\nworld"})
-	if got := sent(f); len(got) != 1 || got[0] != `send:default/main:"hello\nworld"/""` {
+	if got := f.sent(); len(got) != 1 || got[0] != `send:default/main:"hello\nworld"/""` {
 		t.Errorf("sent %v", got)
 	}
 }

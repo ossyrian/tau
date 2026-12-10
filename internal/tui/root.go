@@ -11,8 +11,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/ossyrian/tau/internal/build"
-	"github.com/ossyrian/tau/internal/core"
 	"github.com/ossyrian/tau/internal/relay"
+	"github.com/ossyrian/tau/internal/tau"
 	"github.com/ossyrian/tau/internal/theme"
 )
 
@@ -32,13 +32,13 @@ const statusHeight = 5
 // on the right, and a help line under both. Each pane has its own border. All
 // sizes come from the terminal's, so the panes follow it as it is resized.
 type Root struct {
-	api      API
+	prof     *tau.Profile
 	sections []section
 	nav      list.Model
 	active   int
 	focus    int // -1 the menu; 0 and up, a pane of the active section
 	w, h     int
-	status   core.Status
+	status   tau.Status
 
 	spin      spinner.Model
 	busy      string // label of the running background job; "" when idle
@@ -48,17 +48,17 @@ type Root struct {
 	prompt    *confirmMsg
 }
 
-// NewRoot builds the interface on top of api.
-func NewRoot(api API) Root {
+// NewRoot builds the interface on top of prof.
+func NewRoot(prof *tau.Profile) Root {
 	m := Root{
-		api:   api,
+		prof:  prof,
 		focus: -1, // start on the menu, so j and k pick a section at once
 		nav:   newNav(),
 		spin:  newSpinner(),
 		help:  newHelp(80),
 		sections: []section{
-			newHome(api), newSessions(api), newSkills(api), newPackages(api),
-			newEnv(api), newProxies(api), newWorkspaces(api),
+			newHome(prof), newSessions(prof), newSkills(prof), newPackages(prof),
+			newEnv(prof), newProxies(prof), newWorkspaces(prof),
 		},
 	}
 	m.syncNav()
@@ -66,8 +66,8 @@ func NewRoot(api API) Root {
 }
 
 func (m Root) refresh() tea.Cmd {
-	api := m.api
-	return func() tea.Msg { return statusMsg(api.Status()) }
+	prof := m.prof
+	return func() tea.Msg { return statusMsg(prof.Status()) }
 }
 
 func tick() tea.Cmd {
@@ -156,7 +156,7 @@ func (m Root) update(msg tea.Msg) (Root, tea.Cmd) {
 		return m, nil
 
 	case statusMsg:
-		m.status = core.Status(msg)
+		m.status = tau.Status(msg)
 		m.syncNav()
 		return m, m.forwardAll(msg)
 

@@ -1,7 +1,7 @@
 package cmd
 
 import (
-	"time"
+	"fmt"
 
 	"github.com/ossyrian/tau/internal/render"
 )
@@ -17,16 +17,13 @@ func (a *App) out() *render.Out {
 func (a *App) profileTable(cols []render.Column, rows [][]string) {
 	withProfile := make([][]string, len(rows))
 	for i, r := range rows {
-		withProfile[i] = append([]string{a.profileName}, r...)
+		withProfile[i] = append([]string{a.p.Name}, r...)
 	}
 	a.out().Table(append([]render.Column{{Title: "PROFILE"}}, cols...), withProfile)
 }
 
-// ago says how long before now t was; the clock is replaceable for tests.
-func (a *App) ago(t time.Time) string {
-	now := time.Now
-	if a.Now != nil {
-		now = a.Now
-	}
-	return render.Ago(now(), t)
+// note prints a message for the person at the terminal. Scripts and the shell
+// wrappers read stdout only, so messages go to stderr.
+func (a *App) note(format string, args ...any) {
+	fmt.Fprintf(a.Stderr, "tau: "+format+"\n", args...)
 }

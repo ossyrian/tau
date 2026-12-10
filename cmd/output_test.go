@@ -7,11 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/ossyrian/tau/internal/container"
-	"github.com/ossyrian/tau/internal/skills"
 )
 
 // terminal makes the harness behave as if stdout were a terminal.
@@ -79,14 +76,9 @@ func assertProfileFirst(t *testing.T, out, profile string) {
 
 func TestPipedOutputHasNoEscapes(t *testing.T) {
 	// The harness is not a terminal: no command may print colour codes.
-	h, life := coreHarness(t, goodBase, "")
-	life.st = container.State{Exists: true, Running: true, Env: map[string]string{}}
-	h.app.Lifecycle = &fakeLC{}
+	h := newHarness(t, goodBase, "")
 	withSessions(h)
-	h.app.Core.Skill = fakeSk{
-		list:  []skills.Skill{{Name: "a", Path: "/p/a", State: skills.Inactive}},
-		paths: []skills.PathInfo{{Path: "/p", Found: true, Skills: 1}},
-	}
+	h.skill(t, "a")
 	for _, args := range [][]string{
 		{"status"}, {"skills", "list"}, {"skills", "paths", "list"}, {"env", "list"}, {"packages", "list"}, {"sessions", "list"}, {"start"},
 	} {
@@ -101,10 +93,9 @@ func TestPipedOutputHasNoEscapes(t *testing.T) {
 }
 
 func TestEveryListPrintsOnlyAnUpperCaseHeaderWhenEmpty(t *testing.T) {
-	h, _ := coreHarness(t, "packages: {}\n", "")
-	h.app.Core.Skill = fakeSk{}
-	withSessions(h)
-	wh, _, _ := wsHarness(t)
+	h := newHarness(t, "packages: {}\nskills: {paths: []}\n", "")
+	h.docker.Start()
+	wh, _ := wsHarness(t)
 	for _, c := range []struct {
 		h    *harness
 		args []string
@@ -126,12 +117,9 @@ func TestEveryListPrintsOnlyAnUpperCaseHeaderWhenEmpty(t *testing.T) {
 }
 
 func TestEveryProfileListPutsTheProfileFirstOnEveryRow(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "packages:\n  r: {script: x}\n")
-	h.app.Core.Skill = fakeSk{
-		list:  []skills.Skill{{Name: "a", Path: "/p/a", State: skills.Inactive}},
-		paths: []skills.PathInfo{{Path: "/p", Found: true, Skills: 1}},
-	}
-	withSessions(h).out["list-sessions"] = "main|1700000000|1700000000\n"
+	h := newHarness(t, goodBase, "packages:\n  r: {script: x}\n")
+	h.skill(t, "a")
+	withSessions(h)
 	os.WriteFile(filepath.Join(h.home, ".env"), []byte("A=1\n"), 0o600)
 	for _, args := range [][]string{
 		{"skills", "list"}, {"skills", "paths", "list"}, {"env", "list"},
@@ -143,10 +131,10 @@ func TestEveryProfileListPutsTheProfileFirstOnEveryRow(t *testing.T) {
 		}
 		assertProfileFirst(t, h.out.String(), "default")
 	}
-	ph, _ := proxyHarness(t)
+	ph := proxyHarness(t)
 	ph.app.Run([]string{"proxies", "list"})
 	assertProfileFirst(t, ph.out.String(), "default")
-	wh, _, _ := wsHarness(t)
+	wh, _ := wsHarness(t)
 	wh.app.Run([]string{"workspaces", "add", srcDir(t, "app")})
 	wh.out.Reset()
 	wh.app.Run([]string{"workspaces", "list"})
@@ -154,28 +142,26 @@ func TestEveryProfileListPutsTheProfileFirstOnEveryRow(t *testing.T) {
 }
 
 func TestTerminalListsStayInThePalette(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
+	h := newHarness(t, goodBase, "")
 	terminal(h)
-	h.app.Core.Skill = fakeSk{
-		list:  []skills.Skill{{Name: "a", Path: "/p/a", State: skills.Synced}, {Name: "b", Path: "/p/b", State: skills.Missing}},
-		paths: []skills.PathInfo{{Path: "/p", Found: true}, {Path: "/gone"}},
-	}
-	withSessions(h).out["list-sessions"] = "main|1700000000|1700000000\n"
+	h.skill(t, "a")
+	write(t, filepath.Join(h.home, "config.yaml"), goodBase+"skills:\n  paths: [~/.agents/skills, /gone]\n  active: [a, b]\n")
+	withSessions(h)
 	for _, args := range [][]string{{"skills", "list"}, {"skills", "paths", "list"}, {"sessions", "list"}, {"packages", "list"}, {"status"}} {
 		h.out.Reset()
 		h.app.Run(args)
 		themed(t, h.out.String())
 	}
-	ph, _ := proxyHarness(t)
+	ph := proxyHarness(t)
 	terminal(ph)
 	ph.app.Run([]string{"proxies", "list"})
 	themed(t, ph.out.String())
 }
 
 func TestTheTableIsTheSameOnATerminalExceptForColour(t *testing.T) {
-	piped, _ := coreHarness(t, goodBase, "packages:\n  x: {script: echo x}\n")
+	piped := newHarness(t, goodBase, "packages:\n  x: {script: echo x}\n")
 	piped.app.Run([]string{"status"})
-	term, _ := coreHarness(t, goodBase, "packages:\n  x: {script: echo x}\n")
+	term := newHarness(t, goodBase, "packages:\n  x: {script: echo x}\n")
 	terminal(term)
 	term.app.Run([]string{"status"})
 	if plain(term) != piped.out.String() {
@@ -188,7 +174,7 @@ func TestTheTableIsTheSameOnATerminalExceptForColour(t *testing.T) {
 }
 
 func TestNoColorKeepsTheTerminalFreeOfEscapes(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
+	h := newHarness(t, goodBase, "")
 	terminal(h)
 	h.app.NoColor = true
 	h.app.Run([]string{"status"})
@@ -198,24 +184,11 @@ func TestNoColorKeepsTheTerminalFreeOfEscapes(t *testing.T) {
 }
 
 func TestADoneLineOnATerminalIsOneLineNamingTheSubject(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
+	h := newHarness(t, goodBase, "")
 	terminal(h)
-	h.app.Core.Skill = fakeSk{}
+	h.skill(t, "voice")
 	h.app.Run([]string{"skills", "activate", "voice"})
 	if out := plain(h); strings.Count(out, "\n") != 1 || !strings.Contains(out, "voice") {
 		t.Errorf("got %q", out)
-	}
-}
-
-func TestAgo(t *testing.T) {
-	a := &App{Now: func() time.Time { return time.Unix(1_000_000, 0) }}
-	for secs, want := range map[int64]string{
-		10: "less than a minute ago", 60: "1 minute ago", 150: "2 minutes ago",
-		3600: "1 hour ago", 7200: "2 hours ago", 47 * 3600: "47 hours ago",
-		48 * 3600: "2 days ago", 3 * 86400: "3 days ago",
-	} {
-		if got := a.ago(time.Unix(1_000_000-secs, 0)); got != want {
-			t.Errorf("%ds: got %q want %q", secs, got, want)
-		}
 	}
 }

@@ -1,9 +1,10 @@
 package tui
 
 import (
+	"fmt"
+
 	bkey "charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
-	"fmt"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/ossyrian/tau/internal/theme"
 )

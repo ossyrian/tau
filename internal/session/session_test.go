@@ -3,6 +3,8 @@ package session
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -446,7 +448,7 @@ func TestASessionStartsInTheProfilesWorkspace(t *testing.T) {
 func TestASessionGetsTheProfilesVariablesInOrder(t *testing.T) {
 	f := &fake{running: true, hasErr: errors.New("none")}
 	m, _ := newMgr(f)
-	m.Env = func() ([]string, error) { return []string{"A=1", "B=two words"}, nil }
+	m.EnvFile = envFile(t, "A=1", "B=two words")
 	if _, err := m.Create("w"); err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +460,7 @@ func TestASessionGetsTheProfilesVariablesInOrder(t *testing.T) {
 func TestTheProfilesVariablesAlsoGoToTheServersGlobalEnvironment(t *testing.T) {
 	f := &fake{running: true, hasErr: errors.New("none")}
 	m, _ := newMgr(f)
-	m.Env = func() ([]string, error) { return []string{"A=1", "TOKEN=-x=y"}, nil }
+	m.EnvFile = envFile(t, "A=1", "TOKEN=-x=y")
 	if _, err := m.Create("w"); err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +488,7 @@ func TestTheProfilesVariablesAlsoGoToTheServersGlobalEnvironment(t *testing.T) {
 func TestAKeyRemovedFromEnvIsUnsetGlobally(t *testing.T) {
 	f := &fake{running: true, hasErr: errors.New("none"), globalKeys: "TAU_ENV_KEYS=A,GONE"}
 	m, _ := newMgr(f)
-	m.Env = func() ([]string, error) { return []string{"A=1"}, nil }
+	m.EnvFile = envFile(t, "A=1")
 	if _, err := m.Create("w"); err != nil {
 		t.Fatal(err)
 	}
@@ -501,7 +503,7 @@ func TestAKeyRemovedFromEnvIsUnsetGlobally(t *testing.T) {
 func TestAFailureSharingTheEnvironmentKillsTheNewSession(t *testing.T) {
 	f := &fake{running: true, hasErr: errors.New("none"), failOn: "set-environment"}
 	m, _ := newMgr(f)
-	m.Env = func() ([]string, error) { return []string{"A=1"}, nil }
+	m.EnvFile = envFile(t, "A=1")
 	if _, err := m.Create("w"); err == nil {
 		t.Fatal("want an error")
 	}
@@ -535,8 +537,8 @@ func indexOf(list []string, s string) int {
 func TestAnEnvErrorStopsTheSession(t *testing.T) {
 	f := &fake{running: true, hasErr: errors.New("none")}
 	m, _ := newMgr(f)
-	m.Env = func() ([]string, error) { return nil, errors.New("bad .env") }
-	if _, err := m.Create("w"); err == nil || !strings.Contains(err.Error(), "bad .env") {
+	m.EnvFile = t.TempDir()
+	if _, err := m.Create("w"); err == nil || !strings.HasPrefix(err.Error(), "env: ") {
 		t.Errorf("got %v", err)
 	}
 	for _, c := range f.calls {
@@ -574,7 +576,7 @@ func TestShellArgsOpenZshAsTheProfileUserWithTheSessionEnvironment(t *testing.T)
 	m, _ := newMgr(f)
 	m.Home = "/home/pi"
 	m.Workspace = "/workspace"
-	m.Env = func() ([]string, error) { return []string{"A=1"}, nil }
+	m.EnvFile = envFile(t, "A=1")
 	got, err := m.ShellArgs()
 	if err != nil {
 		t.Fatal(err)
@@ -601,35 +603,17 @@ func TestShellRunsOnTheTerminalAndNeedsARunningContainer(t *testing.T) {
 
 func TestShellFailsWhenTheEnvironmentCannotBeRead(t *testing.T) {
 	m, _ := newMgr(&fake{running: true})
-	m.Env = func() ([]string, error) { return nil, errors.New("bad env file") }
-	if _, err := m.ShellArgs(); err == nil || !strings.Contains(err.Error(), "bad env file") {
+	m.EnvFile = t.TempDir()
+	if _, err := m.ShellArgs(); err == nil || !strings.HasPrefix(err.Error(), "env: ") {
 		t.Errorf("got %v", err)
 	}
 }
 
-type countingClip struct{ pastes int }
-
-func (c *countingClip) Paste() { c.pastes++ }
-func (c *countingClip) Clear() {}
-
 func TestWithoutAClipboardAttachGoesThroughDocker(t *testing.T) {
 	f := &fake{running: true, sessions: twoSessions}
 	m, _ := newMgr(f)
-	if m.Clipboard() != nil {
-		t.Error("a manager with no clipboard reports one")
-	}
 	if err := m.Attach("main"); err != nil || len(f.attached) != 1 {
 		t.Errorf("err %v attached %v", err, f.attached)
-	}
-}
-
-func TestAManagerReportsItsClipboard(t *testing.T) {
-	f := &fake{running: true}
-	m, _ := newMgr(f)
-	c := &countingClip{}
-	m.Clip = c
-	if m.Clipboard() != c {
-		t.Error("the manager hides its clipboard")
 	}
 }
 
@@ -692,4 +676,14 @@ func TestSendWithNothingToSendRunsNothing(t *testing.T) {
 	if err := m.Send("main"); err != nil || len(f.calls) != 0 {
 		t.Errorf("%v %v", err, f.calls)
 	}
+}
+
+// envFile writes a .env file holding lines and returns its path.
+func envFile(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

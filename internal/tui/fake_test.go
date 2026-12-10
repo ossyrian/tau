@@ -1,178 +1,166 @@
 package tui
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/ossyrian/tau/internal/build"
 	"github.com/ossyrian/tau/internal/config"
-	"github.com/ossyrian/tau/internal/container"
-	"github.com/ossyrian/tau/internal/core"
+	"github.com/ossyrian/tau/internal/dockertest"
 	"github.com/ossyrian/tau/internal/envfile"
-	"github.com/ossyrian/tau/internal/proxy"
-	"github.com/ossyrian/tau/internal/relay"
-	"github.com/ossyrian/tau/internal/session"
-	"github.com/ossyrian/tau/internal/skills"
-	"github.com/ossyrian/tau/internal/workspace"
+	"github.com/ossyrian/tau/internal/tau"
 )
 
-// fakeAPI records calls and returns canned data.
-type fakeAPI struct {
-	mu       sync.Mutex
-	calls    []string
-	status   core.Status
-	sessions []session.Info
-	preview  map[string][]string
-	screens  map[string][]string // what Screen returns, by profile/name
-	skills   []skills.Skill
-	paths    []skills.PathInfo
-	vars     []envfile.Var
-	home     string
-	err      error // returned by every action
-	buildOut string
-	attach   []string
-
-	entries    []workspace.Entry
-	proxies    config.Proxies
-	proxyVars  map[string][]proxy.Var
-	proxyError error // returned by every proxy call
+// fixture is a tau home in a temporary directory with a fake docker and a
+// running container. The interface acts on its default profile.
+type fixture struct {
+	t        *testing.T
+	userHome string
+	home     string // the default profile's directory, which holds config.yaml
+	docker   *dockertest.Docker
+	tau      *tau.Tau
+	prof     *tau.Profile
 }
 
-func (f *fakeAPI) rec(s string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = append(f.calls, s)
-	return f.err
-}
-
-func (f *fakeAPI) did() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string{}, f.calls...)
-}
-
-func (f *fakeAPI) Status() core.Status                 { return f.status }
-func (f *fakeAPI) Start() (container.Outcome, error)   { return container.Started, f.rec("start") }
-func (f *fakeAPI) Stop() (container.Outcome, error)    { return container.Stopped, f.rec("stop") }
-func (f *fakeAPI) Restart() (container.Outcome, error) { return container.Restarted, f.rec("restart") }
-
-func (f *fakeAPI) Sessions() ([]session.Info, error) { return f.sessions, f.err }
-func (f *fakeAPI) Preview(int) (map[string][]string, error) {
-	return f.preview, f.err
-}
-func (f *fakeAPI) Screen(p, n string, _ int) ([]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.screens[p+"/"+n], f.err
-}
-func (f *fakeAPI) SendInput(p, n string, in ...session.Input) error {
-	for _, x := range in {
-		f.rec(fmt.Sprintf("send:%s/%s:%q/%q", p, n, x.Text, x.Key))
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	userHome, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	return f.err
+	repo := t.TempDir()
+	f := &fixture{t: t, userHome: userHome, home: filepath.Join(userHome, ".tau"), docker: &dockertest.Docker{}}
+	writeFile(t, filepath.Join(repo, "Dockerfile"), "FROM scratch\n"+build.Marker+"\n")
+	writeFile(t, filepath.Join(f.home, "config.yaml"), "packages:\n  a: {script: sa}\n")
+	f.tau = tau.Open(tau.Options{
+		Home: userHome, TauHome: f.home, Repo: repo,
+		ContainerName: "tau", ImageTag: "tau:latest", Ports: "8400", PiCmd: "pi",
+		Docker: f.docker, Stderr: io.Discard,
+	})
+	f.docker.Start()
+	f.prof = f.profile("")
+	return f
 }
-func (f *fakeAPI) CreateSession(n string) (string, error) {
-	return n, f.rec("create:" + n)
-}
-func (f *fakeAPI) KillSession(p, n string) (string, error) { return n, f.rec("kill:" + p + "/" + n) }
-func (f *fakeAPI) AttachArgs(p, n string) ([]string, error) {
-	f.rec("attach:" + p + "/" + n)
-	return append([]string{"exec", "-it", "tau", "attach"}, n), f.err
-}
 
-func (f *fakeAPI) Clipboard(p string) relay.Clipboard { return fakeClip(p) }
-
-// fakeClip is a clipboard that is only the profile's name.
-type fakeClip string
-
-func (fakeClip) Paste() {}
-func (fakeClip) Clear() {}
-
-func (f *fakeAPI) Skills() ([]skills.Skill, error)          { return f.skills, f.err }
-func (f *fakeAPI) ActivateSkill(n string) (string, error)   { return n, f.rec("activate:" + n) }
-func (f *fakeAPI) DeactivateSkill(n string) (string, error) { return n, f.rec("deactivate:" + n) }
-func (f *fakeAPI) SkillPaths() ([]skills.PathInfo, error)   { return f.paths, f.err }
-func (f *fakeAPI) AddSkillPath(p string) error              { return f.rec("addpath:" + p) }
-func (f *fakeAPI) RemoveSkillPath(p string) error           { return f.rec("rmpath:" + p) }
-func (f *fakeAPI) RenameSkillPath(o, n string) error        { return f.rec("mvpath:" + o + ">" + n) }
-
-func (f *fakeAPI) EnvVars() ([]envfile.Var, error) { return f.vars, f.err }
-func (f *fakeAPI) SetEnv(k, v string) error        { return f.rec("setenv:" + k + "=" + v) }
-func (f *fakeAPI) UnsetEnv(k string) (bool, error) { return true, f.rec("unsetenv:" + k) }
-
-func (f *fakeAPI) Proxies() (config.Proxies, error) { return f.proxies, f.proxyError }
-func (f *fakeAPI) SetProxyActive(n string, on bool) error {
-	if f.proxyError != nil {
-		return f.proxyError
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	f.rec(fmt.Sprintf("setproxyactive:%s=%v", n, on))
-	var act []string
-	for _, a := range f.proxies.Active {
-		if a != n {
-			act = append(act, a)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// profile opens the named profile, creating it when it does not exist.
+func (f *fixture) profile(name string) *tau.Profile {
+	f.t.Helper()
+	if name != "" && name != "default" {
+		if _, err := f.tau.Profiles.Select(name); err != nil {
+			if _, err := f.tau.Profiles.Create(name); err != nil {
+				f.t.Fatal(err)
+			}
 		}
 	}
-	if on {
-		act = append(act, n)
+	p, err := f.tau.Profile(name)
+	if err != nil {
+		f.t.Fatal(err)
 	}
-	f.proxies.Active = act
-	return nil
-}
-func (f *fakeAPI) ProxyVars(n string) ([]proxy.Var, error) { return f.proxyVars[n], f.proxyError }
-func (f *fakeAPI) SetProxyVar(n, k, v string) error {
-	f.rec("setproxyvar:" + n + ":" + k + "=" + v)
-	return f.proxyError
-}
-func (f *fakeAPI) UnsetProxyVar(n, k string) (bool, error) {
-	return true, f.rec("unsetproxyvar:" + n + ":" + k)
-}
-func (f *fakeAPI) ReloadProxies() error { return f.rec("reloadproxies") }
-func (f *fakeAPI) RefreshProxies(names []string) error {
-	return f.rec("refreshproxies:" + strings.Join(names, ","))
+	return p
 }
 
-func (f *fakeAPI) Workspaces() ([]workspace.Entry, error) { return f.entries, f.err }
-func (f *fakeAPI) AddWorkspace(src, name string, live bool) (workspace.Result, error) {
-	return workspace.Result{Entry: workspace.Entry{Name: name}}, f.rec(fmt.Sprintf("addws:%s:%s:%v", src, name, live))
-}
-func (f *fakeAPI) RemoveWorkspace(name string) (workspace.Entry, error) {
-	return workspace.Entry{Name: name}, f.rec("rmws:" + name)
-}
-
-func (f *fakeAPI) LoadConfig() (*config.Config, error) { return config.Load(f.home) }
-func (f *fakeAPI) Build(noCache bool, out io.Writer) error {
-	if noCache {
-		f.rec("build:nocache")
-	} else {
-		f.rec("build")
-	}
-	io.WriteString(out, f.buildOut)
-	return f.err
-}
-
-func newFake(t *testing.T) *fakeAPI {
+func writeConfig(t *testing.T, f *fixture, base, runtime string) {
 	t.Helper()
-	h := t.TempDir()
-	os.WriteFile(filepath.Join(h, "config.yaml"), []byte("packages:\n  a: {script: sa}\n"), 0o644)
-	return &fakeAPI{
-		home: h,
-		status: core.Status{
-			Container: container.State{Exists: true, Running: true, Started: time.Now().Add(-90 * time.Minute)},
-			Image:     build.ImageCurrent, Profile: "default",
-		},
-	}
-}
-
-func writeConfig(t *testing.T, f *fakeAPI, base, runtime string) {
-	t.Helper()
-	os.WriteFile(filepath.Join(f.home, "config.yaml"), []byte(base), 0o644)
+	writeFile(t, filepath.Join(f.home, "config.yaml"), base)
 	if runtime != "" {
-		os.WriteFile(filepath.Join(f.home, "config.runtime.yaml"), []byte(runtime), 0o644)
+		writeFile(t, filepath.Join(f.home, "config.runtime.yaml"), runtime)
 	}
+}
+
+// addSkill makes a skill in the default search path and returns its directory.
+func (f *fixture) addSkill(name, body string) string {
+	f.t.Helper()
+	dir := filepath.Join(f.userHome, ".agents", "skills", name)
+	writeFile(f.t, filepath.Join(dir, "SKILL.md"), body)
+	return dir
+}
+
+// activeSkills is skills.active in config.yaml.
+func (f *fixture) activeSkills() []string {
+	s, err := config.LoadSkills(f.home)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return s.Active
+}
+
+// setVars writes the default profile's .env.
+func (f *fixture) setVars(lines ...string) {
+	writeFile(f.t, f.prof.EnvFile(), strings.Join(lines, "\n")+"\n")
+}
+
+func (f *fixture) vars() []envfile.Var {
+	v, err := envfile.List(f.prof.EnvFile())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return v
+}
+
+// activeProxies is proxies.active in config.yaml.
+func (f *fixture) activeProxies() []string {
+	p, err := config.LoadProxies(f.home)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return p.Active
+}
+
+// addSession starts a session of the named profile in the container.
+func (f *fixture) addSession(profile, name string) {
+	f.docker.AddSession(f.profile(profile).User, name)
+}
+
+// state is everything an action can change: the config, the .env and the
+// docker calls so far.
+func (f *fixture) state() string {
+	cfg, _ := os.ReadFile(filepath.Join(f.home, "config.yaml"))
+	env, _ := os.ReadFile(f.prof.EnvFile())
+	return string(cfg) + "\x00" + string(env) + "\x00" + strings.Join(f.docker.Did(), "\n")
+}
+
+// ran reports whether a docker call starts with first.
+func (f *fixture) ran(first string) bool {
+	return slices.ContainsFunc(f.docker.Calls, func(c []string) bool { return c[0] == first })
+}
+
+// sent lists what was typed into sessions, one entry per input, as
+// "send:<profile>/<session>:<text>/<key>".
+func (f *fixture) sent() []string {
+	var out []string
+	for _, c := range f.docker.Calls {
+		i := slices.Index(c, "tmux")
+		if c[0] != "exec" || i < 0 || !slices.Contains(c, "send-keys") {
+			continue
+		}
+		profile := strings.TrimPrefix(c[slices.Index(c, "-u")+1], "p-")
+		if profile == "pi" {
+			profile = "default"
+		}
+		for cmd := range strings.SplitSeq(strings.Join(c[i+5:], "\x00"), "\x00;\x00") {
+			a := strings.Split(cmd, "\x00")
+			session := strings.Trim(a[2], "=:")
+			text, key := "", a[3]
+			if a[3] == "-l" {
+				text, key = a[5], ""
+			}
+			out = append(out, "send:"+profile+"/"+session+":"+strconv.Quote(text)+"/"+strconv.Quote(key))
+		}
+	}
+	return out
 }

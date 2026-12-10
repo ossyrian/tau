@@ -16,7 +16,7 @@ func (a *App) profilesCmd() *cobra.Command {
 			return a.profileList()
 		}},
 		&cobra.Command{Use: "new NAME", Short: "create a profile", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
-			p, err := profile.Set{Root: a.tauHome()}.Create(args[0])
+			p, err := a.tau.Profiles.Create(args[0])
 			if err != nil {
 				return err
 			}
@@ -24,7 +24,7 @@ func (a *App) profilesCmd() *cobra.Command {
 			return nil
 		}},
 		&cobra.Command{Use: "workspaces NAME MODE", Short: "set a profile's workspace mode (shared or isolated)", Args: cobra.ExactArgs(2), RunE: func(_ *cobra.Command, args []string) error {
-			p, err := profile.Set{Root: a.tauHome()}.Select(args[0])
+			p, err := a.tau.Profiles.Select(args[0])
 			if err != nil {
 				return err
 			}
@@ -41,7 +41,7 @@ func (a *App) profilesCmd() *cobra.Command {
 }
 
 func (a *App) profileList() error {
-	profiles, err := a.allProfiles()
+	profiles, err := a.tau.Profiles.List()
 	if err != nil {
 		return err
 	}

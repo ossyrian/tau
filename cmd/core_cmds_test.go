@@ -2,79 +2,30 @@ package cmd
 
 import (
 	"errors"
-	"io"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/ossyrian/tau/internal/build"
-	"github.com/ossyrian/tau/internal/container"
-	"github.com/ossyrian/tau/internal/core"
-	"github.com/ossyrian/tau/internal/profile"
-	"github.com/ossyrian/tau/internal/session"
-	"github.com/ossyrian/tau/internal/skills"
+	"github.com/ossyrian/tau/internal/config"
+	"github.com/ossyrian/tau/internal/tau"
 )
 
-type fakeLife struct {
-	st    container.State
-	calls []string
-}
-
-func (f *fakeLife) Start() (container.Outcome, error) {
-	f.calls = append(f.calls, "start")
-	return container.Started, nil
-}
-func (f *fakeLife) Stop() (container.Outcome, error) {
-	f.calls = append(f.calls, "stop")
-	return container.Stopped, nil
-}
-func (f *fakeLife) Restart() (container.Outcome, error) {
-	f.calls = append(f.calls, "restart")
-	return container.Restarted, nil
-}
-func (f *fakeLife) State() (container.State, error) { return f.st, nil }
-
-type fakeSk struct {
-	list  []skills.Skill
-	paths []skills.PathInfo
-	err   error
-	drift int
-	log   *[]string
-}
-
-func (f fakeSk) rec(s string) error {
-	if f.log != nil {
-		*f.log = append(*f.log, s)
-	}
-	return f.err
-}
-func (f fakeSk) List() ([]skills.Skill, error)       { return f.list, f.err }
-func (f fakeSk) Paths() ([]skills.PathInfo, error)   { return f.paths, f.err }
-func (f fakeSk) Activate(n string) (string, error)   { return filepath.Base(n), f.rec("on:" + n) }
-func (f fakeSk) Deactivate(n string) (string, error) { return filepath.Base(n), f.rec("off:" + n) }
-func (f fakeSk) AddPath(p string) error              { return f.rec("add:" + p) }
-func (f fakeSk) RemovePath(p string) error           { return f.rec("rm:" + p) }
-func (f fakeSk) RenamePath(o, n string) error        { return f.rec("mv:" + o + ">" + n) }
-func (f fakeSk) Drift() (int, error)                 { return f.drift, nil }
-
-// coreHarness wires a Core with fakes into h.app.
-func coreHarness(t *testing.T, base, runtime string) (*harness, *fakeLife) {
+// skill makes a skill directory in the default search path and returns it.
+func (h *harness) skill(t *testing.T, name string) string {
 	t.Helper()
-	h := newHarness(t, base, runtime)
-	life := &fakeLife{}
-	h.app.Core = &core.Core{
-		Home: h.home, EnvFile: filepath.Join(h.home, ".env"),
-		Profile: profile.Profile{Name: "default", Dir: h.home, User: "pi", UID: 1000},
-		Life:    life, Skill: fakeSk{}, Images: stubImages{status: build.ImageCurrent},
-	}
-	return h, life
+	dir := filepath.Join(h.env["HOME"], ".agents", "skills", name)
+	write(t, filepath.Join(dir, "SKILL.md"), "# "+name)
+	return dir
 }
 
 func TestStatusReportsEachFact(t *testing.T) {
-	h, life := coreHarness(t, goodBase, "packages:\n  x: {script: echo x}\n")
-	life.st = container.State{Exists: true, Running: true, Env: map[string]string{}}
-	h.app.Core.Skill = fakeSk{drift: 1}
+	h := newHarness(t, goodBase+"skills:\n  active: [voice]\n", "packages:\n  x: {script: echo x}\n")
+	h.skill(t, "voice")
+	if code := h.app.Run([]string{"build", "--ignore-drift"}); code != 0 {
+		t.Fatal(h.err)
+	}
+	h.docker.Start()
 	if code := h.app.Run([]string{"status"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
@@ -86,23 +37,20 @@ func TestStatusReportsEachFact(t *testing.T) {
 }
 
 func TestStatusSaysWhetherTheContainerIsRunningStoppedOrMissing(t *testing.T) {
-	for _, c := range []struct {
-		st   container.State
-		want string
-	}{
-		{container.State{}, "not"},
-		{container.State{Exists: true}, "stopped"},
-		{container.State{Exists: true, Running: true, Env: map[string]string{}}, "running"},
+	for want, setup := range map[string]func(h *harness){
+		"not":     func(*harness) {},
+		"stopped": func(h *harness) { h.docker.State.Exists = true },
+		"running": func(h *harness) { h.docker.Start() },
 	} {
-		h, life := coreHarness(t, goodBase, "")
-		life.st = c.st
+		h := newHarness(t, goodBase, "")
+		setup(h)
 		h.app.Run([]string{"status"})
-		assertHasWords(t, rowOf(t, h.out.String(), "default"), c.want)
+		assertHasWords(t, rowOf(t, h.out.String(), "default"), want)
 	}
 }
 
 func TestStatusProblemsGoToStderrAndFailTheCommand(t *testing.T) {
-	h, _ := coreHarness(t, "packages: [bad", "")
+	h := newHarness(t, "packages: [bad", "")
 	if code := h.app.Run([]string{"status"}); code != 1 || !strings.Contains(h.err.String(), "config") {
 		t.Errorf("exit %d err %q", code, h.err)
 	}
@@ -112,54 +60,54 @@ func TestStatusProblemsGoToStderrAndFailTheCommand(t *testing.T) {
 }
 
 func TestSkillsListShowsNameStateAndPath(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
-	h.app.Core.Skill = fakeSk{list: []skills.Skill{
-		{Name: "foo", Path: "/p/foo", Active: true, State: skills.Synced},
-		{Name: "barbaz", Path: "/p/barbaz", State: skills.Inactive},
-	}}
+	h := newHarness(t, "skills:\n  active: [foo]\n", "")
+	foo, barbaz := h.skill(t, "foo"), h.skill(t, "barbaz")
+	h.docker.Start()
+	h.docker.State.Mounts["/home/pi/.pi/agent/skills/foo"] = foo
 	if code := h.app.Run([]string{"skills", "list"}); code != 0 {
 		t.Fatal(h.err)
 	}
-	assertHasWords(t, rowOf(t, h.out.String(), "foo"), "synced", "/p/foo")
-	assertHasWords(t, rowOf(t, h.out.String(), "barbaz"), "inactive", "/p/barbaz")
+	assertHasWords(t, rowOf(t, h.out.String(), "foo"), "synced", foo)
+	assertHasWords(t, rowOf(t, h.out.String(), "barbaz"), "inactive", barbaz)
 }
 
 func TestSkillsActivateAndDeactivate(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
-	var log []string
-	h.app.Core.Skill = fakeSk{log: &log}
+	h := newHarness(t, goodBase, "")
+	h.skill(t, "voice")
 	h.app.Run([]string{"skills", "activate", "voice"})
-	h.app.Run([]string{"skills", "deactivate", "/p/old"})
-	if h.out.String() != "voice\nold\n" {
+	if got, _ := config.LoadSkills(h.home); !reflect.DeepEqual(got.Active, []string{"voice"}) {
+		t.Errorf("active %v", got.Active)
+	}
+	h.app.Run([]string{"skills", "deactivate", "voice"})
+	if h.out.String() != "voice\nvoice\n" {
 		t.Errorf("out %q", h.out)
 	}
-	if !reflect.DeepEqual(log, []string{"on:voice", "off:/p/old"}) {
-		t.Errorf("calls %v", log)
+	if got, _ := config.LoadSkills(h.home); len(got.Active) != 0 {
+		t.Errorf("active %v", got.Active)
 	}
 }
 
 func TestSkillsPaths(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
-	var log []string
-	h.app.Core.Skill = fakeSk{log: &log, paths: []skills.PathInfo{
-		{Path: "~/.agents/skills", Found: true, Skills: 3}, {Path: "/gone"},
-	}}
+	h := newHarness(t, "skills:\n  paths: [~/.agents/skills, /gone]\n", "")
+	h.skill(t, "a")
+	h.skill(t, "b")
 	if code := h.app.Run([]string{"skills", "paths", "list"}); code != 0 {
 		t.Fatal(h.err)
 	}
-	assertHasWords(t, rowOf(t, h.out.String(), "~/.agents/skills"), "found", "3")
+	assertHasWords(t, rowOf(t, h.out.String(), "~/.agents/skills"), "found", "2")
 	assertHasWords(t, rowOf(t, h.out.String(), "/gone"), "missing", "0")
 	h.out.Reset()
-	h.app.Run([]string{"skills", "paths", "add", "/x"})
-	h.app.Run([]string{"skills", "paths", "rm", "/y"})
-	if h.out.String() != "/x\n/y\n" || !reflect.DeepEqual(log, []string{"add:/x", "rm:/y"}) {
-		t.Errorf("out %q calls %v", h.out, log)
+	extra := realDir(t)
+	h.app.Run([]string{"skills", "paths", "add", extra})
+	h.app.Run([]string{"skills", "paths", "rm", "/gone"})
+	got, _ := config.LoadSkills(h.home)
+	if h.out.String() != extra+"\n/gone\n" || !reflect.DeepEqual(got.Paths, []string{"~/.agents/skills", extra}) {
+		t.Errorf("out %q paths %v", h.out, got.Paths)
 	}
 }
 
 func TestSkillsErrorsAndUsage(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
-	h.app.Core.Skill = fakeSk{err: errors.New("nope")}
+	h := newHarness(t, "skills: [broken]\n", "")
 	for _, args := range [][]string{
 		{"skills", "list"}, {"skills", "activate", "x"}, {"skills", "deactivate", "x"},
 		{"skills", "paths", "list"}, {"skills", "paths", "add", "/x"}, {"skills", "paths", "rm", "/x"},
@@ -181,7 +129,7 @@ func TestSkillsErrorsAndUsage(t *testing.T) {
 }
 
 func TestEnvCommands(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
+	h := newHarness(t, goodBase, "")
 	for _, args := range [][]string{{"env", "set", "TOKEN", "abcdefgh1234"}, {"env", "set", "PLAIN=hello"}, {"env", "set", "EQ=a=b"}} {
 		if code := h.app.Run(args); code != 0 {
 			t.Fatalf("%v: %s", args, h.err)
@@ -208,7 +156,7 @@ func TestEnvCommands(t *testing.T) {
 }
 
 func TestEnvNeverEchoesSecretsOnSet(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
+	h := newHarness(t, goodBase, "")
 	h.app.Run([]string{"env", "set", "SECRET", "supersecretvalue"})
 	if strings.Contains(h.out.String()+h.err.String(), "supersecretvalue") {
 		t.Errorf("secret echoed: %q %q", h.out, h.err)
@@ -219,7 +167,7 @@ func TestEnvNeverEchoesSecretsOnSet(t *testing.T) {
 }
 
 func TestEnvUsageAndErrors(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
+	h := newHarness(t, goodBase, "")
 	for _, args := range [][]string{{"env", "bogus"}, {"env", "set"}, {"env", "set", "A"}, {"env", "set", "A", "b", "c"}, {"env", "unset"}, {"env", "list", "x"}} {
 		if code := h.app.Run(args); code != 1 {
 			t.Errorf("%v: exit %d", args, code)
@@ -230,46 +178,26 @@ func TestEnvUsageAndErrors(t *testing.T) {
 	}
 }
 
-func TestCoreCommandsWithoutACoreFailCleanly(t *testing.T) {
-	h := newHarness(t, goodBase, "")
-	for _, cmd := range []string{"status", "refresh", "skills", "env"} {
-		args := []string{cmd}
-		switch cmd {
-		case "skills":
-			args = append(args, "list")
-		case "env":
-			args = append(args, "list")
-		}
-		if code := h.app.Run(args); code != 1 {
-			t.Errorf("%s: exit %d", cmd, code)
-		}
-	}
-}
-
-func TestInteractiveFlagStartsTheTUI(t *testing.T) {
+func TestInteractiveFlagStartsTheTUIOnTheSelectedProfile(t *testing.T) {
 	for _, flag := range []string{"-i", "--interactive"} {
-		h, _ := coreHarness(t, goodBase, "")
-		ran := 0
-		h.app.TUI = func() error { ran++; return nil }
-		if code := h.app.Run([]string{flag}); code != 0 || ran != 1 {
-			t.Errorf("%s: exit %d ran %d", flag, code, ran)
+		h := newHarness(t, goodBase, "")
+		var got *tau.Profile
+		h.app.TUI = func(p *tau.Profile) error { got = p; return nil }
+		if code := h.app.Run([]string{flag}); code != 0 || got == nil || got.Name != "default" {
+			t.Errorf("%s: exit %d profile %v", flag, code, got)
 		}
 	}
 }
 
-func TestInteractiveNeedsATerminalAndATUI(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
-	h.app.TUI = func() error { t.Error("ran without a terminal"); return nil }
+func TestInteractiveNeedsATerminal(t *testing.T) {
+	h := newHarness(t, goodBase, "")
+	h.app.TUI = func(*tau.Profile) error { t.Error("ran without a terminal"); return nil }
 	h.app.Interactive = false
 	if code := h.app.Run([]string{"-i"}); code != 1 || !strings.Contains(h.err.String(), "terminal") {
 		t.Errorf("exit %d err %q", code, h.err)
 	}
 	h.app.Interactive = true
-	h.app.TUI = nil
-	if code := h.app.Run([]string{"-i"}); code != 1 {
-		t.Errorf("no TUI: exit %d", code)
-	}
-	h.app.TUI = func() error { return errors.New("render broke") }
+	h.app.TUI = func(*tau.Profile) error { return errors.New("render broke") }
 	if code := h.app.Run([]string{"-i"}); code != 1 || !strings.Contains(h.err.String(), "render broke") {
 		t.Errorf("exit %d err %q", code, h.err)
 	}
@@ -278,20 +206,8 @@ func TestInteractiveNeedsATerminalAndATUI(t *testing.T) {
 	}
 }
 
-type stubImages struct {
-	status build.ImageStatus
-}
-
-func (s stubImages) Plan([]build.ProfileConfig) (build.Plan, error) {
-	return build.Plan{Hash: "h"}, nil
-}
-func (s stubImages) Build(build.Plan, bool, io.Writer) error  { return nil }
-func (s stubImages) Status(string) (build.ImageStatus, error) { return s.status, nil }
-
-var _ = session.Info{}
-
 func TestEnvSetWarnsOnACredentialNameOnly(t *testing.T) {
-	h, _ := coreHarness(t, goodBase, "")
+	h := newHarness(t, goodBase, "")
 	h.app.Run([]string{"env", "set", "API_TOKEN", "x"})
 	if !strings.Contains(h.err.String(), "tau proxies env set") {
 		t.Errorf("no warning: %q", h.err)

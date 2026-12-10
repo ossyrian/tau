@@ -3,7 +3,7 @@ package container
 import (
 	"fmt"
 	"io"
-	"slices"
+	"os/exec"
 	"strings"
 )
 
@@ -38,29 +38,13 @@ func (o Outcome) Text() (text, hint string) {
 	return string(o), ""
 }
 
-// Lifecycle starts, stops and restarts the tau container.
+// Lifecycle creates, removes and inspects the tau container.
 type Lifecycle struct {
 	D    Docker
 	Spec Spec
 	// Repo is the tau checkout, the source of pi-config.
 	Repo   string
-	Stderr io.Writer // warnings
-	// Tracked lists the files git tracks under a directory.
-	Tracked func(dir string) ([]string, error)
-	// After runs once the container is up: it starts the proxy servers. A
-	// failure is reported but the container stays, because it is usable
-	// without proxies and `tau proxies reload` retries.
-	After func() error
-	// Members, when set, lists the profiles at each start, so a profile added
-	// since tau began is included. It replaces Spec.Profiles.
-	Members func() ([]Member, error)
-	// Skills resolves a profile's active skills at each start. Warnings are
-	// printed. An error stops the start: a broken config must not start the
-	// agent without the skills the user chose.
-	Skills func(profile string) ([]SkillMount, []string, error)
-	// Rules returns the host directory of rules at each start. An error stops
-	// the start, as for Skills.
-	Rules func() (string, error)
+	Stderr io.Writer
 }
 
 func (l *Lifecycle) exists() bool {
@@ -74,67 +58,24 @@ func (l *Lifecycle) Running() bool {
 	return err == nil && strings.TrimSpace(out) == "true"
 }
 
-// create always makes a fresh container. `docker start` would reuse the old
-// settings and miss changes to .env, mounts and ports, and a stopped container
-// holds no sessions or credentials worth keeping.
-func (l *Lifecycle) create() error {
-	// Resolve first: a broken config must not remove a working container.
+// Create makes a fresh container for the given profiles and rules
+// directory, removing any old one first. A fresh container picks up every
+// change to mounts and ports, which `docker start` would not.
+func (l *Lifecycle) Create(profiles []Member, rules string) error {
 	spec := l.Spec
-	spec.Profiles = slices.Clone(l.Spec.Profiles)
-	if l.Members != nil {
-		members, err := l.Members()
-		if err != nil {
-			return fmt.Errorf("profiles: %w", err)
-		}
-		spec.Profiles = members
-	}
-	if l.Skills != nil {
-		for i, m := range spec.Profiles {
-			mounts, warnings, err := l.Skills(m.Profile.Name)
-			if err != nil {
-				return fmt.Errorf("skills (%s): %w", m.Profile.Name, err)
-			}
-			for _, w := range warnings {
-				fmt.Fprintf(l.Stderr, "tau: %s\n", w)
-			}
-			spec.Profiles[i].Skills = mounts
-		}
-	}
-	if l.Rules != nil {
-		rules, err := l.Rules()
-		if err != nil {
-			return fmt.Errorf("rules: %w", err)
-		}
-		spec.Rules = rules
-	}
+	spec.Profiles, spec.Rules = profiles, rules
 	if l.exists() {
-		if _, err := l.D.Output("rm", "-f", l.Spec.Name); err != nil {
+		if _, err := l.D.Output("rm", "-f", spec.Name); err != nil {
 			return err
 		}
 	}
-	if err := Prepare(spec, l.Repo, l.Tracked); err != nil {
+	if err := Prepare(spec, l.Repo, gitTracked); err != nil {
 		return err
 	}
 	if _, err := l.D.Output(RunArgs(spec, l.Stderr)...); err != nil {
 		return fmt.Errorf("docker run: %w", err)
 	}
-	if l.After != nil {
-		if err := l.After(); err != nil {
-			return fmt.Errorf("container started, but the proxy servers did not: %w (tau proxies reload retries)", err)
-		}
-	}
 	return nil
-}
-
-// Start creates and starts the container unless it is already running.
-func (l *Lifecycle) Start() (Outcome, error) {
-	if l.Running() {
-		return AlreadyRunning, nil
-	}
-	if err := l.create(); err != nil {
-		return "", err
-	}
-	return Started, nil
 }
 
 // Stop removes the container. Its sessions are lost.
@@ -148,13 +89,13 @@ func (l *Lifecycle) Stop() (Outcome, error) {
 	return Stopped, nil
 }
 
-// Restart recreates the container if it is running; otherwise it does nothing.
-func (l *Lifecycle) Restart() (Outcome, error) {
-	if !l.Running() {
-		return NotRunning, nil
+// gitTracked lists the files git tracks under dir, relative to dir.
+func gitTracked(dir string) ([]string, error) {
+	cmd := exec.Command("git", "ls-files", "-z")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files in %s: %w", dir, err)
 	}
-	if err := l.create(); err != nil {
-		return "", err
-	}
-	return Restarted, nil
+	return strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 }), nil
 }

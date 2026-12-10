@@ -10,6 +10,7 @@ import (
 	bkey "charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/ossyrian/tau/internal/tau"
 	"github.com/ossyrian/tau/internal/theme"
 	"github.com/ossyrian/tau/internal/workspace"
 )
@@ -32,7 +33,7 @@ const (
 // workspaces is two panes: the profile's workspace entries as a table, and the
 // selected entry's files below.
 type workspaces struct {
-	api     API
+	prof    *tau.Profile
 	profile string
 	m       *master
 	entries []workspace.Entry
@@ -45,9 +46,9 @@ type workspaces struct {
 	input textinput.Model
 }
 
-func newWorkspaces(api API) section {
+func newWorkspaces(prof *tau.Profile) section {
 	return &workspaces{
-		api:   api,
+		prof:  prof,
 		m:     newMaster(true, "PROFILE", "NAME", "KIND", "AGENT SEES", "HOST PATH"),
 		input: newInput("", 60),
 	}
@@ -71,10 +72,10 @@ func (w *workspaces) Keys() []bkey.Binding {
 }
 
 func (w *workspaces) Enter() tea.Cmd {
-	api := w.api
+	prof := w.prof
 	return func() tea.Msg {
-		e, err := api.Workspaces()
-		return workspacesLoadedMsg{api.Status().Profile, e, err}
+		e, err := prof.Workspaces.List()
+		return workspacesLoadedMsg{prof.Name, e, err}
 	}
 }
 
@@ -144,7 +145,7 @@ func (w *workspaces) browse(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return confirm(warn, func() tea.Cmd {
 			return run("removing "+e.Name, func() (string, error) {
-				_, err := w.api.RemoveWorkspace(e.Name)
+				_, err := w.prof.Workspaces.Remove(e.Name)
 				return "removed " + e.Name + liveNote(e), err
 			})
 		})
@@ -182,7 +183,7 @@ func (w *workspaces) adding(msg tea.KeyPressMsg) tea.Cmd {
 		w.step = wsBrowse
 		w.input.Blur()
 		return run("adding "+dir, func() (string, error) {
-			res, err := w.api.AddWorkspace(dir, name, live)
+			res, err := w.prof.Workspaces.Add(dir, name, live)
 			if err != nil {
 				return "", err
 			}

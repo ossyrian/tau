@@ -7,31 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ossyrian/tau/internal/build"
 	"github.com/ossyrian/tau/internal/config"
-	"github.com/ossyrian/tau/internal/core"
 	"github.com/ossyrian/tau/internal/profile"
 	"github.com/ossyrian/tau/internal/proxy"
 )
-
-type fakeProxyHost struct {
-	reloads   int
-	refreshed [][]string
-	err       error
-}
-
-func (f *fakeProxyHost) Reload() error { f.reloads++; return f.err }
-func (f *fakeProxyHost) Refresh(names []string) error {
-	f.refreshed = append(f.refreshed, names)
-	return f.err
-}
-
-func (f *fakeProxyHost) store(h *harness) *proxy.Store {
-	return &proxy.Store{
-		DefaultDir: h.home, Dir: h.app.configDir(),
-		Secrets: &proxy.Secrets{Dir: filepath.Join(h.home, "secrets")}, Servers: f,
-	}
-}
 
 const awsDefs = `proxies:
   packages:
@@ -49,25 +28,43 @@ const awsDefs = `proxies:
   active: [aws]
 `
 
-func proxyHarness(t *testing.T) (*harness, *fakeProxyHost) {
+// proxyHarness has awsDefs in the default profile and a running container,
+// so a change reaches the proxy servers.
+func proxyHarness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t, awsDefs, "")
-	f := &fakeProxyHost{}
-	h.app.Core = coreFor(h)
-	h.app.Core.Proxy = f.store(h)
-	h.app.Select = func(string) error {
-		// a profile selected with -p gets a store for its own directory
-		h.app.Core.Proxy = &proxy.Store{
-			DefaultDir: h.home, Dir: h.app.configDir(),
-			Secrets: &proxy.Secrets{Dir: filepath.Join(h.home, "secrets")}, Servers: f,
+	h.docker.Start()
+	return h
+}
+
+// reloads counts the reloads the servers got: each reinstalls the shims.
+func (h *harness) reloads() int {
+	n := 0
+	for i, c := range h.docker.Calls {
+		if c[0] == "exec" && strings.Contains(h.docker.Stdin[i], "mkdir -p "+proxy.ShimDir) {
+			n++
 		}
-		return nil
 	}
-	return h, f
+	return n
+}
+
+// served lists the proxies whose servers were started with fresh credentials.
+func (h *harness) served() []string {
+	var out []string
+	for _, c := range h.docker.Calls {
+		if i := slices.Index(c, `tau-proxy serve "$1" < "$2"`); i >= 0 {
+			out = append(out, c[i+2])
+		}
+	}
+	return out
+}
+
+func secretsOf(h *harness) *proxy.Secrets {
+	return &proxy.Secrets{Dir: filepath.Join(h.home, "secrets")}
 }
 
 func TestProxyListShowsEachDefinitionAndWhetherTheProfileUsesIt(t *testing.T) {
-	h, _ := proxyHarness(t)
+	h := proxyHarness(t)
 	if code := h.app.Run([]string{"proxies", "list"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
@@ -76,17 +73,17 @@ func TestProxyListShowsEachDefinitionAndWhetherTheProfileUsesIt(t *testing.T) {
 }
 
 func TestProgramPathIsAbsoluteForSystemAndPackagedBinaries(t *testing.T) {
-	if got := programPath(config.Proxy{SystemBinary: "/usr/bin/git"}); got != "/usr/bin/git" {
+	if got := proxy.ProgramPath(config.Proxy{SystemBinary: "/usr/bin/git"}); got != "/usr/bin/git" {
 		t.Errorf("system: %q", got)
 	}
-	got := programPath(config.Proxy{Package: "aws-cli", Binary: "bin/aws"})
+	got := proxy.ProgramPath(config.Proxy{Package: "aws-cli", Binary: "bin/aws"})
 	if want := proxy.PackagePrefix("aws-cli") + "/bin/aws"; got != want {
 		t.Errorf("packaged: %q want %q", got, want)
 	}
 }
 
 func TestProxyUseAndUnuseChangeTheProfilesList(t *testing.T) {
-	h, f := proxyHarness(t)
+	h := proxyHarness(t)
 	if code := h.app.Run([]string{"proxies", "activate", "gh"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
@@ -94,8 +91,8 @@ func TestProxyUseAndUnuseChangeTheProfilesList(t *testing.T) {
 	if !strings.Contains(string(data), "gh") || !strings.Contains(string(data), "aws") {
 		t.Errorf("config:\n%s", data)
 	}
-	if f.reloads != 1 {
-		t.Errorf("reloads %d: a change must reach the running servers", f.reloads)
+	if h.reloads() != 1 {
+		t.Errorf("reloads %d: a change must reach the running servers", h.reloads())
 	}
 	if code := h.app.Run([]string{"proxies", "deactivate", "aws"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
@@ -107,7 +104,7 @@ func TestProxyUseAndUnuseChangeTheProfilesList(t *testing.T) {
 }
 
 func TestProxyUseRefusesAnUndefinedProxyAndRepeats(t *testing.T) {
-	h, _ := proxyHarness(t)
+	h := proxyHarness(t)
 	if code := h.app.Run([]string{"proxies", "activate", "ghost"}); code != 1 || !strings.Contains(h.err.String(), "ghost") {
 		t.Errorf("exit %d err %q", code, h.err)
 	}
@@ -120,7 +117,7 @@ func TestProxyUseRefusesAnUndefinedProxyAndRepeats(t *testing.T) {
 }
 
 func TestProxyEnvSetStoresASecretAndNeverPrintsIt(t *testing.T) {
-	h, f := proxyHarness(t)
+	h := proxyHarness(t)
 	if code := h.app.Run([]string{"proxies", "env", "set", "aws", "AWS_SECRET_ACCESS_KEY", "super-secret-value"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
@@ -131,17 +128,17 @@ func TestProxyEnvSetStoresASecretAndNeverPrintsIt(t *testing.T) {
 	if err != nil || st.Mode().Perm() != 0o600 {
 		t.Errorf("secret file: %v %v", st, err)
 	}
-	if f.reloads != 1 {
-		t.Errorf("reloads %d", f.reloads)
+	if h.reloads() != 1 {
+		t.Errorf("reloads %d", h.reloads())
 	}
 }
 
 func TestProxyEnvSetAcceptsKeyEqualsValueAndRefusesAnUndefinedProxy(t *testing.T) {
-	h, _ := proxyHarness(t)
+	h := proxyHarness(t)
 	if code := h.app.Run([]string{"proxies", "env", "set", "aws", "A=b=c"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
-	vars, _ := h.app.Core.Proxy.(*proxy.Store).Secrets.Vars("aws")
+	vars, _ := secretsOf(h).Vars("aws")
 	if len(vars) != 1 || vars[0].Key != "A" || vars[0].Value != "b=c" {
 		t.Errorf("got %v", vars)
 	}
@@ -154,7 +151,7 @@ func TestProxyEnvSetAcceptsKeyEqualsValueAndRefusesAnUndefinedProxy(t *testing.T
 }
 
 func TestProxyEnvLsMasksValuesUnlessAsked(t *testing.T) {
-	h, _ := proxyHarness(t)
+	h := proxyHarness(t)
 	secretsOf(h).Set("aws", "AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI-K7MDENG")
 	h.app.Run([]string{"proxies", "env", "list", "aws"})
 	if strings.Contains(h.out.String(), "wJalrXUtnFEMI") || !strings.Contains(h.out.String(), "AWS_SECRET_ACCESS_KEY") {
@@ -168,13 +165,13 @@ func TestProxyEnvLsMasksValuesUnlessAsked(t *testing.T) {
 }
 
 func TestProxyEnvUnsetRemovesAKeyAndReloads(t *testing.T) {
-	h, f := proxyHarness(t)
+	h := proxyHarness(t)
 	secretsOf(h).Set("aws", "A", "1")
 	if code := h.app.Run([]string{"proxies", "env", "unset", "aws", "A"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
-	if v, _ := secretsOf(h).Vars("aws"); len(v) != 0 || f.reloads != 1 {
-		t.Errorf("vars %v reloads %d", v, f.reloads)
+	if v, _ := secretsOf(h).Vars("aws"); len(v) != 0 || h.reloads() != 1 {
+		t.Errorf("vars %v reloads %d", v, h.reloads())
 	}
 	if code := h.app.Run([]string{"proxies", "env", "unset", "aws", "A"}); code != 1 {
 		t.Error("a missing key was reported as removed")
@@ -182,15 +179,15 @@ func TestProxyEnvUnsetRemovesAKeyAndReloads(t *testing.T) {
 }
 
 func TestProxyReloadAsksTheServersToReload(t *testing.T) {
-	h, f := proxyHarness(t)
-	if code := h.app.Run([]string{"proxies", "reload"}); code != 0 || f.reloads != 1 {
-		t.Errorf("exit %d reloads %d err %q", code, f.reloads, h.err)
+	h := proxyHarness(t)
+	if code := h.app.Run([]string{"proxies", "reload"}); code != 0 || h.reloads() != 1 {
+		t.Errorf("exit %d reloads %d err %q", code, h.reloads(), h.err)
 	}
 }
 
 func TestAReloadFailureAfterAChangeIsReportedButTheChangeStays(t *testing.T) {
-	h, f := proxyHarness(t)
-	f.err = os.ErrDeadlineExceeded
+	h := proxyHarness(t)
+	h.docker.State.Running = false
 	code := h.app.Run([]string{"proxies", "env", "set", "aws", "A", "1"})
 	if code != 1 || !strings.Contains(h.err.String(), "saved") {
 		t.Errorf("exit %d err %q", code, h.err)
@@ -201,10 +198,9 @@ func TestAReloadFailureAfterAChangeIsReportedButTheChangeStays(t *testing.T) {
 }
 
 func TestEachProfileChoosesItsOwnProxiesButSharesTheDefinitions(t *testing.T) {
-	h, _ := proxyHarness(t)
+	h := proxyHarness(t)
 	p, _ := profile.Set{Root: h.home}.Create("work")
 	write(t, p.ConfigFile(), "proxies:\n  active: [gh]\n")
-	h.app.Profiles = profile.Set{Root: h.home}.List
 	h.app.Run([]string{"proxies", "list", "-p", "work"})
 	assertHasWords(t, rowOf(t, h.out.String(), "aws"), "no")
 	assertHasWords(t, rowOf(t, h.out.String(), "gh"), "yes")
@@ -215,73 +211,57 @@ func TestEachProfileChoosesItsOwnProxiesButSharesTheDefinitions(t *testing.T) {
 }
 
 func TestAProfileCannotDefineItsOwnProxies(t *testing.T) {
-	h, _ := proxyHarness(t)
+	h := proxyHarness(t)
 	p, _ := profile.Set{Root: h.home}.Create("work")
 	write(t, p.ConfigFile(), awsDefs)
-	h.app.Profiles = profile.Set{Root: h.home}.List
 	if code := h.app.Run([]string{"proxies", "list", "-p", "work"}); code != 1 || !strings.Contains(h.err.String(), "default profile") {
 		t.Errorf("exit %d err %q", code, h.err)
 	}
 }
 
-func secretsOf(h *harness) *proxy.Secrets { return h.app.Core.Proxy.(*proxy.Store).Secrets }
-
-func coreFor(h *harness) *core.Core {
-	return &core.Core{
-		Home: h.home, EnvFile: filepath.Join(h.home, ".env"),
-		Profile: profile.Profile{Name: "default", Dir: h.home, User: "pi", UID: 1000},
-		Life:    &fakeLife{}, Skill: fakeSk{}, Images: stubImages{status: build.ImageCurrent},
-	}
-}
-
 func TestProxyRefreshNamesGoToTheServers(t *testing.T) {
-	h, f := proxyHarness(t)
+	h := proxyHarness(t)
 	if code := h.app.Run([]string{"proxies", "refresh", "aws"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
-	if len(f.refreshed) != 1 || len(f.refreshed[0]) != 1 || f.refreshed[0][0] != "aws" || f.reloads != 0 {
-		t.Errorf("refreshed %v reloads %d", f.refreshed, f.reloads)
+	if !slices.Equal(h.served(), []string{"aws"}) || h.reloads() != 0 {
+		t.Errorf("served %v reloads %d", h.served(), h.reloads())
 	}
 	if !strings.Contains(h.out.String(), "aws") {
 		t.Errorf("out %q", h.out)
 	}
 }
 
-func TestProxyRefreshWithNoNamesRefreshesAll(t *testing.T) {
-	h, f := proxyHarness(t)
-	if code := h.app.Run([]string{"proxies", "refresh"}); code != 0 || len(f.refreshed) != 1 || len(f.refreshed[0]) != 0 {
-		t.Errorf("exit %d refreshed %v err %q", code, f.refreshed, h.err)
+func TestProxyRefreshWithNoNamesRefreshesEveryUsedProxy(t *testing.T) {
+	h := proxyHarness(t)
+	write(t, filepath.Join(h.home, "config.yaml"), strings.Replace(awsDefs, "active: [aws]", "active: [aws, gh]", 1))
+	if code := h.app.Run([]string{"proxies", "refresh"}); code != 0 || !slices.Equal(h.served(), []string{"aws", "gh"}) {
+		t.Errorf("exit %d served %v err %q", code, h.served(), h.err)
 	}
 }
 
-func TestProxyRefreshTakesSeveralNames(t *testing.T) {
-	h, f := proxyHarness(t)
-	h.app.Run([]string{"proxies", "refresh", "aws", "gh"})
-	if len(f.refreshed) != 1 || strings.Join(f.refreshed[0], ",") != "aws,gh" {
-		t.Errorf("refreshed %v", f.refreshed)
-	}
-}
-
-func TestProxyRefreshOfAnUnknownProxyFailsWithItsName(t *testing.T) {
-	h, f := proxyHarness(t)
-	if code := h.app.Run([]string{"proxies", "refresh", "ghost"}); code != 1 || !strings.Contains(h.err.String(), "ghost") || len(f.refreshed) != 0 {
-		t.Errorf("exit %d err %q refreshed %v", code, h.err, f.refreshed)
+func TestProxyRefreshOfAnUnusedOrUnknownProxyFailsWithItsName(t *testing.T) {
+	for _, n := range []string{"ghost", "gh"} {
+		h := proxyHarness(t)
+		if code := h.app.Run([]string{"proxies", "refresh", n}); code != 1 || !strings.Contains(h.err.String(), n) || len(h.served()) != 0 {
+			t.Errorf("%s: exit %d err %q served %v", n, code, h.err, h.served())
+		}
 	}
 }
 
 func TestProxyRefreshFailureIsReported(t *testing.T) {
-	h, f := proxyHarness(t)
-	f.err = os.ErrDeadlineExceeded
+	h := proxyHarness(t)
+	h.docker.State.Running = false
 	if code := h.app.Run([]string{"proxies", "refresh", "aws"}); code != 1 {
 		t.Errorf("exit %d", code)
 	}
 }
 
 func TestProxyListShowsTheProgramAndWhetherItSeesTheAgentsFiles(t *testing.T) {
-	h, _ := proxyHarness(t)
+	h := proxyHarness(t)
 	h.app.Run([]string{"proxies", "list"})
 	aws, gh := rowOf(t, h.out.String(), "aws"), rowOf(t, h.out.String(), "gh")
-	assertHasWords(t, aws, programPath(config.Proxy{Package: "aws-cli", Binary: "bin/aws"}), "no")
+	assertHasWords(t, aws, proxy.ProgramPath(config.Proxy{Package: "aws-cli", Binary: "bin/aws"}), "no")
 	assertHasWords(t, gh, "/usr/bin/gh")
 	if slices.Index(gh, "yes") < 0 {
 		t.Errorf("gh runs in the agent's directory, so it sees the agent's files: %q", gh)

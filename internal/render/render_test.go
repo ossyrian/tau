@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -115,5 +116,17 @@ func TestNotesAreForPeopleAndNeverReachAScript(t *testing.T) {
 	(&Out{W: &s}).Outcome("token", "text", "")
 	if strings.TrimSpace(s.String()) != "token" {
 		t.Errorf("script %q", s.String())
+	}
+}
+
+func TestAgo(t *testing.T) {
+	for secs, want := range map[int64]string{
+		10: "less than a minute ago", 60: "1 minute ago", 150: "2 minutes ago",
+		3600: "1 hour ago", 7200: "2 hours ago", 47 * 3600: "47 hours ago",
+		48 * 3600: "2 days ago", 3 * 86400: "3 days ago",
+	} {
+		if got := Ago(time.Unix(1_000_000, 0), time.Unix(1_000_000-secs, 0)); got != want {
+			t.Errorf("%ds: got %q want %q", secs, got, want)
+		}
 	}
 }

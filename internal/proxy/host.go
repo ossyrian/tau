@@ -89,12 +89,9 @@ func (h Host) spec(name string, def config.Proxy, mint bool) (Spec, error) {
 		AgentCommand: def.AgentCommand, Description: def.Description, Deny: def.Deny,
 		InWorkspace: def.InAgentDirectory(), Env: envMap(stored),
 	}
+	s.Exec = ProgramPath(def)
 	if def.Package != "" {
-		prefix := PackagePrefix(def.Package)
-		s.Exec = path.Join(prefix, def.Binary)
-		s.Path = path.Join(prefix, "bin") + ":" + ServerPath
-	} else {
-		s.Exec = def.SystemBinary
+		s.Path = path.Join(PackagePrefix(def.Package), "bin") + ":" + ServerPath
 	}
 	if mint {
 		minted, err := h.Secrets.Mint(def.EnvFrom)
@@ -104,6 +101,14 @@ func (h Host) spec(name string, def config.Proxy, mint bool) (Spec, error) {
 		s.Minted = envMap(minted)
 	}
 	return s, nil
+}
+
+// ProgramPath is the absolute path, in the container, of the file a proxy runs.
+func ProgramPath(d config.Proxy) string {
+	if d.SystemBinary != "" {
+		return d.SystemBinary
+	}
+	return path.Join(PackagePrefix(d.Package), d.Binary)
 }
 
 // Commands lists, once each, the commands the agent types. Each gets a shim.

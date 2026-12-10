@@ -49,9 +49,7 @@ func themed(t *testing.T, what, out string) {
 // the colours a session drew, as they are. The test feeds it plain text, so it
 // checks tau's own borders, list and help line.
 func TestEveryScreenFollowsTheTerminalPalette(t *testing.T) {
-	f := newFake(t)
-	f.vars = nil
-	m := newRoot(t, f)
+	m := newRoot(t, newFixture(t))
 	for i, s := range m.sections {
 		drive(t, m, key(string(rune('1'+i))))
 		themed(t, s.Name(), m.View().Content)

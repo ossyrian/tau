@@ -1,11 +1,10 @@
 package tui
 
 import (
-	"github.com/ossyrian/tau/internal/envfile"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/ossyrian/tau/internal/session"
+	"slices"
 )
 
 func click(x, y int) tea.Msg {
@@ -25,14 +24,14 @@ func menuX() int        { return 3 }
 func menuY(i int) int { return statusHeight + 1 + i }
 
 func TestMouseIsOn(t *testing.T) {
-	m := newRoot(t, newFake(t))
+	m := newRoot(t, newFixture(t))
 	if m.View().MouseMode != tea.MouseModeCellMotion {
 		t.Error("the view does not ask for the mouse")
 	}
 }
 
 func TestClickingAMenuItemOpensItsSectionAndFocusesIt(t *testing.T) {
-	m := newRoot(t, newFake(t))
+	m := newRoot(t, newFixture(t))
 	send(t, m, "h")
 	for i, s := range m.sections {
 		drive(t, m, click(menuX(), menuY(i)))
@@ -43,7 +42,7 @@ func TestClickingAMenuItemOpensItsSectionAndFocusesIt(t *testing.T) {
 }
 
 func TestClickingOffTheListOrOnTheStatusPaneDoesNothing(t *testing.T) {
-	m := newRoot(t, newFake(t))
+	m := newRoot(t, newFixture(t))
 	before, focus := m.active, m.focus
 	drive(t, m, click(menuX(), 1))                        // the status pane
 	drive(t, m, click(menuX(), menuY(len(m.sections)+3))) // below the last item
@@ -55,7 +54,7 @@ func TestClickingOffTheListOrOnTheStatusPaneDoesNothing(t *testing.T) {
 }
 
 func TestWheelOverTheMenuStepsThroughTheSections(t *testing.T) {
-	m := newRoot(t, newFake(t))
+	m := newRoot(t, newFixture(t))
 	start := m.active
 	drive(t, m, wheel(menuX(), menuY(0), tea.MouseWheelDown))
 	if m.active != start+1 {
@@ -67,8 +66,8 @@ func TestWheelOverTheMenuStepsThroughTheSections(t *testing.T) {
 	}
 }
 
-func skillsFake(t *testing.T) *fakeAPI {
-	f := newFake(t)
+func skillsFake(t *testing.T) *fixture {
+	f := newFixture(t)
 	bigSkills(t, f)
 	return f
 }
@@ -85,13 +84,13 @@ func TestClickingARowSelectsItAndClickingItAgainActivatesIt(t *testing.T) {
 	if m.focus != 0 || sec.list.pick.table.Cursor() != 1 {
 		t.Fatalf("focus %d cursor %d", m.focus, sec.list.pick.table.Cursor())
 	}
-	if hasCall(f, "activate:beta") {
+	if len(f.activeSkills()) != 0 {
 		t.Fatal("the first click already activated it")
 	}
 	m.View()
 	drive(t, m, click(mainX(m), row2))
-	if !hasCall(f, "activate:beta") {
-		t.Errorf("second click did not activate: %v", f.did())
+	if got := f.activeSkills(); !slices.Equal(got, []string{"beta"}) {
+		t.Errorf("second click did not activate beta: %v", got)
 	}
 }
 
@@ -134,8 +133,8 @@ func TestWheelScrollsThePaneUnderThePointerWhateverHasFocus(t *testing.T) {
 }
 
 func TestClickingTheSelectedSessionAgainAttachesLikeEnter(t *testing.T) {
-	f := newFake(t)
-	f.sessions = []session.Info{{Profile: "default", Name: "main", Kind: "main"}}
+	f := newFixture(t)
+	f.addSession("", "main")
 	m := newRoot(t, f)
 	open(t, m, "sessions")
 	m.View()
@@ -180,8 +179,8 @@ func TestShiftedMovesThePositionAndKeepsTheMessageType(t *testing.T) {
 }
 
 func TestClickingTheSelectedVariableAgainEditsIt(t *testing.T) {
-	f := newFake(t)
-	f.vars = []envfile.Var{{Key: "A", Value: "1"}, {Key: "B", Value: "2"}}
+	f := newFixture(t)
+	f.setVars("A=1", "B=2")
 	m := newRoot(t, f)
 	open(t, m, "env")
 	sec := m.sections[m.active].(*envSection)
@@ -198,8 +197,8 @@ func TestClickingTheSelectedVariableAgainEditsIt(t *testing.T) {
 }
 
 func TestEnterEditsTheSelectedVariable(t *testing.T) {
-	f := newFake(t)
-	f.vars = []envfile.Var{{Key: "A", Value: "1"}}
+	f := newFixture(t)
+	f.setVars("A=1")
 	m := newRoot(t, f)
 	open(t, m, "env")
 	send(t, m, "enter")

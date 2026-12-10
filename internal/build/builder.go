@@ -3,7 +3,6 @@ package build
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -36,18 +35,18 @@ func (s ImageStatus) String() string {
 	return [...]string{"unknown", "missing", "stale", "current"}[s]
 }
 
-// Docker reads from the docker CLI.
+// Docker runs the docker CLI.
 type Docker interface {
 	Output(args ...string) (string, error)
+	// WithStdin runs docker with text on stdin, writing its output to out.
+	WithStdin(args []string, text string, out io.Writer) error
 }
 
 // Builder plans and runs image builds.
 type Builder struct {
 	Repo string // directory holding the Dockerfile; also the build context
 	Tag  string // image name and tag
-	D    Docker // for Status
-	// Run runs `docker <args>` with dockerfile on stdin, writing progress to out.
-	Run func(args []string, dockerfile string, out io.Writer) error
+	D    Docker
 }
 
 // ProfileConfig is a profile with its loaded config.
@@ -129,14 +128,11 @@ func (b *Builder) proxies(profiles []ProfileConfig) (config.Proxies, error) {
 
 // Build runs the plan. Progress goes to out.
 func (b *Builder) Build(p Plan, noCache bool, out io.Writer) error {
-	if b.Run == nil {
-		return errors.New("building is not available")
-	}
 	args := []string{"build", "-f", "-", "-t", b.Tag, "--label", LabelConfigHash + "=" + p.Hash}
 	if noCache {
 		args = append(args, "--no-cache")
 	}
-	return b.Run(append(args, b.Repo), p.Dockerfile, out)
+	return b.D.WithStdin(append(args, b.Repo), p.Dockerfile, out)
 }
 
 // Status compares the image's recorded plan hash with hash.

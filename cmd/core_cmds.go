@@ -14,27 +14,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var errNoCore = errors.New("this command is not available")
-
-func (a *App) runInteractive() error {
-	if !a.Interactive {
-		return errors.New("the interactive interface needs a terminal")
-	}
-	if a.TUI == nil {
-		return errNoCore
-	}
-	return a.TUI()
-}
-
 func (a *App) statusCmd() *cobra.Command {
 	return &cobra.Command{Use: "status", Short: "show the container's status", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error { return a.status() }}
 }
 
 func (a *App) status() error {
-	if a.Core == nil {
-		return errNoCore
-	}
-	st := a.Core.Status()
+	st := a.p.Status()
 
 	state, stateStyle := "not-running", theme.Dim
 	switch {
@@ -97,20 +82,11 @@ func countStyle(n int) lipgloss.Style {
 }
 
 func (a *App) skillsCmd() *cobra.Command {
-	needCore := func() error {
-		if a.Core == nil {
-			return errNoCore
-		}
-		return nil
-	}
 	toggle := func(use, short, verb string, activate bool) *cobra.Command {
 		return &cobra.Command{Use: use, Short: short, Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
-			if err := needCore(); err != nil {
-				return err
-			}
-			do := a.Core.DeactivateSkill
+			do := a.p.Skills.Deactivate
 			if activate {
-				do = a.Core.ActivateSkill
+				do = a.p.Skills.Activate
 			}
 			name, err := do(args[0])
 			if err != nil {
@@ -122,10 +98,7 @@ func (a *App) skillsCmd() *cobra.Command {
 	}
 	skills := parent("skills", "manage skills",
 		&cobra.Command{Use: "list", Short: "list available skills", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-			if err := needCore(); err != nil {
-				return err
-			}
-			list, err := a.Core.Skills()
+			list, err := a.p.Skills.List()
 			if err != nil {
 				return err
 			}
@@ -142,20 +115,17 @@ func (a *App) skillsCmd() *cobra.Command {
 		}},
 		toggle("activate NAME|PATH", "activate a skill", "activated", true),
 		toggle("deactivate NAME|PATH", "deactivate a skill", "deactivated", false),
-		a.skillPathsCmd(needCore),
+		a.skillPathsCmd(),
 	)
 	return skills
 }
 
-func (a *App) skillPathsCmd(needCore func() error) *cobra.Command {
+func (a *App) skillPathsCmd() *cobra.Command {
 	change := func(verb, short, past string, add bool) *cobra.Command {
 		return &cobra.Command{Use: verb + " PATH", Short: short, Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
-			if err := needCore(); err != nil {
-				return err
-			}
-			do := a.Core.RemoveSkillPath
+			do := a.p.Skills.RemovePath
 			if add {
-				do = a.Core.AddSkillPath
+				do = a.p.Skills.AddPath
 			}
 			if err := do(args[0]); err != nil {
 				return err
@@ -166,10 +136,7 @@ func (a *App) skillPathsCmd(needCore func() error) *cobra.Command {
 	}
 	return parent("paths", "manage skill directories",
 		&cobra.Command{Use: "list", Short: "list skill directories", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-			if err := needCore(); err != nil {
-				return err
-			}
-			paths, err := a.Core.SkillPaths()
+			paths, err := a.p.Skills.Paths()
 			if err != nil {
 				return err
 			}
@@ -199,18 +166,9 @@ func (a *App) skillPathsCmd(needCore func() error) *cobra.Command {
 }
 
 func (a *App) envCmd() *cobra.Command {
-	needCore := func() error {
-		if a.Core == nil {
-			return errNoCore
-		}
-		return nil
-	}
 	var show bool
 	list := &cobra.Command{Use: "list", Short: "list environment variables", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-		if err := needCore(); err != nil {
-			return err
-		}
-		vars, err := a.Core.EnvVars()
+		vars, err := envfile.List(a.p.EnvFile())
 		if err != nil {
 			return err
 		}
@@ -231,16 +189,13 @@ func (a *App) envCmd() *cobra.Command {
 		if len(args) == 1 && !strings.Contains(args[0], "=") {
 			return errors.New("env set needs KEY VALUE or KEY=VALUE")
 		}
-		if err := needCore(); err != nil {
-			return err
-		}
 		var key, value string
 		if len(args) == 1 {
 			key, value, _ = strings.Cut(args[0], "=")
 		} else {
 			key, value = args[0], args[1]
 		}
-		if err := a.Core.SetEnv(key, value); err != nil {
+		if err := envfile.Set(a.p.EnvFile(), key, value); err != nil {
 			return err
 		}
 		if envfile.LooksSecret(key) {
@@ -253,10 +208,7 @@ func (a *App) envCmd() *cobra.Command {
 	return parent("env", "manage environment variables",
 		list, set,
 		&cobra.Command{Use: "unset KEY", Short: "remove an environment variable", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
-			if err := needCore(); err != nil {
-				return err
-			}
-			removed, err := a.Core.UnsetEnv(args[0])
+			removed, err := envfile.Unset(a.p.EnvFile(), args[0])
 			if err != nil {
 				return err
 			}

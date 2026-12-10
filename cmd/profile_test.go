@@ -19,7 +19,6 @@ func withProfiles(t *testing.T, h *harness, workConfig string) string {
 	if workConfig != "" {
 		write(t, p.ConfigFile(), workConfig)
 	}
-	h.app.Profiles = profile.Set{Root: h.home}.List
 	return p.Dir
 }
 
@@ -106,9 +105,7 @@ func TestTheProfileFlagPicksWhichConfigACommandReads(t *testing.T) {
 func TestTAUPROFILEIsTheDefaultSelectionAndTheFlagBeatsIt(t *testing.T) {
 	h := newHarness(t, "packages:\n  basepkg: {script: echo b}\n", "")
 	withProfiles(t, h, "packages:\n  workpkg: {script: echo w}\n")
-	h.app.Env = func(k string) string {
-		return map[string]string{"TAU_HOME": h.home, "TAU_REPO": h.repo, "TAU_PROFILE": "work"}[k]
-	}
+	h.env["TAU_PROFILE"] = "work"
 	h.app.Run([]string{"packages", "list"})
 	if !strings.Contains(h.out.String(), "workpkg") {
 		t.Errorf("env: %q", h.out)
@@ -134,10 +131,11 @@ func TestSelectingAProfileSwitchesTheServices(t *testing.T) {
 	h := newHarness(t, "", "")
 	withProfiles(t, h, "")
 	var picked []string
-	h.app.Select = func(name string) error { picked = append(picked, name); return nil }
-	h.app.Run([]string{"packages", "list"})
-	h.app.Run([]string{"packages", "list", "-p", "work"})
-	if strings.Join(picked, ",") != "default,work" {
+	for _, args := range [][]string{{"packages", "list"}, {"packages", "list", "-p", "work"}} {
+		h.app.Run(args)
+		picked = append(picked, h.app.p.Name+":"+h.app.p.Sessions.User+":"+h.app.p.Workspaces.Mount)
+	}
+	if strings.Join(picked, ",") != "default:pi:/workspace,work:p-work:/home/p-work/workspace" {
 		t.Errorf("picked %v", picked)
 	}
 }

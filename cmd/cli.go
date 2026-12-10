@@ -1,8 +1,8 @@
-// Package cli implements the tau command line. All outside effects (Docker,
-// the terminal, the environment) are fields of App, so tests run without them.
+// Package cmd implements the tau command line.
 package cmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -14,101 +14,106 @@ import (
 	"github.com/ossyrian/tau/internal/build"
 	"github.com/ossyrian/tau/internal/config"
 	"github.com/ossyrian/tau/internal/container"
-	"github.com/ossyrian/tau/internal/core"
-	"github.com/ossyrian/tau/internal/profile"
 	"github.com/ossyrian/tau/internal/render"
-	"github.com/ossyrian/tau/internal/session"
+	"github.com/ossyrian/tau/internal/tau"
 	"github.com/ossyrian/tau/internal/theme"
 	"github.com/spf13/cobra"
 )
 
-const imageTag = "tau:latest"
-
-// App is the tau CLI with its dependencies.
+// App is the tau CLI. Every outside effect is a field, so tests run it
+// against buffers, a fake docker and a temporary home.
 type App struct {
 	Stdout, Stderr io.Writer
-	// Env looks up an environment variable; "" means unset.
-	Env func(string) string
+	// LookupEnv reads an environment variable, as os.LookupEnv does.
+	LookupEnv func(string) (string, bool)
 	// Interactive is true when stdin and stdout are terminals.
 	Interactive bool
 	// Pretty is true when stdout is a terminal: output is coloured.
 	Pretty bool
 	// NoColor drops colour even on a terminal (the NO_COLOR convention).
 	NoColor bool
-	// Now is the clock for "3 hours ago"; nil means time.Now.
-	Now func() time.Time
-	// Docker runs `docker <args>` with dockerfile on stdin.
-	Docker func(args []string, dockerfile string) error
-	// Resolve shows the drift-resolution screen for c.
-	Resolve func(c *config.Config) error
-	// Sessions runs the `tau sessions` commands.
-	Sessions *session.Manager
-	// Lifecycle runs start, stop and restart.
-	Lifecycle Lifecycle
-	// Core is the service layer shared with the TUI.
-	Core *core.Core
-	// TUI runs the interactive interface.
-	TUI func() error
+	Docker  tau.Docker
+	// TUI runs the interactive interface on a profile.
+	TUI func(*tau.Profile) error
+	// Resolve shows the drift-resolution screen for a config.
+	Resolve func(*config.Config) error
 
-	// Profiles lists every profile, the default first. Nil means only the
-	// default profile, in the tau home.
-	Profiles func() ([]profile.Profile, error)
-	// Select switches Core, Sessions and Lifecycle to the named profile. It
-	// runs before every command. Nil means they are already set.
-	Select func(name string) error
-	// profileName is the selected profile's name.
-	profileName string
-	// dir is the selected profile's directory; empty means the tau home.
-	dir string
+	tau *tau.Tau
+	p   *tau.Profile
 }
 
-// Lifecycle creates, removes and recreates the container.
-type Lifecycle interface {
-	Start() (container.Outcome, error)
-	Stop() (container.Outcome, error)
-	Restart() (container.Outcome, error)
+func (a *App) env(key string) string {
+	v, _ := a.LookupEnv(key)
+	return v
 }
 
-// NewRootCmd builds the tau command tree. main runs it with Execute; tests run
-// it against buffers.
+// open wires the tau home and selects a profile: the --profile flag, else
+// $TAU_PROFILE, else the default.
+func (a *App) open(flag string) error {
+	ports, set := a.LookupEnv("PI_PORTS")
+	if !set {
+		ports = "8400-8409"
+	}
+	home := a.env("HOME")
+	a.tau = tau.Open(tau.Options{
+		Home:          home,
+		TauHome:       cmp.Or(a.env("TAU_HOME"), filepath.Join(home, ".tau")),
+		Repo:          tau.RepoDir(a.env("TAU_REPO")),
+		ContainerName: cmp.Or(a.env("TAU_CONTAINER"), "tau"),
+		ImageTag:      a.imageTag(),
+		Ports:         ports,
+		PiCmd:         cmp.Or(a.env("PI_CMD"), "pi"),
+		Docker:        a.Docker,
+		Stderr:        a.Stderr,
+	})
+	p, err := a.tau.Profile(cmp.Or(flag, a.env("TAU_PROFILE")))
+	a.p = p
+	return err
+}
+
+func (a *App) imageTag() string { return cmp.Or(a.env("TAU_IMAGE"), "tau:latest") }
+
+// NewRootCmd builds the tau command tree.
 func (a *App) NewRootCmd() *cobra.Command {
 	var interactive bool
 	var profileName string
 	root := &cobra.Command{
 		Use:   "tau",
 		Short: "a sandbox for the Pi coding agent",
-		// A failing command prints its error, not the usage; a wrong call
-		// (checked before this hook runs) still prints the usage.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true
-			return a.selectProfile(profileName)
+			return a.open(profileName)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !interactive {
 				return cmd.Help()
 			}
-			return a.runInteractive()
+			if !a.Interactive {
+				return errors.New("the interactive interface needs a terminal")
+			}
+			return a.TUI(a.p)
 		},
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.Flags().BoolVarP(&interactive, "interactive", "i", false, "open the interactive interface")
 	root.PersistentFlags().StringVarP(&profileName, "profile", "p", "", "act on the profile `NAME` (default: $TAU_PROFILE, else the default profile)")
 
-	// The session commands are also top-level: `tau attach` is `tau sessions attach`.
 	root.AddCommand(a.sessionCommands()...)
 	root.AddCommand(
 		a.statusCmd(),
 		a.buildCmd(),
-		a.lifecycleCmd("start", "start the container"),
-		a.lifecycleCmd("stop", "stop the container"),
-		a.lifecycleCmd("restart", "restart the container"),
+		a.lifecycleCmd("start", "start the container", (*tau.Tau).Start),
+		a.lifecycleCmd("stop", "stop the container", (*tau.Tau).Stop),
+		a.lifecycleCmd("restart", "restart the container", (*tau.Tau).Restart),
 		a.skillsCmd(),
 		a.packagesCmd(),
 		a.workspacesCmd(),
 		a.profilesCmd(),
 		a.proxiesCmd(),
-		a.sessionsCmd(),
-		a.shellCmd(),
+		parent("sessions", "manage sessions", a.sessionCommands()...),
+		&cobra.Command{Use: "shell", Short: "open a shell in the container", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
+			return a.p.Sessions.Shell()
+		}},
 		hidden(a.envCmd()),
 	)
 	return root
@@ -130,83 +135,18 @@ func hidden(c *cobra.Command) *cobra.Command {
 	return c
 }
 
-// tauHome is the directory that holds the default profile and profiles/.
-func (a *App) tauHome() string {
-	if d := a.Env("TAU_HOME"); d != "" {
-		return d
-	}
-	return filepath.Join(a.Env("HOME"), ".tau")
-}
-
-// configDir is the selected profile's directory.
-func (a *App) configDir() string {
-	if a.dir != "" {
-		return a.dir
-	}
-	return a.tauHome()
-}
-
-// selectProfile points the app at the named profile: the --profile flag, else
-// $TAU_PROFILE, else the default.
-func (a *App) selectProfile(flag string) error {
-	name := flag
-	if name == "" {
-		name = a.Env("TAU_PROFILE")
-	}
-	set := profile.Set{Root: a.tauHome()}
-	p, err := set.Select(name)
-	if err != nil {
-		return err
-	}
-	a.dir, a.profileName = p.Dir, p.Name
-	if a.Select == nil {
-		return nil
-	}
-	return a.Select(p.Name)
-}
-
-// allProfiles lists every profile, the default first.
-func (a *App) allProfiles() ([]profile.Profile, error) {
-	if a.Profiles != nil {
-		return a.Profiles()
-	}
-	p, err := profile.Set{Root: a.tauHome()}.Get(profile.Default)
-	return []profile.Profile{p}, err
-}
-
-func (a *App) load() (*config.Config, error) {
-	return config.Load(a.configDir())
-}
-
-// defaultTag is the image tag: TAU_IMAGE, else tau:latest.
-func (a *App) defaultTag() string {
-	if t := a.Env("TAU_IMAGE"); t != "" {
-		return t
-	}
-	return imageTag
-}
-
 func (a *App) buildCmd() *cobra.Command {
 	var (
 		print, noCache, ignore bool
 		repo, tag              string
 	)
 	c := &cobra.Command{Use: "build", Short: "build the container image", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-		if repo == "" {
-			repo = a.Env("TAU_REPO")
-		}
-		if repo == "" {
-			repo = "."
-		}
-		builder := &build.Builder{
-			Repo: repo, Tag: tag,
-			Run: func(dargs []string, dockerfile string, _ io.Writer) error { return a.Docker(dargs, dockerfile) },
-		}
 		cfgs, err := a.settleAll(ignore)
 		if err != nil {
 			return err
 		}
-		plan, err := builder.Plan(cfgs)
+		b := &build.Builder{Repo: cmp.Or(repo, a.env("TAU_REPO"), "."), Tag: tag, D: a.Docker}
+		plan, err := b.Plan(cfgs)
 		if err != nil {
 			return err
 		}
@@ -214,74 +154,64 @@ func (a *App) buildCmd() *cobra.Command {
 			fmt.Fprint(a.Stdout, plan.Dockerfile)
 			return nil
 		}
-		return builder.Build(plan, noCache, a.Stdout)
+		return b.Build(plan, noCache, a.Stdout)
 	}}
 	f := c.Flags()
 	f.BoolVar(&print, "print", false, "print the Dockerfile instead of building")
 	f.BoolVar(&noCache, "no-cache", false, "do not use the Docker build cache")
 	f.BoolVar(&ignore, "ignore-drift", false, "build from config.yaml and ignore config.runtime.yaml")
 	f.StringVar(&repo, "repo", "", "use the Dockerfile in `DIR`")
-	f.StringVar(&tag, "tag", a.defaultTag(), "tag the image as `NAME`")
+	f.StringVar(&tag, "tag", a.imageTag(), "tag the image as `NAME`")
 	return c
 }
 
 // settleAll loads every profile's config for a build. Unless ignore is set,
-// it makes sure no profile has drift that needs a decision. In a terminal it
-// shows the resolve screen; otherwise it fails.
+// it makes sure no profile has drift that needs a decision: in a terminal it
+// shows the resolve screen, otherwise it fails.
 func (a *App) settleAll(ignore bool) ([]build.ProfileConfig, error) {
-	profiles, err := a.allProfiles()
-	if err != nil {
-		return nil, err
+	cfgs, err := a.tau.Configs()
+	if err != nil || ignore {
+		return cfgs, err
 	}
-	out := make([]build.ProfileConfig, 0, len(profiles))
-	for _, p := range profiles {
-		c, err := a.settle(p, ignore)
-		if err != nil {
+	for i, c := range cfgs {
+		if cfgs[i].Config, err = a.settle(c); err != nil {
 			return nil, err
 		}
-		out = append(out, build.ProfileConfig{Profile: p, Config: c})
 	}
-	return out, nil
+	return cfgs, nil
 }
 
-func (a *App) settle(p profile.Profile, ignore bool) (*config.Config, error) {
-	c, err := config.Load(p.Dir)
-	if err != nil {
-		return nil, fmt.Errorf("profile %q: %w", p.Name, err)
-	}
-	if ignore || !c.Diff().NeedsResolution() {
-		return c, nil
+func (a *App) settle(c build.ProfileConfig) (*config.Config, error) {
+	d := c.Config.Diff()
+	if !d.NeedsResolution() {
+		return c.Config, nil
 	}
 	where := ""
-	if p.Name != profile.Default {
-		where = " in profile " + p.Name
+	if c.Profile.Name != "default" {
+		where = " in profile " + c.Profile.Name
 	}
 	if !a.Interactive {
 		return nil, fmt.Errorf("config.runtime.yaml differs from config.yaml%s (%s).\n"+
 			"Run `tau packages resolve` in a terminal, or pass --ignore-drift to build from config.yaml only",
-			where, strings.Join(driftNames(c.Diff()), ", "))
+			where, strings.Join(d.Undecided(), ", "))
 	}
-	if err := a.Resolve(c); err != nil {
+	if err := a.Resolve(c.Config); err != nil {
 		return nil, err
 	}
-	if c, err = config.Load(p.Dir); err != nil {
+	resolved, err := config.Load(c.Profile.Dir)
+	if err != nil {
 		return nil, err
 	}
-	if c.Diff().NeedsResolution() {
-		return nil, fmt.Errorf("unresolved differences remain%s (%s); nothing was built",
-			where, strings.Join(driftNames(c.Diff()), ", "))
+	if d := resolved.Diff(); d.NeedsResolution() {
+		return nil, fmt.Errorf("unresolved differences remain%s (%s); nothing was built", where, strings.Join(d.Undecided(), ", "))
 	}
-	return c, nil
-}
-
-func driftNames(d config.Diff) []string {
-	return append(append([]string{}, d.RuntimeOnly...), d.Changed...)
+	return resolved, nil
 }
 
 func (a *App) packagesCmd() *cobra.Command {
 	var exit bool
 	diff := &cobra.Command{Use: "diff", Short: "show how config.runtime.yaml differs from config.yaml", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-		c, err := a.load()
+		c, err := config.Load(a.p.Dir)
 		if err != nil {
 			return err
 		}
@@ -305,7 +235,7 @@ func (a *App) packagesCmd() *cobra.Command {
 
 	return parent("packages", "manage packages",
 		&cobra.Command{Use: "list", Short: "list packages", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-			c, err := a.load()
+			c, err := config.Load(a.p.Dir)
 			if err != nil {
 				return err
 			}
@@ -315,18 +245,14 @@ func (a *App) packagesCmd() *cobra.Command {
 			}
 			rows := make([][]string, len(entries))
 			for i, e := range entries {
-				install := "script"
-				if len(e.Apt) > 0 {
-					install = "apt: " + strings.Join(e.Apt, ", ")
-				}
-				rows[i] = []string{e.Name, e.As, strings.Join(e.Needs, ", "), install}
+				rows[i] = []string{e.Name, e.As, strings.Join(e.Needs, ", "), installMethod(e.Package)}
 			}
 			a.profileTable([]render.Column{{Title: "NAME"}, {Title: "AS"}, {Title: "NEEDS"}, {Title: "INSTALL"}}, rows)
 			return nil
 		}},
 		diff,
 		&cobra.Command{Use: "resolve", Short: "resolve differences between the config files", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-			c, err := a.load()
+			c, err := config.Load(a.p.Dir)
 			if err != nil {
 				return err
 			}
@@ -340,6 +266,14 @@ func (a *App) packagesCmd() *cobra.Command {
 			return a.Resolve(c)
 		}},
 	)
+}
+
+// installMethod says how a package is installed: "apt: x, y" or "script".
+func installMethod(p config.Package) string {
+	if len(p.Apt) > 0 {
+		return "apt: " + strings.Join(p.Apt, ", ")
+	}
+	return "script"
 }
 
 // nameFlag is --name for session new. A second --name is an error, not an
@@ -359,60 +293,50 @@ func (n *nameFlag) Set(v string) error {
 	return nil
 }
 
-func (a *App) sessionsCmd() *cobra.Command {
-	return parent("sessions", "manage sessions", a.sessionCommands()...)
-}
-
 // sessionCommands builds new, list, attach and kill. A cobra command has one
 // parent, so each call makes a fresh set.
 func (a *App) sessionCommands() []*cobra.Command {
-	needSessions := func() error {
-		if a.Sessions == nil {
-			return errors.New("sessions are not available")
-		}
-		return nil
-	}
-
 	var name nameFlag
 	newCmd := &cobra.Command{Use: "new [NAME]", Short: "start a new session", Args: cobra.MaximumNArgs(1), RunE: func(_ *cobra.Command, args []string) error {
 		if len(args) == 1 && name.value != "" {
 			return errors.New("give the name once, either as an argument or with --name")
 		}
-		if err := needSessions(); err != nil {
-			return err
-		}
 		n := name.value
 		if len(args) == 1 {
 			n = args[0]
 		}
-		n, err := a.Sessions.Create(n)
+		n, err := a.p.Sessions.Create(n)
 		if err != nil {
 			return err
 		}
 		a.out().Done("started session", n, "")
-		return a.Sessions.AttachNew(n)
+		return a.p.Sessions.AttachNew(n)
 	}}
 	newCmd.Flags().Var(&name, "name", "name the session `NAME`")
 
 	return []*cobra.Command{
 		newCmd,
-		&cobra.Command{Use: "list", Short: "list sessions", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-			if err := needSessions(); err != nil {
+		{Use: "list", Short: "list sessions", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
+			infos, err := a.tau.Sessions()
+			if err != nil {
 				return err
 			}
-			return a.sessionList()
+			rows := make([][]string, len(infos))
+			for i, s := range infos {
+				rows[i] = []string{s.Profile, s.Name, s.Kind, render.Ago(time.Now(), s.Created), render.Ago(time.Now(), s.Active)}
+			}
+			a.out().Table([]render.Column{
+				{Title: "PROFILE"},
+				{Title: "NAME", Style: func(string) lipgloss.Style { return theme.Info }},
+				{Title: "TYPE"}, {Title: "CREATED"}, {Title: "LAST ACTIVE"},
+			}, rows)
+			return nil
 		}},
-		&cobra.Command{Use: "attach NAME", Short: "attach to a session", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
-			if err := needSessions(); err != nil {
-				return err
-			}
-			return a.Sessions.Attach(args[0])
+		{Use: "attach NAME", Short: "attach to a session", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+			return a.p.Sessions.Attach(args[0])
 		}},
-		&cobra.Command{Use: "kill NAME", Short: "end a session", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
-			if err := needSessions(); err != nil {
-				return err
-			}
-			n, err := a.Sessions.Kill(args[0])
+		{Use: "kill NAME", Short: "end a session", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+			n, err := a.p.Sessions.Kill(args[0])
 			if err != nil {
 				return err
 			}
@@ -422,50 +346,9 @@ func (a *App) sessionCommands() []*cobra.Command {
 	}
 }
 
-func (a *App) sessionList() error {
-	list := a.Sessions.Sessions
-	if a.Core != nil {
-		list = a.Core.Sessions // every profile's sessions
-	}
-	infos, err := list()
-	if err != nil {
-		return err
-	}
-	rows := make([][]string, len(infos))
-	for i, s := range infos {
-		rows[i] = []string{s.Profile, s.Name, s.Kind, a.ago(s.Created), a.ago(s.Active)}
-	}
-	a.out().Table([]render.Column{
-		{Title: "PROFILE"},
-		{Title: "NAME", Style: func(string) lipgloss.Style { return theme.Info }},
-		{Title: "TYPE"}, {Title: "CREATED"}, {Title: "LAST ACTIVE"},
-	}, rows)
-	return nil
-}
-
-// shellCmd opens a shell in the container, as the selected profile's user.
-func (a *App) shellCmd() *cobra.Command {
-	return &cobra.Command{Use: "shell", Short: "open a shell in the container", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-		if a.Sessions == nil {
-			return errors.New("sessions are not available")
-		}
-		return a.Sessions.Shell()
-	}}
-}
-
-func (a *App) lifecycleCmd(name, short string) *cobra.Command {
+func (a *App) lifecycleCmd(name, short string, do func(*tau.Tau) (container.Outcome, error)) *cobra.Command {
 	return &cobra.Command{Use: name, Short: short, Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-		if a.Lifecycle == nil {
-			return errors.New("container control is not available")
-		}
-		do := a.Lifecycle.Restart
-		switch name {
-		case "start":
-			do = a.Lifecycle.Start
-		case "stop":
-			do = a.Lifecycle.Stop
-		}
-		o, err := do()
+		o, err := do(a.tau)
 		if err != nil {
 			return err
 		}

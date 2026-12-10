@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/ossyrian/tau/internal/profile"
+	"github.com/ossyrian/tau/internal/skills"
 )
 
 // SharedWorkspace is where the shared workspace is mounted. Its parent is
@@ -25,7 +26,7 @@ type Member struct {
 	// Live maps a name to a host directory, mounted at WorkspaceDest/<name>.
 	Live map[string]string
 	// Skills are the active skills to mount; the caller resolves them.
-	Skills []SkillMount
+	Skills []skills.Mount
 }
 
 // Shared reports whether the member sees the shared workspace.

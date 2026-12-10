@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/ossyrian/tau/internal/tau"
 )
 
 // drive feeds msgs to the model and runs every command it returns, feeding the
@@ -75,9 +76,14 @@ func isTimer(msg tea.Msg) bool {
 
 func typeNameOf(v any) string { return fmt.Sprintf("%T", v) }
 
-func newRoot(t *testing.T, f *fakeAPI) *Root {
+func newRoot(t *testing.T, f *fixture) *Root {
 	t.Helper()
-	m := NewRoot(f)
+	return newRootOn(t, f.prof)
+}
+
+func newRootOn(t *testing.T, p *tau.Profile) *Root {
+	t.Helper()
+	m := NewRoot(p)
 	drive(t, &m, tea.WindowSizeMsg{Width: 100, Height: 30})
 	drive(t, &m, collect(m.Init())...)
 	return &m

@@ -1,34 +1,19 @@
 package tui
 
 import (
-	"os"
 	"strings"
 	"testing"
-
-	"github.com/ossyrian/tau/internal/session"
-	"github.com/ossyrian/tau/internal/skills"
 )
 
 // bigSkills is two skills, so the cursor has somewhere to go, with a long SKILL.md.
-func bigSkills(t *testing.T, f *fakeAPI) {
+func bigSkills(t *testing.T, f *fixture) {
 	t.Helper()
-	f.skills = []skills.Skill{
-		{Name: "alpha", Path: writeSkill(t, "alpha", strings.Repeat("alpha line\n", 80)), State: skills.Inactive},
-		{Name: "beta", Path: writeSkill(t, "beta", "beta body\n"), State: skills.Inactive},
-	}
-}
-
-func writeSkill(t *testing.T, name, body string) string {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.WriteFile(dir+"/SKILL.md", []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return dir
+	f.addSkill("alpha", strings.Repeat("alpha line\n", 80))
+	f.addSkill("beta", "beta body\n")
 }
 
 func TestTabCyclesTheMenuAndEveryPaneOfTheSection(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	bigSkills(t, f)
 	m := newRoot(t, f)
 	open(t, m, "skills") // focus is on the first pane
@@ -46,15 +31,13 @@ func TestTabCyclesTheMenuAndEveryPaneOfTheSection(t *testing.T) {
 }
 
 func TestTabSkipsTheDetailPaneOfASingleSectionAndOfAnEmptyOne(t *testing.T) {
-	m := newRoot(t, newFake(t))
+	m := newRoot(t, newFixture(t))
 	open(t, m, "env") // one pane
 	send(t, m, "tab")
 	if m.focus != -1 {
 		t.Errorf("env: tab went to %d, not the menu", m.focus)
 	}
-	f := newFake(t)
-	f.skills = nil
-	m = newRoot(t, f)
+	m = newRoot(t, newFixture(t))
 	open(t, m, "skills") // no rows, so only a message
 	send(t, m, "tab")
 	if m.focus != -1 {
@@ -63,7 +46,7 @@ func TestTabSkipsTheDetailPaneOfASingleSectionAndOfAnEmptyOne(t *testing.T) {
 }
 
 func TestHLMoveBetweenTheMenuAndTheMainArea(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	bigSkills(t, f)
 	m := newRoot(t, f)
 	open(t, m, "skills")
@@ -83,7 +66,7 @@ func TestHLMoveBetweenTheMenuAndTheMainArea(t *testing.T) {
 }
 
 func TestInTheMenuJKAndTheArrowsPickTheSection(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := newRoot(t, f)
 	send(t, m, "h")
 	start := m.active
@@ -97,15 +80,15 @@ func TestInTheMenuJKAndTheArrowsPickTheSection(t *testing.T) {
 	if m.active != start {
 		t.Errorf("down k up: section %d want %d", m.active, start)
 	}
-	before := len(f.did())
+	before := f.state()
 	send(t, m, "x") // a section command does nothing in the menu
-	if len(f.did()) != before {
-		t.Errorf("a section key reached the section: %v", f.did()[before:])
+	if f.state() != before {
+		t.Error("a section key reached the section")
 	}
 }
 
 func TestJKMoveTheCursorOrScrollTheDetailByFocus(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	bigSkills(t, f)
 	m := newRoot(t, f)
 	open(t, m, "skills")
@@ -132,7 +115,7 @@ func TestJKMoveTheCursorOrScrollTheDetailByFocus(t *testing.T) {
 }
 
 func TestMovingTheFocusRedrawsTheBorders(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	bigSkills(t, f)
 	m := newRoot(t, f)
 	open(t, m, "skills")
@@ -147,8 +130,8 @@ func TestMovingTheFocusRedrawsTheBorders(t *testing.T) {
 }
 
 func TestKillingASessionMovedOffKSoJCanMoveDown(t *testing.T) {
-	f := newFake(t)
-	f.sessions = []session.Info{{Profile: "default", Name: "main", Kind: "main"}}
+	f := newFixture(t)
+	f.addSession("", "main")
 	m := newRoot(t, f)
 	open(t, m, "sessions")
 	send(t, m, "d")
@@ -158,7 +141,7 @@ func TestKillingASessionMovedOffKSoJCanMoveDown(t *testing.T) {
 }
 
 func TestTheMenuHasTheFocusAtStartSoNavigationNeedsNoTab(t *testing.T) {
-	m := newRoot(t, newFake(t))
+	m := newRoot(t, newFixture(t))
 	if m.focus != -1 {
 		t.Fatalf("focus %d at start, want the menu (-1)", m.focus)
 	}

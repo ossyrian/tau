@@ -1,11 +1,11 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"fmt"
-	"github.com/ossyrian/tau/internal/skills"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -153,13 +153,15 @@ func TestTypingAFilterPutsTheCursorOnTheBestMatch(t *testing.T) {
 }
 
 func TestSkillsSearchMatchesTheNameAndNotTheStateOrPath(t *testing.T) {
-	f := newFake(t)
-	f.skills = []skills.Skill{
-		{Name: "prune", Path: "/skills/prune", State: skills.Synced},
-		{Name: "python-linting", Path: "/skills/python-linting", State: skills.Inactive},
-	}
+	f := newFixture(t)
+	f.docker.State.Mounts["/home/pi/.pi/agent/skills/prune"] = f.addSkill("prune", "# prune")
+	f.addSkill("python-linting", "# python")
+	writeConfig(t, f, "skills:\n  active: [prune]\n", "")
 	m := newRoot(t, f)
 	open(t, m, "skills")
+	if !strings.Contains(screen(m), "synced") {
+		t.Fatalf("prune is not synced, so the test would not show that state is not searched:\n%s", screen(m))
+	}
 	send(t, m, "/", "p", "y", "enter")
 	if s := screen(m); !strings.Contains(s, "python-linting") || strings.Contains(s, "prune") {
 		t.Errorf("py matched the wrong rows:\n%s", s)

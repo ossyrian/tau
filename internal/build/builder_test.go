@@ -14,15 +14,19 @@ import (
 	"github.com/ossyrian/tau/internal/profile"
 )
 
-type fakeRun struct {
-	args       []string
-	dockerfile string
-	out        io.Writer
-	err        error
+// fakeDocker answers every call with out and err, and keeps the last call.
+type fakeDocker struct {
+	out   string
+	err   error
+	args  []string
+	stdin string
+	w     io.Writer
 }
 
-func (f *fakeRun) run(args []string, dockerfile string, out io.Writer) error {
-	f.args, f.dockerfile, f.out = args, dockerfile, out
+func (f *fakeDocker) Output(args ...string) (string, error) { f.args = args; return f.out, f.err }
+
+func (f *fakeDocker) WithStdin(args []string, text string, w io.Writer) error {
+	f.args, f.stdin, f.w = args, text, w
 	return f.err
 }
 
@@ -76,40 +80,29 @@ func TestPlanErrors(t *testing.T) {
 }
 
 func TestBuildRunsDockerWithTheDockerfileOnStdin(t *testing.T) {
-	f := &fakeRun{}
-	b := &Builder{Repo: "/repo", Tag: "tau:x", Run: f.run}
+	f := &fakeDocker{}
+	b := &Builder{Repo: "/repo", Tag: "tau:x", D: f}
 	var out strings.Builder
 	p := Plan{Dockerfile: "FROM x\n", Hash: "h"}
 	if err := b.Build(p, false, &out); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"build", "-f", "-", "-t", "tau:x", "--label", LabelConfigHash + "=h", "/repo"}
-	if !reflect.DeepEqual(f.args, want) || f.dockerfile != "FROM x\n" || f.out != &out {
+	if !reflect.DeepEqual(f.args, want) || f.stdin != "FROM x\n" || f.w != &out {
 		t.Errorf("args %v\nwant %v", f.args, want)
 	}
 }
 
 func TestBuildNoCacheAndErrors(t *testing.T) {
-	f := &fakeRun{err: errors.New("boom")}
-	b := &Builder{Repo: "/r", Tag: "t", Run: f.run}
+	f := &fakeDocker{err: errors.New("boom")}
+	b := &Builder{Repo: "/r", Tag: "t", D: f}
 	if err := b.Build(Plan{}, true, io.Discard); err == nil {
 		t.Error("error swallowed")
 	}
 	if !slices.Contains(f.args, "--no-cache") {
 		t.Errorf("args %v", f.args)
 	}
-	if (&Builder{Repo: "/r", Tag: "t"}).Build(Plan{}, false, io.Discard) == nil {
-		t.Error("no runner must be an error, not a panic")
-	}
 }
-
-type inspector struct {
-	out string
-	err error
-	got []string
-}
-
-func (i *inspector) Output(args ...string) (string, error) { i.got = args; return i.out, i.err }
 
 func TestImageStatus(t *testing.T) {
 	cases := []struct {
@@ -124,23 +117,23 @@ func TestImageStatus(t *testing.T) {
 		{"missing", "", errors.New("Error: No such image: tau:x"), ImageMissing},
 	}
 	for _, c := range cases {
-		in := &inspector{out: c.out, err: c.err}
+		in := &fakeDocker{out: c.out, err: c.err}
 		b := &Builder{Tag: "tau:x", D: in}
 		got, err := b.Status("abc")
 		if err != nil || got != c.want {
 			t.Errorf("%s: got %v %v", c.name, got, err)
 		}
 	}
-	in := &inspector{out: "abc"}
+	in := &fakeDocker{out: "abc"}
 	(&Builder{Tag: "tau:x", D: in}).Status("abc")
 	want := []string{"image", "inspect", "-f", `{{index .Config.Labels "` + LabelConfigHash + `"}}`, "tau:x"}
-	if !reflect.DeepEqual(in.got, want) {
-		t.Errorf("args %v", in.got)
+	if !reflect.DeepEqual(in.args, want) {
+		t.Errorf("args %v", in.args)
 	}
 }
 
 func TestImageStatusOtherFailuresAreErrors(t *testing.T) {
-	b := &Builder{Tag: "t", D: &inspector{err: errors.New("Cannot connect to the Docker daemon")}}
+	b := &Builder{Tag: "t", D: &fakeDocker{err: errors.New("Cannot connect to the Docker daemon")}}
 	if got, err := b.Status("h"); err == nil || got != ImageUnknown {
 		t.Errorf("got %v %v", got, err)
 	}

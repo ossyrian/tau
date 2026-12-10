@@ -2,6 +2,7 @@ package container
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -289,5 +290,26 @@ func TestRunArgsSkipMissingRulesWithAWarning(t *testing.T) {
 func TestRunArgsMountNoRulesWhenNoneAreSet(t *testing.T) {
 	if strings.Contains(strings.Join(RunArgs(baseSpec(t), &strings.Builder{}), " "), RulesDir) {
 		t.Error("rules mounted with none set")
+	}
+}
+
+func TestGitTrackedListsOnlyTrackedFiles(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "tracked"), "x")
+	write(t, filepath.Join(dir, "sub", "also"), "x")
+	write(t, filepath.Join(dir, "untracked"), "x")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "tracked", "sub/also"}} {
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	got, err := gitTracked(dir)
+	if err != nil || !reflect.DeepEqual(got, []string{"sub/also", "tracked"}) {
+		t.Errorf("got %v %v", got, err)
+	}
+	if _, err := gitTracked(t.TempDir()); err == nil {
+		t.Error("a directory outside git gave no error")
 	}
 }

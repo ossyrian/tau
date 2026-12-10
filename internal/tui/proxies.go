@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/ossyrian/tau/internal/config"
 	"github.com/ossyrian/tau/internal/proxy"
+	"github.com/ossyrian/tau/internal/tau"
 	"gopkg.in/yaml.v3"
 )
 
@@ -30,7 +31,7 @@ type proxyVar = proxy.Var
 // proxiesSection is two panes: the proxies as a table, and the selected one's
 // definition as YAML. Enter opens a proxy's variables in place of the table.
 type proxiesSection struct {
-	api     API
+	prof    *tau.Profile
 	profile string
 
 	m       *master
@@ -41,22 +42,22 @@ type proxiesSection struct {
 	vars    *varEditor
 }
 
-func newProxies(api API) section {
+func newProxies(prof *tau.Profile) section {
 	p := &proxiesSection{
-		api: api, vars: newVarEditor(),
+		prof: prof, vars: newVarEditor(),
 		m: newMaster(true, "PROFILE", "NAME", "COMMAND", "ACTIVE", "SEES AGENT FILES", "PROGRAM PATH"),
 	}
 	p.vars.set = func(key, value string) tea.Cmd {
 		name := p.open
 		return run("saving "+key, func() (string, error) {
-			return "saved " + key + " (in use now)", api.SetProxyVar(name, key, value)
+			return "saved " + key + " (in use now)", prof.Proxies.SetVar(name, key, value)
 		})
 	}
 	p.vars.remove = func(key string) tea.Cmd {
 		name := p.open
 		return confirm(fmt.Sprintf("Delete %s from %s?", key, name), func() tea.Cmd {
 			return run("deleting "+key, func() (string, error) {
-				_, err := api.UnsetProxyVar(name, key)
+				_, err := prof.Proxies.UnsetVar(name, key)
 				return "deleted " + key + " (in use now)", err
 			})
 		})
@@ -112,18 +113,18 @@ func (p *proxiesSection) Enter() tea.Cmd {
 }
 
 func (p *proxiesSection) load() tea.Cmd {
-	api := p.api
+	prof := p.prof
 	return func() tea.Msg {
-		c, err := api.Proxies()
-		return proxiesLoadedMsg{api.Status().Profile, c, err}
+		c, err := prof.Proxies.Proxies()
+		return proxiesLoadedMsg{prof.Name, c, err}
 	}
 }
 
 func (p *proxiesSection) loadVars() tea.Cmd {
-	api, name := p.api, p.open
+	prof, name := p.prof, p.open
 	return func() tea.Msg {
-		v, err := api.ProxyVars(name)
-		return proxyVarsMsg{name, api.Status().Profile, v, err}
+		v, err := prof.Proxies.Vars(name)
+		return proxyVarsMsg{name, prof.Name, v, err}
 	}
 }
 
@@ -222,7 +223,7 @@ func (p *proxiesSection) browse(msg tea.KeyPressMsg) tea.Cmd {
 		if !on {
 			verb = "deactivating " + name
 		}
-		return run(verb, func() (string, error) { return verb, p.api.SetProxyActive(name, on) })
+		return run(verb, func() (string, error) { return verb, p.prof.Proxies.SetActive(name, on) })
 	case "enter":
 		if !ok {
 			return nil
@@ -232,14 +233,14 @@ func (p *proxiesSection) browse(msg tea.KeyPressMsg) tea.Cmd {
 		return p.loadVars()
 	case "r":
 		return run("reloading proxy servers", func() (string, error) {
-			return "proxy servers reloaded", p.api.ReloadProxies()
+			return "proxy servers reloaded", p.prof.Proxies.Reload()
 		})
 	case "R":
 		if !ok {
 			return nil
 		}
 		return run("refreshing "+name, func() (string, error) {
-			return name + " refreshed", p.api.RefreshProxies([]string{name})
+			return name + " refreshed", p.prof.Proxies.Refresh([]string{name})
 		})
 	}
 	return p.m.Update(msg)

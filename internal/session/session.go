@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -16,8 +17,10 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/ossyrian/tau/internal/envfile"
 	"github.com/ossyrian/tau/internal/relay"
 	"github.com/ossyrian/tau/internal/shell"
+	"golang.org/x/term"
 )
 
 // Docker runs the docker CLI.
@@ -41,11 +44,11 @@ type Manager struct {
 	// Home is the profile user's home in the container. A new session gets a
 	// PATH that holds the shim directory and this home's own bin directories.
 	Home string
-	// Env returns the profile's variables for a new session, as KEY=VALUE.
-	// They reach only sessions started afterwards. A new session also copies
-	// them into the tmux server's global environment, so any session started
-	// from inside it (a subagent) inherits them without being told.
-	Env func() ([]string, error)
+	// EnvFile holds the profile's variables for a new session. They reach
+	// only sessions started afterwards. A new session also copies them into
+	// the tmux server's global environment, so any session started from
+	// inside it (a subagent) inherits them without being told.
+	EnvFile string
 	// Workspace is the directory a new session starts in. It is also passed to
 	// the session as TAU_WORKSPACE, so tools find the profile's workspace.
 	Workspace string
@@ -92,18 +95,14 @@ func (m *Manager) attach(name string) error {
 	return m.run(append(args, "attach", "-t", "="+name)...)
 }
 
-// run attaches the terminal to `docker <args>`. With a clipboard it goes
-// through a relay that watches for Ctrl+V.
+// run attaches the terminal to `docker <args>`. On a terminal, with a
+// clipboard, it goes through a relay that watches for Ctrl+V.
 func (m *Manager) run(args ...string) error {
-	if m.Clip == nil {
+	if m.Clip == nil || !term.IsTerminal(int(os.Stdin.Fd())) {
 		return m.D.Run(args...)
 	}
 	return relay.New(exec.Command("docker", args...), m.Clip).Run()
 }
-
-// Clipboard is what a terminal attached to one of this profile's sessions
-// should relay on Ctrl+V. It is nil when there is none.
-func (m *Manager) Clipboard() relay.Clipboard { return m.Clip }
 
 func (m *Manager) needRunning() error {
 	out, err := m.D.Output("container", "inspect", "-f", "{{.State.Running}}", m.Container)
@@ -128,16 +127,12 @@ func (m *Manager) Create(name string) (string, error) {
 		return "", fmt.Errorf("session %q already exists", name)
 	}
 	args := []string{"new-session", "-d", "-s", name}
-	var vars []string
-	if m.Env != nil {
-		var err error
-		vars, err = m.Env()
-		if err != nil {
-			return "", fmt.Errorf("env: %w", err)
-		}
-		for _, kv := range vars {
-			args = append(args, "-e", kv)
-		}
+	vars, err := m.env()
+	if err != nil {
+		return "", err
+	}
+	for _, kv := range vars {
+		args = append(args, "-e", kv)
 	}
 	if m.Workspace != "" {
 		args = append(args, "-c", m.Workspace, "-e", "TAU_WORKSPACE="+m.Workspace)
@@ -162,6 +157,23 @@ func (m *Manager) Create(name string) (string, error) {
 		}
 	}
 	return name, nil
+}
+
+// env returns the profile's variables as KEY=VALUE; nil when there is no
+// EnvFile, and empty but not nil when the file holds none.
+func (m *Manager) env() ([]string, error) {
+	if m.EnvFile == "" {
+		return nil, nil
+	}
+	vars, err := envfile.List(m.EnvFile)
+	if err != nil {
+		return nil, fmt.Errorf("env: %w", err)
+	}
+	out := make([]string, len(vars))
+	for i, v := range vars {
+		out[i] = v.Key + "=" + v.Value
+	}
+	return out, nil
 }
 
 // envKeysVar names the global tmux variable that records which variables
@@ -436,15 +448,13 @@ func (m *Manager) ShellArgs() ([]string, error) {
 	if err := m.needRunning(); err != nil {
 		return nil, err
 	}
+	vars, err := m.env()
+	if err != nil {
+		return nil, err
+	}
 	flags := []string{"-it"}
-	if m.Env != nil {
-		vars, err := m.Env()
-		if err != nil {
-			return nil, fmt.Errorf("env: %w", err)
-		}
-		for _, kv := range vars {
-			flags = append(flags, "-e", kv)
-		}
+	for _, kv := range vars {
+		flags = append(flags, "-e", kv)
 	}
 	if m.Home != "" {
 		flags = append(flags, "-e", "PATH="+Path(m.Home))

@@ -7,27 +7,15 @@ import (
 	"testing"
 
 	"github.com/ossyrian/tau/internal/config"
-	"github.com/ossyrian/tau/internal/workspace"
 )
 
-// wsHarness is a harness whose Core has a real workspace store with fake copies.
-func wsHarness(t *testing.T) (*harness, *fakeLife, string) {
+// wsHarness is a harness whose default profile has an empty workspace.
+func wsHarness(t *testing.T) (*harness, string) {
 	t.Helper()
 	h := newHarness(t, "", "")
-	life := &fakeLife{}
-	h.app.Core = coreFor(h)
-	h.app.Core.Life = life
 	root := filepath.Join(h.home, "workspace")
 	os.MkdirAll(root, 0o755)
-	h.app.Core.Workspace = &workspace.Store{
-		Dir: h.home, Root: root, Home: t.TempDir(), Mount: "/workspace",
-		Clone: func(src, dst string) error {
-			os.MkdirAll(dst, 0o755)
-			return os.WriteFile(filepath.Join(dst, "f"), []byte("x"), 0o644)
-		},
-		Merge: func(src, dst string) error { return nil },
-	}
-	return h, life, root
+	return h, root
 }
 
 func srcDir(t *testing.T, name string) string {
@@ -39,7 +27,7 @@ func srcDir(t *testing.T, name string) string {
 }
 
 func TestWorkspaceAddPrintsOnlyTheHostPathOnStdoutForTheShellWrappers(t *testing.T) {
-	h, _, root := wsHarness(t)
+	h, root := wsHarness(t)
 	d := srcDir(t, "proj")
 	if code := h.app.Run([]string{"workspaces", "add", d}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
@@ -53,7 +41,7 @@ func TestWorkspaceAddPrintsOnlyTheHostPathOnStdoutForTheShellWrappers(t *testing
 }
 
 func TestWorkspaceAddLivePrintsTheRealSourceAndWarnsAboutWriteAccess(t *testing.T) {
-	h, _, _ := wsHarness(t)
+	h, _ := wsHarness(t)
 	d := srcDir(t, "app")
 	if code := h.app.Run([]string{"workspaces", "add", d, "--live"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
@@ -72,7 +60,7 @@ func TestWorkspaceAddLivePrintsTheRealSourceAndWarnsAboutWriteAccess(t *testing.
 }
 
 func TestWorkspaceAddDefaultsToTheCurrentDirectoryAndTakesAName(t *testing.T) {
-	h, _, root := wsHarness(t)
+	h, root := wsHarness(t)
 	d := srcDir(t, "here")
 	old, _ := os.Getwd()
 	os.Chdir(d)
@@ -86,7 +74,7 @@ func TestWorkspaceAddDefaultsToTheCurrentDirectoryAndTakesAName(t *testing.T) {
 }
 
 func TestWorkspaceAddReportsRefreshAndNoChange(t *testing.T) {
-	h, _, _ := wsHarness(t)
+	h, _ := wsHarness(t)
 	d := srcDir(t, "p")
 	h.app.Run([]string{"workspaces", "add", d})
 	h.err.Reset()
@@ -104,7 +92,7 @@ func TestWorkspaceAddReportsRefreshAndNoChange(t *testing.T) {
 }
 
 func TestWorkspaceAddFailuresExitOneAndPrintNothingOnStdout(t *testing.T) {
-	h, _, _ := wsHarness(t)
+	h, _ := wsHarness(t)
 	if code := h.app.Run([]string{"workspaces", "add", filepath.Join(t.TempDir(), "none")}); code != 1 || h.out.Len() != 0 {
 		t.Errorf("exit %d out %q", code, h.out)
 	}
@@ -114,7 +102,7 @@ func TestWorkspaceAddFailuresExitOneAndPrintNothingOnStdout(t *testing.T) {
 }
 
 func TestWorkspaceListShowsEachEntrysKindAndPaths(t *testing.T) {
-	h, _, root := wsHarness(t)
+	h, root := wsHarness(t)
 	d := srcDir(t, "app")
 	h.app.Run([]string{"workspaces", "add", d, "--live"})
 	h.app.Run([]string{"workspaces", "add", srcDir(t, "zed")})
@@ -127,7 +115,7 @@ func TestWorkspaceListShowsEachEntrysKindAndPaths(t *testing.T) {
 }
 
 func TestWorkspaceRmRemovesACopyAndSaysTheSourceIsUntouched(t *testing.T) {
-	h, _, root := wsHarness(t)
+	h, root := wsHarness(t)
 	d := srcDir(t, "p")
 	h.app.Run([]string{"workspaces", "add", d})
 	h.err.Reset()
@@ -143,10 +131,10 @@ func TestWorkspaceRmRemovesACopyAndSaysTheSourceIsUntouched(t *testing.T) {
 }
 
 func TestWorkspaceRmOfALiveEntryUnmountsOnRestartAndKeepsTheSource(t *testing.T) {
-	h, life, _ := wsHarness(t)
+	h, _ := wsHarness(t)
 	d := srcDir(t, "app")
 	h.app.Run([]string{"workspaces", "add", d, "--live"})
-	life.st.Running = true
+	h.docker.Start()
 	h.err.Reset()
 	if code := h.app.Run([]string{"workspaces", "remove", "app"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
@@ -160,7 +148,7 @@ func TestWorkspaceRmOfALiveEntryUnmountsOnRestartAndKeepsTheSource(t *testing.T)
 }
 
 func TestWorkspaceRmOfAnUnknownNameFails(t *testing.T) {
-	h, _, _ := wsHarness(t)
+	h, _ := wsHarness(t)
 	if code := h.app.Run([]string{"workspaces", "rm", "nope"}); code != 1 || !strings.Contains(h.err.String(), "nope") {
 		t.Errorf("exit %d err %q", code, h.err)
 	}
@@ -170,7 +158,7 @@ func TestWorkspaceRmOfAnUnknownNameFails(t *testing.T) {
 }
 
 func TestWorkspaceCdPrintsTheHostPathAndNothingElse(t *testing.T) {
-	h, _, root := wsHarness(t)
+	h, root := wsHarness(t)
 	d := srcDir(t, "app")
 	h.app.Run([]string{"workspaces", "add", d, "--live"})
 	h.app.Run([]string{"workspaces", "add", srcDir(t, "p")})
@@ -193,16 +181,8 @@ func TestWorkspaceCdPrintsTheHostPathAndNothingElse(t *testing.T) {
 }
 
 func TestWorkspaceWorksOnTheSelectedProfile(t *testing.T) {
-	h, _, _ := wsHarness(t)
+	h, _ := wsHarness(t)
 	dir := withProfiles(t, h, "")
-	// A profile-specific store, as the real wiring builds one.
-	h.app.Select = func(string) error {
-		root := filepath.Join(dir, "workspace")
-		os.MkdirAll(root, 0o755)
-		h.app.Core.Workspace = &workspace.Store{Dir: dir, Root: root, Home: t.TempDir(), Mount: "/home/p-work/workspace",
-			Clone: func(s, d string) error { return os.MkdirAll(d, 0o755) }, Merge: func(string, string) error { return nil }}
-		return nil
-	}
 	d := srcDir(t, "p")
 	if code := h.app.Run([]string{"workspaces", "add", d, "-p", "work"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
@@ -216,7 +196,7 @@ func TestWorkspaceWorksOnTheSelectedProfile(t *testing.T) {
 }
 
 func TestALiveAddWarnsThatTheAgentCanEditTheSource(t *testing.T) {
-	h, _, _ := wsHarness(t)
+	h, _ := wsHarness(t)
 	h.app.Run([]string{"workspaces", "add", srcDir(t, "proj"), "--live"})
 	if !strings.Contains(h.err.String(), "read/write") {
 		t.Errorf("no warning: %q", h.err)

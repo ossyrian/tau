@@ -1,7 +1,7 @@
 // Package workspace adds, lists and removes the projects in a profile's
 // workspace. A workspace entry is one of two kinds:
 //
-//	local  a copy of a directory, made inside the profile's workspace. The agent
+//	copy   a copy of a directory, made inside the profile's workspace. The agent
 //	       edits the copy; the original is never changed.
 //	live   the user's real directory, bind-mounted into the workspace by
 //	       `docker run`. The agent and the user edit the same files. It is
@@ -29,8 +29,8 @@ import (
 type Kind string
 
 const (
-	Local Kind = "local"
-	Live  Kind = "live"
+	Copy Kind = "copy"
+	Live Kind = "live"
 )
 
 // Action says what Add did.
@@ -99,7 +99,7 @@ func (s *Store) Add(src, name string, live bool) (Result, error) {
 	if live {
 		return s.addLive(w, abs, name)
 	}
-	return s.addLocal(w, abs, name)
+	return s.addCopy(w, abs, name)
 }
 
 // resolveDir returns src as an absolute path with symlinks resolved, and
@@ -165,12 +165,12 @@ func (s *Store) addLive(w config.Workspaces, abs, name string) (Result, error) {
 	return Result{Added, s.entry(name, Live, abs, abs)}, nil
 }
 
-func (s *Store) addLocal(w config.Workspaces, abs, name string) (Result, error) {
+func (s *Store) addCopy(w config.Workspaces, abs, name string) (Result, error) {
 	if have, ok := w.Live[name]; ok {
 		return Result{}, fmt.Errorf("workspace %q is already live from %s: remove it first, or choose another name", name, have)
 	}
 	dest := filepath.Join(s.Root, name)
-	host := s.entry(name, Local, abs, dest)
+	host := s.entry(name, Copy, abs, dest)
 	switch st, err := os.Lstat(dest); {
 	case err == nil && !st.IsDir():
 		return Result{}, fmt.Errorf("workspace %q: %s exists and is not a directory", name, dest)
@@ -220,7 +220,7 @@ func (s *Store) List() ([]Entry, error) {
 		if _, live := w.Live[n]; live {
 			continue
 		}
-		out = append(out, s.entry(n, Local, "", filepath.Join(s.Root, n)))
+		out = append(out, s.entry(n, Copy, "", filepath.Join(s.Root, n)))
 	}
 	slices.SortFunc(out, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
@@ -255,7 +255,7 @@ func (s *Store) Remove(name string) (Entry, error) {
 	if err := os.RemoveAll(dest); err != nil { // a symlink is removed, not followed
 		return Entry{}, err
 	}
-	return s.entry(name, Local, "", dest), nil
+	return s.entry(name, Copy, "", dest), nil
 }
 
 // Path returns the host directory of an entry, or the workspace itself for "".

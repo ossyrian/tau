@@ -1,8 +1,9 @@
 package tui
 
 import (
-	bkey "charm.land/bubbles/v2/key"
 	"image/color"
+
+	bkey "charm.land/bubbles/v2/key"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/list"

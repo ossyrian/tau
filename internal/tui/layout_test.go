@@ -18,9 +18,7 @@ func resize(t *testing.T, m *Root, w, h int) {
 }
 
 func TestEverySectionFillsExactlyTheTerminalAtEverySize(t *testing.T) {
-	f := newFake(t)
-	f.sessions = nil
-	m := newRoot(t, f)
+	m := newRoot(t, newFixture(t))
 	for _, size := range sizes {
 		resize(t, m, size[0], size[1])
 		for i := range m.sections {
@@ -39,7 +37,7 @@ func TestEverySectionFillsExactlyTheTerminalAtEverySize(t *testing.T) {
 }
 
 func TestPanesResizeWithTheTerminal(t *testing.T) {
-	f := newFake(t)
+	f := newFixture(t)
 	m := newRoot(t, f)
 	left80, right80, _ := m.layoutAt(80, 24)
 	left200, right200, _ := m.layoutAt(200, 60)
@@ -64,7 +62,7 @@ func TestSplitHeightAddsUpAndKeepsBothPanesUsable(t *testing.T) {
 }
 
 func TestTooSmallTerminalShowsAMessageAndNoPanes(t *testing.T) {
-	m := newRoot(t, newFake(t))
+	m := newRoot(t, newFixture(t))
 	resize(t, m, 40, 8)
 	if strings.Contains(m.View().Content, "╭") {
 		t.Error("panes drawn in a terminal that is too small")

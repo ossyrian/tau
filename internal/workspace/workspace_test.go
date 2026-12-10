@@ -199,12 +199,12 @@ func TestListShowsLocalAndLiveWorkspacesInNameOrder(t *testing.T) {
 	for _, e := range got {
 		names = append(names, e.Name+":"+string(e.Kind))
 	}
-	if strings.Join(names, ",") != "alpha:live,made-by-agent:local,zeta:local" {
+	if strings.Join(names, ",") != "alpha:live,made-by-agent:copy,zeta:copy" {
 		t.Errorf("got %v", names)
 	}
 }
 
-func TestALiveMountPointLeftOnTheHostIsNotListedAsLocal(t *testing.T) {
+func TestALiveMountPointLeftOnTheHostIsNotListedAsACopy(t *testing.T) {
 	s, _, base := newStore(t)
 	s.Add(src(t, base, "app"), "", true)
 	os.MkdirAll(filepath.Join(s.Root, "app"), 0o755) // docker makes the mount point
@@ -221,7 +221,7 @@ func TestRemovingALocalWorkspaceDeletesTheCopyAndNeverTheSource(t *testing.T) {
 	s.Add(d, "", false)
 	os.WriteFile(filepath.Join(s.Root, "p", "agent-edit"), []byte("x"), 0o644)
 	e, err := s.Remove("p")
-	if err != nil || e.Kind != Local {
+	if err != nil || e.Kind != Copy {
 		t.Fatalf("got %+v %v", e, err)
 	}
 	if _, err := os.Stat(filepath.Join(s.Root, "p")); err == nil {

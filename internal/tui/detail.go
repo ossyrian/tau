@@ -1,8 +1,9 @@
 package tui
 
 import (
-	bkey "charm.land/bubbles/v2/key"
 	"strconv"
+
+	bkey "charm.land/bubbles/v2/key"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"

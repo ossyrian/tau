@@ -3,29 +3,19 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"path"
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/ossyrian/tau/internal/config"
 	"github.com/ossyrian/tau/internal/proxy"
 	"github.com/ossyrian/tau/internal/render"
 	"github.com/ossyrian/tau/internal/theme"
 	"github.com/spf13/cobra"
 )
 
-// proxies loads the selected profile's proxy section.
-func (a *App) proxies() (config.Proxies, error) {
-	if a.Core == nil {
-		return config.Proxies{}, errNoCore
-	}
-	return a.Core.Proxies()
-}
-
 func (a *App) proxiesCmd() *cobra.Command {
 	var show bool
 	envLs := &cobra.Command{Use: "list PROXY", Short: "list a proxy's environment variables", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
-		vars, err := a.Core.ProxyVars(args[0])
+		vars, err := a.p.Proxies.Vars(args[0])
 		if err != nil {
 			return err
 		}
@@ -55,7 +45,7 @@ func (a *App) proxiesCmd() *cobra.Command {
 			}
 			key, value = k, v
 		}
-		if err := a.Core.SetProxyVar(name, key, value); err != nil {
+		if err := a.p.Proxies.SetVar(name, key, value); err != nil {
 			return err
 		}
 		a.out().Done("set", name+" "+key, "in use now")
@@ -63,7 +53,7 @@ func (a *App) proxiesCmd() *cobra.Command {
 	}}
 
 	envUnset := &cobra.Command{Use: "unset PROXY KEY", Short: "remove a proxy environment variable", Args: cobra.ExactArgs(2), RunE: func(_ *cobra.Command, args []string) error {
-		removed, err := a.Core.UnsetProxyVar(args[0], args[1])
+		removed, err := a.p.Proxies.UnsetVar(args[0], args[1])
 		if err != nil {
 			return err
 		}
@@ -87,10 +77,7 @@ func (a *App) proxiesCmd() *cobra.Command {
 		activation("activate", true), activation("deactivate", false),
 		parent("env", "manage proxy environment variables", envLs, envSet, envUnset),
 		&cobra.Command{Use: "refresh [PROXY...]", Short: "refresh credentials for all proxies", Args: cobra.ArbitraryArgs, RunE: func(_ *cobra.Command, args []string) error {
-			if a.Core == nil {
-				return errNoCore
-			}
-			if err := a.Core.RefreshProxies(args); err != nil {
+			if err := a.p.Proxies.Refresh(args); err != nil {
 				return err
 			}
 			what := "all proxies"
@@ -101,10 +88,7 @@ func (a *App) proxiesCmd() *cobra.Command {
 			return nil
 		}},
 		&cobra.Command{Use: "reload", Short: "reload environment variables for all proxies", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-			if a.Core == nil {
-				return errNoCore
-			}
-			if err := a.Core.ReloadProxies(); err != nil {
+			if err := a.p.Proxies.Reload(); err != nil {
 				return err
 			}
 			a.out().Done("reloaded", "proxy servers", "")
@@ -114,7 +98,7 @@ func (a *App) proxiesCmd() *cobra.Command {
 }
 
 func (a *App) proxyList() error {
-	p, err := a.proxies()
+	p, err := a.p.Proxies.Proxies()
 	if err != nil {
 		return err
 	}
@@ -133,7 +117,7 @@ func (a *App) proxyList() error {
 		if d.InAgentDirectory() {
 			sees = "yes"
 		}
-		rows = append(rows, []string{n, d.AgentCommand, use, sees, programPath(d), d.Description})
+		rows = append(rows, []string{n, d.AgentCommand, use, sees, proxy.ProgramPath(d), d.Description})
 	}
 	a.profileTable([]render.Column{
 		{Title: "NAME"}, {Title: "COMMAND"},
@@ -157,10 +141,7 @@ func (a *App) proxyList() error {
 
 // setActive adds or removes a proxy from the selected profile's active list.
 func (a *App) setActive(name string, on bool) error {
-	if a.Core == nil {
-		return errNoCore
-	}
-	if err := a.Core.SetProxyActive(name, on); err != nil {
+	if err := a.p.Proxies.SetActive(name, on); err != nil {
 		return err
 	}
 	verb := "deactivated"
@@ -169,12 +150,4 @@ func (a *App) setActive(name string, on bool) error {
 	}
 	a.out().Done(verb, name, "")
 	return nil
-}
-
-// programPath is the absolute path, in the container, of the file a proxy runs.
-func programPath(d config.Proxy) string {
-	if d.SystemBinary != "" {
-		return d.SystemBinary
-	}
-	return path.Join(proxy.PackagePrefix(d.Package), d.Binary)
 }

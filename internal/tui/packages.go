@@ -7,7 +7,7 @@ import (
 	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/ossyrian/tau/internal/config"
-	"github.com/ossyrian/tau/internal/core"
+	"github.com/ossyrian/tau/internal/tau"
 )
 
 // Package states shown in the STATE column.
@@ -26,8 +26,8 @@ type packagesLoadedMsg struct {
 // packages is two panes: every package as a table, and the selected package's
 // YAML below it. While a build runs, or after one, the lower pane shows its log.
 type packages struct {
-	api    API
-	status core.Status
+	prof   *tau.Profile
+	status tau.Status
 
 	cfg     *config.Config
 	err     error
@@ -41,9 +41,9 @@ type packages struct {
 	showLog bool
 }
 
-func newPackages(api API) section {
+func newPackages(prof *tau.Profile) section {
 	return &packages{
-		api: api, log: &syncBuffer{},
+		prof: prof, log: &syncBuffer{},
 		m: newMaster(true, "PROFILE", "NAME", "STATE", "INSTALL", "AS", "NEEDS"),
 	}
 }
@@ -74,10 +74,10 @@ func (p *packages) drift() int {
 }
 
 func (p *packages) Enter() tea.Cmd {
-	api := p.api
+	prof := p.prof
 	return func() tea.Msg {
-		cfg, err := api.LoadConfig()
-		return packagesLoadedMsg{api.Status().Profile, cfg, err}
+		cfg, err := config.Load(prof.Dir)
+		return packagesLoadedMsg{prof.Name, cfg, err}
 	}
 }
 
@@ -138,7 +138,7 @@ func (p *packages) setData(m packagesLoadedMsg) {
 func (p *packages) Update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case statusMsg:
-		p.status = core.Status(msg)
+		p.status = tau.Status(msg)
 	case packagesLoadedMsg:
 		p.setData(msg)
 	case reloadMsg:
@@ -196,7 +196,7 @@ func (p *packages) decide(accept bool) tea.Cmd {
 		verb = "accepted"
 	}
 	return run(verb+" "+name, func() (string, error) {
-		cfg, err := p.api.LoadConfig()
+		cfg, err := config.Load(p.prof.Dir)
 		if err != nil {
 			return "", err
 		}
@@ -219,7 +219,7 @@ func (p *packages) startBuild(noCache bool) tea.Cmd {
 	p.log, p.showLog = &syncBuffer{}, true
 	log := p.log
 	return run("building the image", func() (string, error) {
-		if err := p.api.Build(noCache, log); err != nil {
+		if err := p.prof.Tau.Build(noCache, log); err != nil {
 			return "", err
 		}
 		return "image built", nil

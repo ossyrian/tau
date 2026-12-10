@@ -5,27 +5,31 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ossyrian/tau/internal/build"
 	"github.com/ossyrian/tau/internal/config"
+	"github.com/ossyrian/tau/internal/dockertest"
 )
 
 type harness struct {
 	app    *App
 	out    *bytes.Buffer
 	err    *bytes.Buffer
-	home   string
+	home   string // the default profile's directory, $TAU_HOME
 	repo   string
-	docker [][]string // args of each docker call
-	stdin  []string   // Dockerfile text of each docker call
-	tui    int        // times the resolve screen ran
+	env    map[string]string
+	docker *dockertest.Docker
+	tui    int // times the resolve screen ran
 }
 
+// newHarness runs the CLI against a temporary tau home holding base and
+// runtime as config.yaml and config.runtime.yaml, and a fake docker.
 func newHarness(t *testing.T, base, runtime string) *harness {
 	t.Helper()
-	h := &harness{out: &bytes.Buffer{}, err: &bytes.Buffer{}, home: t.TempDir(), repo: t.TempDir()}
+	h := &harness{out: &bytes.Buffer{}, err: &bytes.Buffer{}, home: realDir(t), repo: t.TempDir(), docker: &dockertest.Docker{}}
 	write(t, filepath.Join(h.repo, "Dockerfile"), "FROM scratch\n"+build.Marker+"\nCMD [\"x\"]\n")
 	if base != "" {
 		write(t, filepath.Join(h.home, "config.yaml"), base)
@@ -33,21 +37,20 @@ func newHarness(t *testing.T, base, runtime string) *harness {
 	if runtime != "" {
 		write(t, filepath.Join(h.home, "config.runtime.yaml"), runtime)
 	}
+	h.env = map[string]string{"HOME": realDir(t), "TAU_HOME": h.home, "TAU_REPO": h.repo}
 	h.app = &App{
 		Stdout: h.out, Stderr: h.err,
-		Env:         func(k string) string { return map[string]string{"TAU_HOME": h.home, "TAU_REPO": h.repo}[k] },
-		Interactive: true,
-		Docker: func(args []string, dockerfile string) error {
-			h.docker = append(h.docker, args)
-			h.stdin = append(h.stdin, dockerfile)
-			return nil
+		LookupEnv: func(k string) (string, bool) {
+			v, ok := h.env[k]
+			return v, ok
 		},
+		Interactive: true,
+		Docker:      h.docker,
 		Resolve: func(c *config.Config) error {
 			h.tui++
-			// Behave like the user accepting everything.
-			for _, n := range append(c.Diff().RuntimeOnly, c.Diff().Changed...) {
+			for _, n := range c.Diff().Undecided() {
 				act := config.Promote
-				if contains(c.Diff().Changed, n) {
+				if slices.Contains(c.Diff().Changed, n) {
 					act = config.Adopt
 				}
 				if err := c.Apply(n, act); err != nil {
@@ -61,20 +64,45 @@ func newHarness(t *testing.T, base, runtime string) *harness {
 	return h
 }
 
+// realDir is a temporary directory with symlinks resolved, as tau resolves them.
+func realDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// builds lists the args of each docker build.
+func (h *harness) builds() [][]string {
+	var out [][]string
+	for _, c := range h.docker.Calls {
+		if c[0] == "build" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// dockerfile is the Dockerfile the first docker build read.
+func (h *harness) dockerfile() string {
+	for i, c := range h.docker.Calls {
+		if c[0] == "build" {
+			return h.docker.Stdin[i]
+		}
+	}
+	return ""
+}
+
 func write(t *testing.T, path, s string) {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func contains(l []string, s string) bool {
-	for _, x := range l {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 const goodBase = "packages:\n  hello: {script: echo hi}\n  later: {script: echo later, needs: hello}\n"
@@ -84,16 +112,16 @@ func TestBuildRunsDockerWithTheAssembledDockerfile(t *testing.T) {
 	if code := h.app.Run([]string{"build"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
-	if len(h.docker) != 1 {
-		t.Fatalf("docker calls: %d", len(h.docker))
+	if len(h.builds()) != 1 {
+		t.Fatalf("docker calls: %d", len(h.builds()))
 	}
-	args := strings.Join(h.docker[0], " ")
+	args := strings.Join(h.builds()[0], " ")
 	for _, want := range []string{"build -f - -t tau:latest", "--label " + build.LabelConfigHash + "=", h.repo} {
 		if !strings.Contains(args, want) {
 			t.Errorf("args %q missing %q", args, want)
 		}
 	}
-	df := h.stdin[0]
+	df := h.dockerfile()
 	if strings.Contains(df, build.Marker) || !strings.Contains(df, "# package: hello") || !strings.Contains(df, "# package: later") {
 		t.Errorf("dockerfile wrong:\n%s", df)
 	}
@@ -107,8 +135,8 @@ func TestBuildLabelMatchesConfigHashOfThePlan(t *testing.T) {
 	h.app.Run([]string{"build"})
 	c, _ := config.Load(h.home)
 	entries, _ := c.Resolve()
-	if want := build.LabelConfigHash + "=" + build.ConfigHash(entries); !strings.Contains(strings.Join(h.docker[0], " "), want) {
-		t.Errorf("label not from the resolved plan: %v", h.docker[0])
+	if want := build.LabelConfigHash + "=" + build.ConfigHash(entries); !strings.Contains(strings.Join(h.builds()[0], " "), want) {
+		t.Errorf("label not from the resolved plan: %v", h.builds()[0])
 	}
 }
 
@@ -117,7 +145,7 @@ func TestBuildPrintWritesDockerfileAndDoesNotCallDocker(t *testing.T) {
 	if code := h.app.Run([]string{"build", "--print"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
-	if len(h.docker) != 0 {
+	if len(h.builds()) != 0 {
 		t.Error("docker ran")
 	}
 	if !strings.Contains(h.out.String(), "# package: hello") {
@@ -128,7 +156,7 @@ func TestBuildPrintWritesDockerfileAndDoesNotCallDocker(t *testing.T) {
 func TestBuildPassesNoCache(t *testing.T) {
 	h := newHarness(t, "", "")
 	h.app.Run([]string{"build", "--no-cache"})
-	if a := strings.Join(h.docker[0], " "); !strings.Contains(a, "--no-cache") {
+	if a := strings.Join(h.builds()[0], " "); !strings.Contains(a, "--no-cache") {
 		t.Errorf("missing --no-cache in %q", a)
 	}
 }
@@ -136,7 +164,7 @@ func TestBuildPassesNoCache(t *testing.T) {
 func TestBuildTagFlag(t *testing.T) {
 	h := newHarness(t, "", "")
 	h.app.Run([]string{"build", "--tag", "tau:try"})
-	if a := strings.Join(h.docker[0], " "); !strings.Contains(a, "-t tau:try") || strings.Contains(a, "tau:latest") {
+	if a := strings.Join(h.builds()[0], " "); !strings.Contains(a, "-t tau:try") || strings.Contains(a, "tau:latest") {
 		t.Errorf("args: %s", a)
 	}
 }
@@ -149,8 +177,8 @@ func TestBuildDriftInteractiveRunsResolveThenBuildsTheResolvedConfig(t *testing.
 	if h.tui != 1 {
 		t.Errorf("resolve ran %d times", h.tui)
 	}
-	if !strings.Contains(h.stdin[0], "# package: r") {
-		t.Errorf("promoted package missing from the build:\n%s", h.stdin[0])
+	if !strings.Contains(h.dockerfile(), "# package: r") {
+		t.Errorf("promoted package missing from the build:\n%s", h.dockerfile())
 	}
 }
 
@@ -160,7 +188,7 @@ func TestBuildDriftNonInteractiveFailsBeforeDocker(t *testing.T) {
 	if code := h.app.Run([]string{"build"}); code == 0 {
 		t.Fatal("want failure")
 	}
-	if len(h.docker) != 0 || h.tui != 0 {
+	if len(h.builds()) != 0 || h.tui != 0 {
 		t.Error("must not build or prompt")
 	}
 	for _, want := range []string{"r", "--ignore-drift", "tau packages resolve"} {
@@ -176,16 +204,16 @@ func TestBuildIgnoreDriftBuildsFromConfigYamlOnly(t *testing.T) {
 	if code := h.app.Run([]string{"build", "--ignore-drift"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
-	if strings.Contains(h.stdin[0], "# package: r") || !strings.Contains(h.stdin[0], "# package: a") {
-		t.Errorf("runtime-only package leaked into the build:\n%s", h.stdin[0])
+	if strings.Contains(h.dockerfile(), "# package: r") || !strings.Contains(h.dockerfile(), "# package: a") {
+		t.Errorf("runtime-only package leaked into the build:\n%s", h.dockerfile())
 	}
 }
 
 func TestBuildResolveFailureStopsTheBuild(t *testing.T) {
 	h := newHarness(t, "packages:\n  a: {script: sa}\n", "packages:\n  a: {script: sa}\n  r: {script: sr}\n")
 	h.app.Resolve = func(*config.Config) error { return errors.New("boom") }
-	if code := h.app.Run([]string{"build"}); code == 0 || len(h.docker) != 0 {
-		t.Errorf("code=%d docker=%d", code, len(h.docker))
+	if code := h.app.Run([]string{"build"}); code == 0 || len(h.builds()) != 0 {
+		t.Errorf("code=%d docker=%d", code, len(h.builds()))
 	}
 	if !strings.Contains(h.err.String(), "boom") {
 		t.Errorf("stderr: %s", h.err)
@@ -196,8 +224,8 @@ func TestBuildDriftLeftAfterResolveStopsTheBuild(t *testing.T) {
 	// The user quit the screen early: drift remains, so do not build.
 	h := newHarness(t, "packages:\n  a: {script: sa}\n", "packages:\n  a: {script: sa}\n  r: {script: sr}\n")
 	h.app.Resolve = func(*config.Config) error { return nil }
-	if code := h.app.Run([]string{"build"}); code == 0 || len(h.docker) != 0 {
-		t.Errorf("code=%d docker=%d", code, len(h.docker))
+	if code := h.app.Run([]string{"build"}); code == 0 || len(h.builds()) != 0 {
+		t.Errorf("code=%d docker=%d", code, len(h.builds()))
 	}
 	if !strings.Contains(h.err.String(), "unresolved") {
 		t.Errorf("stderr: %s", h.err)
@@ -206,7 +234,7 @@ func TestBuildDriftLeftAfterResolveStopsTheBuild(t *testing.T) {
 
 func TestBuildReportsConfigErrorsWithFileAndLine(t *testing.T) {
 	h := newHarness(t, "packages:\n  a: {run: x}\n", "")
-	if code := h.app.Run([]string{"build"}); code == 0 || len(h.docker) != 0 {
+	if code := h.app.Run([]string{"build"}); code == 0 || len(h.builds()) != 0 {
 		t.Fatal("want failure")
 	}
 	if !strings.Contains(h.err.String(), "config.yaml:2") {
@@ -216,7 +244,7 @@ func TestBuildReportsConfigErrorsWithFileAndLine(t *testing.T) {
 
 func TestBuildDockerFailureGivesNonZeroExit(t *testing.T) {
 	h := newHarness(t, "", "")
-	h.app.Docker = func([]string, string) error { return errors.New("docker exploded") }
+	h.docker.Fail = "docker exploded"
 	if code := h.app.Run([]string{"build"}); code == 0 {
 		t.Error("want non-zero")
 	}
@@ -358,13 +386,11 @@ func TestUsageAndUnknownCommands(t *testing.T) {
 
 func TestTauHomeDefaultsToDotTau(t *testing.T) {
 	h := newHarness(t, "", "")
-	h.app.Env = func(k string) string {
-		if k == "HOME" {
-			return h.home
-		}
-		return ""
+	delete(h.env, "TAU_HOME")
+	if code := h.app.Run([]string{"profiles", "list"}); code != 0 {
+		t.Fatal(h.err)
 	}
-	if got := h.app.configDir(); got != filepath.Join(h.home, ".tau") {
+	if got := h.app.p.Dir; got != filepath.Join(h.env["HOME"], ".tau") {
 		t.Errorf("got %s", got)
 	}
 }
@@ -387,7 +413,7 @@ func TestBuildUsesWhatIsOnDiskAfterResolve(t *testing.T) {
 	if code := h.app.Run([]string{"build"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
-	if !strings.Contains(h.stdin[0], "# package: r") {
-		t.Errorf("promoted package missing:\n%s", h.stdin[0])
+	if !strings.Contains(h.dockerfile(), "# package: r") {
+		t.Errorf("promoted package missing:\n%s", h.dockerfile())
 	}
 }

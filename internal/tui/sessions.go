@@ -9,9 +9,9 @@ import (
 	bkey "charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"github.com/ossyrian/tau/internal/core"
 	"github.com/ossyrian/tau/internal/render"
 	"github.com/ossyrian/tau/internal/session"
+	"github.com/ossyrian/tau/internal/tau"
 )
 
 // previewLines is how many lines of each session's screen to fetch.
@@ -46,7 +46,7 @@ type screenMsg struct {
 // sessions lists every profile's sessions. The pane beside the list shows the
 // screen of the selected one, in colour, and takes typing while it has the focus.
 type sessions struct {
-	api     API
+	prof    *tau.Profile
 	m       *master
 	infos   []session.Info
 	preview map[string][]string
@@ -70,12 +70,12 @@ type sessions struct {
 	refreshing bool
 }
 
-func newSessions(api API) section {
+func newSessions(prof *tau.Profile) section {
 	m := newMaster(true, "PROFILE", "NAME", "TYPE", "CREATED", "LAST ACTIVE")
 	m.split = splitThirds
 	m.det.follow = true
 	return &sessions{
-		api: api, now: time.Now, m: m,
+		prof: prof, now: time.Now, m: m,
 		input: newInput("session name (empty for a random one)", 40),
 	}
 }
@@ -116,13 +116,13 @@ func (s *sessions) Keys() []bkey.Binding {
 }
 
 func (s *sessions) load() tea.Cmd {
-	api := s.api
+	prof := s.prof
 	return func() tea.Msg {
-		infos, err := api.Sessions()
+		infos, err := prof.Tau.Sessions()
 		if err != nil {
 			return sessionsLoadedMsg{err: err}
 		}
-		pv, _ := api.Preview(previewLines) // a failed preview is not worth hiding the list for
+		pv, _ := prof.Tau.Preview(previewLines) // a failed preview is not worth hiding the list for
 		return sessionsLoadedMsg{infos: infos, preview: pv}
 	}
 }
@@ -135,7 +135,7 @@ func (s *sessions) selected() (session.Info, bool) {
 		return session.Info{}, false
 	}
 	for _, in := range s.infos {
-		if core.SessionKey(in) == r.Key {
+		if tau.SessionKey(in) == r.Key {
 			return in, true
 		}
 	}
@@ -149,7 +149,7 @@ func (s *sessions) setData(m sessionsLoadedMsg) {
 	rows := make([]pickerRow, len(s.infos))
 	for i, in := range s.infos {
 		rows[i] = pickerRow{
-			Key:    core.SessionKey(in),
+			Key:    tau.SessionKey(in),
 			Cells:  []string{in.Profile, in.Name, in.Kind, render.Ago(now, in.Created), render.Ago(now, in.Active)},
 			Search: in.Profile + " " + in.Name, // by name and by profile
 		}
@@ -218,8 +218,25 @@ func (s *sessions) queue(in session.Input) tea.Cmd {
 
 // readScreen reads a session's screen.
 func (s *sessions) readScreen(in session.Info, typed bool) screenMsg {
-	lines, err := s.api.Screen(in.Profile, in.Name, previewLines)
-	return screenMsg{core.SessionKey(in), lines, err, typed}
+	m, err := s.managerOf(in.Profile)
+	if err != nil {
+		return screenMsg{key: tau.SessionKey(in), err: err, typed: typed}
+	}
+	lines, err := m.Screen(in.Name, previewLines)
+	return screenMsg{tau.SessionKey(in), lines, err, typed}
+}
+
+// managerOf returns the session manager of the named profile; "" is the
+// profile the interface was opened on.
+func (s *sessions) managerOf(profile string) (*session.Manager, error) {
+	if profile == "" || profile == s.prof.Name {
+		return s.prof.Sessions, nil
+	}
+	p, err := s.prof.Tau.Profile(profile)
+	if err != nil {
+		return nil, err
+	}
+	return p.Sessions, nil
 }
 
 // sendOutbox types everything queued into its session, then reads the screen back.
@@ -227,8 +244,12 @@ func (s *sessions) sendOutbox() tea.Cmd {
 	to, batch := s.to, s.outbox
 	s.outbox, s.sending = nil, true
 	return func() tea.Msg {
-		if err := s.api.SendInput(to.Profile, to.Name, batch...); err != nil {
-			return screenMsg{key: core.SessionKey(to), err: err, typed: true}
+		m, err := s.managerOf(to.Profile)
+		if err == nil {
+			err = m.Send(to.Name, batch...)
+		}
+		if err != nil {
+			return screenMsg{key: tau.SessionKey(to), err: err, typed: true}
 		}
 		time.Sleep(echoDelay)
 		return s.readScreen(to, true)
@@ -288,7 +309,11 @@ func (s *sessions) browse(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return confirm(fmt.Sprintf("Kill session %q?", in.Name), func() tea.Cmd {
 			return run("killing "+in.Name, func() (string, error) {
-				name, err := s.api.KillSession(in.Profile, in.Name)
+				m, err := s.managerOf(in.Profile)
+				if err != nil {
+					return "", err
+				}
+				name, err := m.Kill(in.Name)
 				return "killed " + name, err
 			})
 		})
@@ -307,15 +332,11 @@ func (s *sessions) nameInput(msg tea.KeyPressMsg) tea.Cmd {
 		s.naming = false
 		s.input.Blur()
 		return func() tea.Msg {
-			created, err := s.api.CreateSession(name)
+			created, err := s.prof.Sessions.Create(name)
 			if err != nil {
 				return doneMsg{err: err}
 			}
-			args, err := s.api.AttachArgs("", created)
-			if err != nil {
-				return doneMsg{err: err}
-			}
-			return execMsg{exec.Command("docker", args...), s.api.Clipboard("")}
+			return s.attachMsg("", created)
 		}
 	}
 	var cmd tea.Cmd
@@ -324,13 +345,20 @@ func (s *sessions) nameInput(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (s *sessions) attach(profile, name string) tea.Cmd {
-	return func() tea.Msg {
-		args, err := s.api.AttachArgs(profile, name)
-		if err != nil {
-			return doneMsg{err: err}
-		}
-		return execMsg{exec.Command("docker", args...), s.api.Clipboard(profile)}
+	return func() tea.Msg { return s.attachMsg(profile, name) }
+}
+
+// attachMsg hands the terminal to the named session.
+func (s *sessions) attachMsg(profile, name string) tea.Msg {
+	m, err := s.managerOf(profile)
+	if err != nil {
+		return doneMsg{err: err}
 	}
+	args, err := m.AttachArgs(name)
+	if err != nil {
+		return doneMsg{err: err}
+	}
+	return execMsg{exec.Command("docker", args...), m.Clip}
 }
 
 func (s *sessions) View(w, h int) string {
@@ -351,7 +379,7 @@ func (s *sessions) panes(w, h int) string {
 	title, body := "screen", ""
 	if in, ok := s.selected(); ok {
 		title = in.Profile + "/" + in.Name
-		body = strings.Join(s.preview[core.SessionKey(in)], "\n")
+		body = strings.Join(s.preview[tau.SessionKey(in)], "\n")
 	}
 	return s.m.View(w, h, "sessions", title, body)
 }
