@@ -14,5 +14,7 @@ elif [ -f .pre-commit-config.yaml ] && command -v pre-commit >/dev/null 2>&1; th
 	pre-commit run --hook-stage pre-commit || exit
 fi
 
-/usr/local/bin/tau-rules commit
+if command -v tau-rules >/dev/null 2>&1; then
+	tau-rules commit
+fi
 exit 0

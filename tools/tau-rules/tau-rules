@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Run the personal rules in /opt/tau/rules as suggestions beside a project's checks.
+"""Run the personal rules as suggestions beside a project's checks.
+
+The rules are in /opt/tau/rules inside Tau, and in ~/.pi/agent/rules elsewhere.
 
     tau-rules commit
         The commit hook runs this after the project's own hook. It prints the
@@ -30,14 +32,18 @@ from pathlib import Path
 from typing import IO, Any, override
 from urllib.parse import unquote, urlparse
 
-RULES = Path("/opt/tau/rules")
+TAU_RULES = Path("/opt/tau/rules")
+RULES = TAU_RULES if TAU_RULES.is_dir() else Path.home() / ".pi" / "agent" / "rules"
 RUFF_RULES = RULES / "ruff" / "ruff.toml"
 TY_RULES = RULES / "ty" / "ty.toml"
 AST_GREP_RULES = RULES / "ast-grep"
-AST_GREP_CONFIG = Path("/tau-rules.sgconfig.yml")
+TAU_AST_GREP_CONFIG = Path("/tau-rules.sgconfig.yml")
+HOME_AST_GREP_CONFIG = Path.home() / ".tau-rules.sgconfig.yml"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 HUNK = re.compile(r"^@@ -\S+ \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
 PYTHON_VERSION = re.compile(r"(\d+)\.(\d+)")
+PYTHON_FILES = ("*.py", "*.pyi")
+GO_FILES = ("*.go",)
 WARNING = 2
 RUFF_LINT_KEYS_NOT_COPIED = frozenset({
     "exclude",
@@ -230,8 +236,8 @@ def run(command: list[str], *, cwd: Path | None = None, check: bool = True) -> s
 
 
 def staged_files() -> list[str]:
-    """Return the staged Python files that the commit adds, changes or renames."""
-    out = run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z", "--", "*.py", "*.pyi"])
+    """Return the staged Python and Go files that the commit adds, changes or renames."""
+    out = run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z", "--", *PYTHON_FILES, *GO_FILES])
     return [path for path in out.split("\0") if path]
 
 
@@ -352,24 +358,26 @@ def commit() -> int:
         return 0
     top = Path.cwd().resolve()
     lines = changed_lines(paths)
-    files_by_project: dict[Path, list[Path]] = defaultdict(list)
-    for path in paths:
-        file = (top / path).resolve()
-        files_by_project[project_of(file, top)].append(file)
+    files = [(top / path).resolve() for path in paths]
+    python_files_by_project: dict[Path, list[Path]] = defaultdict(list)
+    for file in files:
+        if file.suffix in {".py", ".pyi"}:
+            python_files_by_project[project_of(file, top)].append(file)
     findings: list[Finding] = []
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Path(tmp)
-        findings += ast_grep_findings([file for files in files_by_project.values() for file in files], scratch, top)
-        for project, files in sorted(files_by_project.items()):
-            findings += ruff_findings(project, files, scratch, top)
-            findings += ty_findings(project, files, scratch, top)
+        findings += ast_grep_findings(files, scratch, top)
+        for project, project_files in sorted(python_files_by_project.items()):
+            findings += ruff_findings(project, project_files, scratch, top)
+            findings += ty_findings(project, project_files, scratch, top)
             if TY_RULES.is_file() and not (project / ".venv").is_dir():
-                sys.stderr.write(f"tau rules: ty skipped {relative(project, top)}: it has no .venv.\n")
+                sys.stderr.write(f"tau rules: ty skipped {relative(project, top)}: it has no .venv. Run `uv sync` there to type-check it.\n")
     new = sorted({finding for finding in findings if finding.line in lines.get(finding.path, set())})
     if new:
-        sys.stderr.write(f"tau rules: {len(new)} suggestions on changed lines. They do not block the commit.\n")
+        noun = "suggestion" if len(new) == 1 else "suggestions"
+        sys.stderr.write(f"tau rules: {len(new)} {noun} on changed lines. They do not block the commit.\n")
         sys.stderr.writelines(f"  {finding}\n" for finding in new)
-        sys.stderr.write("Apply each one unless it conflicts with the project's own rules.\n")
+        sys.stderr.write("Apply each one unless it conflicts with the project's own rules. Say which ones you skipped, and why.\n")
     return 0
 
 
@@ -436,14 +444,30 @@ def pump(source: IO[bytes], sink: IO[bytes], change: Callable[[Json], Json]) -> 
     sink.close()
 
 
+def ast_grep_server_config() -> Path:
+    """Return the ast-grep config for the language server, writing it in the home directory outside Tau.
+
+    ast-grep's server only checks files under its config's directory. Tau puts
+    the config at /. Elsewhere / is not writable, so the config goes in the home
+    directory, and files outside it are not checked.
+    """
+    if TAU_AST_GREP_CONFIG.is_file():
+        return TAU_AST_GREP_CONFIG
+    content = f"ruleDirs:\n  - {AST_GREP_RULES}\n"
+    if not HOME_AST_GREP_CONFIG.is_file() or HOME_AST_GREP_CONFIG.read_text() != content:
+        HOME_AST_GREP_CONFIG.write_text(content)
+    return HOME_AST_GREP_CONFIG
+
+
 def server_command(tool: str) -> list[str]:
     """Return the command that starts the language server for tool."""
-    commands = {
-        "ruff": ["ruff", "server"],
-        "ty": ["ty", "server"],
-        "ast-grep": ["lsp-realpath", "ast-grep", "lsp", "-c", str(AST_GREP_CONFIG)],
-    }
-    return commands[tool]
+    match tool:
+        case "ruff":
+            return ["ruff", "server"]
+        case "ty":
+            return ["ty", "server"]
+        case _:
+            return ["lsp-realpath", "ast-grep", "lsp", "-c", str(ast_grep_server_config())]
 
 
 def lsp(tool: str) -> int:
