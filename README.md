@@ -128,16 +128,18 @@ bell rings. A session stops waiting when you look at its screen. To answer one, 
 
 Notices stay on the bottom line for 5 seconds, and errors and warnings for 10. A
 warning follows the outcome of what you did. For example, tau warns when it skips an
-active skill that it cannot find. A confirmation opens in a box in the middle of the
-screen: `y` confirms, any other key cancels.
+active skill that it cannot find. Every question tau asks opens in a box in the middle
+of the screen. The box's last line names the keys that answer it. A box can ask you to
+confirm, to type a name or path, or to choose from a list. A confirmation takes
+`y`, and any other key cancels. In the other boxes, `enter` answers and `esc` cancels.
 
 You can also use the mouse. Click a menu item to open it, and click a row to select
 it. Click the selected row again for `enter`. The wheel scrolls the pane under the
 pointer.
 
 In efforts, the list of efforts is above and the selected effort's log is below. In
-the log, `g`, `b` and `n` annotate the event under the cursor as good, bad or neutral.
-A neutral annotation needs a comment. `c` comments on the effort. `x` or
+the log, `a` annotates the event under the cursor. You choose good, bad or neutral,
+then write a comment. A neutral annotation needs a comment. `c` comments on the effort. `x` or
 `space` marks an event and `f` writes feedback on the marked events, or on the event
 under the cursor. Then you choose the session to send it to, or a new one. In the list, `n` starts an effort, `a` puts a session on it and `u` takes one off.
 In either pane, `e` shows the row under the cursor in full, as YAML, in a floating

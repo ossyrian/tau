@@ -299,7 +299,7 @@ func (p *proxiesSection) View(w, h int) string {
 		return messagePane("proxies", w, h, p.master.on(0), msg)
 	}
 	if p.open != "" {
-		return varsPane(p.open+" variables", w, h, p.vars)
+		return varsPane(p.open+" variables", w, h, p.vars, "")
 	}
 	if len(p.proxies.Defs) == 0 {
 		return messagePane("proxies", w, h, p.master.on(0), "no proxies defined — define one under proxies.defs in the default profile's config.yaml")

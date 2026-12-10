@@ -176,6 +176,9 @@ func (s *skillsSection) Update(msg tea.Msg) tea.Cmd {
 	case reloadMsg:
 		return s.Enter()
 	case tea.MouseMsg:
+		if s.mode != modeBrowse {
+			return nil
+		}
 		return s.current().Update(msg)
 	case tea.KeyPressMsg:
 		switch {
@@ -336,7 +339,8 @@ func (s *skillsSection) View(w, h int) string {
 		if s.mode == modeRenamePath {
 			title = "rename skill path"
 		}
-		return column(pane(title, w, 3, s.list.on(0), s.input.View()), s.body(w, h-3))
+		s.input.SetWidth(dialogInner(w) - 2)
+		return dialog{title: title, body: s.input.View(), keys: s.Keys()}.over(s.body(w, h), w, h)
 	}
 	return s.body(w, h)
 }

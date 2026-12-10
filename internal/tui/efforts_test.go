@@ -280,19 +280,27 @@ func TestMovingToAnotherEffortClearsTheMarks(t *testing.T) {
 	}
 }
 
-func TestGBAndNAnnotateTheEventUnderTheCursorAndCCommentsOnTheEffort(t *testing.T) {
+func TestAAnnotatesTheEventUnderTheCursorFromAMenuAndCCommentsOnTheEffort(t *testing.T) {
 	f := newFixture(t)
 	f.addEffort()
 	f.prof.Efforts.User = "reuben"
 	m := newRoot(t, f)
 	open(t, m, "efforts")
-	send(t, m, "tab", "b")
-	if !strings.Contains(screen(m), "bad on svc, event 11111111") {
-		t.Fatalf("no annotation input:\n%s", screen(m))
+	send(t, m, "tab", "a")
+	if miss := onScreen(m, "annotate event 11111111", "one region", "good", "bad", "neutral"); len(miss) > 0 {
+		t.Fatalf("the verdict menu lacks %q:\n%s", miss, screen(m))
+	}
+	send(t, m, "j", "enter")
+	if !strings.Contains(screen(m), "bad on event 11111111") {
+		t.Fatalf("no comment dialog after bad:\n%s", screen(m))
 	}
 	send(t, m, "enter")
-	send(t, m, "j", "n", "enter")
-	send(t, m, "j", "g")
+	send(t, m, "j", "a", "j", "j", "enter", "enter")
+	if !strings.Contains(screen(m), "a neutral annotation needs a comment") {
+		t.Fatalf("an empty neutral annotation was not refused in the dialog:\n%s", screen(m))
+	}
+	send(t, m, "esc")
+	send(t, m, "j", "a", "enter")
 	typeText(t, m, "right call")
 	send(t, m, "enter", "c")
 	typeText(t, m, "ship it")
@@ -314,6 +322,6 @@ func TestGBAndNAnnotateTheEventUnderTheCursorAndCCommentsOnTheEffort(t *testing.
 		"reuben|commented||ship it|",
 	}
 	if !slices.Equal(got, want) {
-		t.Errorf("the log gained\n%s\nwant\n%s\n(a neutral annotation with no comment writes nothing)", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		t.Errorf("the log gained\n%s\nwant\n%s\nA cancelled neutral annotation writes nothing.", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

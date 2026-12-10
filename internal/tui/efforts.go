@@ -27,6 +27,7 @@ const (
 	effortBrowse   effortStep = iota
 	effortNaming              // typing a new effort's name
 	effortNote                // typing feedback on the marked events
+	effortVerdict             // choosing the verdict of an annotation
 	effortAnnotate            // typing the comment of an annotation
 	effortComment             // typing a comment on the effort
 	effortTarget              // choosing a session from a list
@@ -56,7 +57,8 @@ type effortsLoadedMsg struct {
 // effort's log as a table. In the log, the user annotates an event with a
 // verdict, comments on the effort, and marks the events that concern them to
 // send a session one-time feedback on them. Annotations and comments go into
-// the log; the feedback steers the agent and is never written to it.
+// the log. The feedback steers the agent and is never written to it. Each
+// question the section asks is a dialog over it.
 type effortsSection struct {
 	focus
 	prof *tau.Profile
@@ -78,9 +80,12 @@ type effortsSection struct {
 	note    string
 	purpose targetPurpose
 	target  *picker
-	// annotating is the event and verdict of the annotation being typed.
+	// annotating is the event and verdict of the annotation being made.
 	annotating effort.Event
 	verdict    string
+	verdicts   *picker
+	// problem is why the dialog refused its answer. The dialog stays open.
+	problem string
 
 	// expanded is the row shown in full, as YAML, in a pane that floats over
 	// the section; nil when the pane is closed.
@@ -99,10 +104,30 @@ func newEfforts(prof *tau.Profile) *effortsSection {
 		prof:   prof,
 		list:   newPicker("PROFILE", "NAME", "CREATED", "EVENTS", "LAST EVENT", "SESSIONS"),
 		log:    newPicker(append([]string{" "}, effort.Columns...)...),
-		target: newPicker("SESSION"),
-		marked: map[string]bool{},
-		yaml:   newDetail(),
+		target:   newPicker("SESSION"),
+		verdicts: newVerdicts(),
+		marked:   map[string]bool{},
+		yaml:     newDetail(),
 	}
+}
+
+// newVerdicts is the menu of an annotation's verdicts, keyed by their names.
+func newVerdicts() *picker {
+	var rows []pickerRow
+	for _, v := range []string{effort.Good, effort.Bad, effort.Neutral} {
+		rows = append(rows, pickerRow{Key: effort.VerdictText(v), Cells: []string{effort.VerdictText(v)}})
+	}
+	p := newPicker("VERDICT")
+	p.SetRows(rows)
+	return p
+}
+
+// verdictNamed is the verdict whose name is name.
+func verdictNamed(name string) string {
+	if name == "neutral" {
+		return effort.Neutral
+	}
+	return name
 }
 
 // Name is the menu label.
@@ -158,17 +183,21 @@ func (s *effortsSection) Keys() []bkey.Binding {
 		return []bkey.Binding{binding("e", "e/esc", "close"), binding("j", "j/k", "scroll"), binding("ctrl+d", "ctrl+d/u", "half page")}
 	}
 	switch s.step {
-	case effortNaming, effortNote, effortAnnotate, effortComment:
+	case effortNaming:
+		return []bkey.Binding{binding("enter", "enter", "create"), binding("esc", "esc", "cancel")}
+	case effortNote:
 		return []bkey.Binding{binding("enter", "enter", "next"), binding("esc", "esc", "cancel")}
-	case effortTarget:
-		return []bkey.Binding{binding("enter", "enter", "choose"), binding("j", "j/k", "move"), binding("esc", "esc", "back")}
+	case effortAnnotate, effortComment:
+		return []bkey.Binding{binding("enter", "enter", "save"), binding("esc", "esc", "cancel")}
+	case effortVerdict, effortTarget:
+		return []bkey.Binding{binding("enter", "enter", "choose"), binding("j", "j/k", "move"), binding("esc", "esc", "cancel")}
 	}
 	if s.on(1) {
 		if s.log.Capturing() {
 			return s.log.Keys()
 		}
 		keys := []bkey.Binding{
-			binding("g", "g/b/n", "good/bad/neutral"), binding("c", "c", "comment on the effort"),
+			binding("a", "a", "annotate"), binding("c", "c", "comment on the effort"),
 			binding("x", "x/space", "mark"), binding("f", "f", "feedback"), binding("e", "e", "expand"),
 		}
 		if len(s.marked) > 0 {
@@ -324,6 +353,8 @@ func (s *effortsSection) key(msg tea.KeyPressMsg) tea.Cmd {
 	switch s.step {
 	case effortNaming, effortNote, effortAnnotate, effortComment:
 		return s.typing(msg)
+	case effortVerdict:
+		return s.choosingVerdict(msg)
 	case effortTarget:
 		return s.choosing(msg)
 	}
@@ -373,7 +404,7 @@ func (s *effortsSection) logKey(msg tea.KeyPressMsg) tea.Cmd {
 	if s.log.Capturing() {
 		return s.log.Update(msg)
 	}
-	switch k := msg.String(); k {
+	switch msg.String() {
 	case "x", "space":
 		if e, ok := s.eventUnderCursor(); ok {
 			s.marked[e.ID] = !s.marked[e.ID]
@@ -393,19 +424,14 @@ func (s *effortsSection) logKey(msg tea.KeyPressMsg) tea.Cmd {
 		s.step = effortNote
 		s.input = newInput("what the agent should know about these events", 60)
 		return s.input.Focus()
-	case "g", "b", "n":
+	case "a":
 		e, ok := s.eventUnderCursor()
 		if !ok {
 			return nil
 		}
-		s.step, s.annotating = effortAnnotate, e
-		s.verdict = map[string]string{"g": effort.Good, "b": effort.Bad, "n": effort.Neutral}[k]
-		placeholder := "comment (optional); enter writes the annotation"
-		if s.verdict == effort.Neutral {
-			placeholder = "comment: what about this event"
-		}
-		s.input = newInput(placeholder, 60)
-		return s.input.Focus()
+		s.step, s.annotating = effortVerdict, e
+		s.verdicts.SetCursor(0)
+		return nil
 	case "c":
 		s.step = effortComment
 		s.input = newInput("comment on the effort as a whole", 60)
@@ -485,8 +511,7 @@ func (s *effortsSection) float(screen string, w, h int) string {
 	s.yaml.vp.SetContentLines(lines)
 	body := paneWithBar(s.expanded.title, "yaml", pw, ph, true, s.yaml.View(), s.yaml.Bar())
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Accent.GetForeground()).Render(body)
-	return lipgloss.NewCompositor(lipgloss.NewLayer(screen),
-		lipgloss.NewLayer(box).X(max((w-bw)/2, 0)).Y(max((h-bh)/2, 0)).Z(1)).Render()
+	return overlay(screen, box, max((w-bw)/2, 0), max((h-bh)/2, 0), w, h)
 }
 
 // choose opens the session chooser with sessions, and with a row for a new
@@ -511,16 +536,20 @@ func (s *effortsSection) choose(purpose targetPurpose, sessions []string, withNe
 func (s *effortsSection) typing(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc":
-		s.step = effortBrowse
+		s.step, s.problem = effortBrowse, ""
 		s.input.Blur()
 		return nil
 	case "enter":
 		text := strings.TrimSpace(s.input.Value())
+		if s.step == effortAnnotate && text == "" && s.verdict == effort.Neutral {
+			s.problem = "a neutral annotation needs a comment"
+			return nil
+		}
 		s.input.Blur()
 		step := s.step
-		s.step = effortBrowse
+		s.step, s.problem = effortBrowse, ""
 		store, shown := s.prof.Efforts, s.shown
-		if step == effortAnnotate && (text != "" || s.verdict != effort.Neutral) {
+		if step == effortAnnotate {
 			target, verdict := s.annotating, s.verdict
 			return run("annotating", func() (string, error) {
 				_, err := store.Annotate(shown, target.ID, verdict, text)
@@ -548,6 +577,29 @@ func (s *effortsSection) typing(msg tea.KeyPressMsg) tea.Cmd {
 	var cmd tea.Cmd
 	s.input, cmd = s.input.Update(msg)
 	return cmd
+}
+
+// choosingVerdict picks the annotation's verdict, then asks for its comment.
+func (s *effortsSection) choosingVerdict(msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc":
+		s.step = effortBrowse
+		return nil
+	case "enter":
+		r, ok := s.verdicts.Selected()
+		if !ok {
+			s.step = effortBrowse
+			return nil
+		}
+		s.step, s.verdict = effortAnnotate, verdictNamed(r.Key)
+		placeholder := "comment, or nothing"
+		if s.verdict == effort.Neutral {
+			placeholder = "comment: what about this event"
+		}
+		s.input = newInput(placeholder, 0)
+		return s.input.Focus()
+	}
+	return s.verdicts.Update(msg)
 }
 
 func (s *effortsSection) choosing(msg tea.KeyPressMsg) tea.Cmd {
@@ -603,28 +655,44 @@ func (s *effortsSection) View(w, h int) string {
 	if msg := stateMessage(s.err, s.loaded); msg != "" {
 		return messagePane("efforts", w, h, s.on(0), msg)
 	}
-	if title, ok := s.inputTitle(); ok {
-		return column(pane(title, w, 3, true, s.input.View()), s.body(w, h-3))
-	}
+	screen := s.body(w, h)
 	if s.expanded != nil {
-		return s.float(s.body(w, h), w, h)
+		return s.float(screen, w, h)
 	}
-	return s.body(w, h)
+	if d, ok := s.dialog(w); ok {
+		return d.over(screen, w, h)
+	}
+	return screen
 }
 
-// inputTitle is the title of the text input while one is open.
-func (s *effortsSection) inputTitle() (string, bool) {
+// dialog is the question the section is asking, on a screen w cells wide.
+func (s *effortsSection) dialog(w int) (dialog, bool) {
+	text := func(title string) (dialog, bool) {
+		s.input.SetWidth(dialogInner(w) - 2)
+		body := s.input.View()
+		if s.problem != "" {
+			body += "\n" + theme.Err.Render(s.problem)
+		}
+		return dialog{title: title, body: body, keys: s.Keys()}, true
+	}
+	event := "event " + effort.Short(s.annotating.ID)
 	switch s.step {
 	case effortNaming:
-		return "new effort", true
+		return text("new effort")
 	case effortNote:
-		return fmt.Sprintf("feedback on %s, %s", s.shown, eventsText(s.markedEvents())), true
+		return text(fmt.Sprintf("feedback on %s, %s", s.shown, eventsText(s.markedEvents())))
+	case effortVerdict:
+		what := ansi.Truncate(s.annotating.Cells(time.Local)[5], dialogInner(w), "…")
+		return dialog{title: "annotate " + event, body: theme.Dim.Render(what) + "\n\n" + menu(s.verdicts, w), keys: s.Keys()}, true
 	case effortAnnotate:
-		return fmt.Sprintf("%s on %s, event %s", effort.VerdictText(s.verdict), s.shown, effort.Short(s.annotating.ID)), true
+		return text(effort.VerdictText(s.verdict) + " on " + event)
 	case effortComment:
-		return "comment on " + s.shown, true
+		return text("comment on " + s.shown)
+	case effortTarget:
+		title := map[targetPurpose]string{forFeedback: "send the feedback to", forActivate: "activate " + s.shown + " for", forDeactivate: "deactivate " + s.shown + " for"}[s.purpose]
+		return dialog{title: title, body: menu(s.target, w), keys: s.Keys()}, true
 	}
-	return "", false
+	return dialog{}, false
 }
 
 func eventsText(ids []string) string {
@@ -648,11 +716,6 @@ func (s *effortsSection) body(w, h int) string {
 	count := strconv.Itoa(s.list.Total())
 	upper := paneWithBar("efforts", count, w, top, s.on(0), s.list.View(), "")
 	bw, bh := inner(w, bottom)
-	if s.step == effortTarget {
-		s.target.SetSize(bw, bh)
-		title := map[targetPurpose]string{forFeedback: "send the feedback to", forActivate: "activate " + s.shown + " for", forDeactivate: "deactivate " + s.shown + " for"}[s.purpose]
-		return column(upper, pane(title, w, bottom, true, s.target.View()))
-	}
 	s.log.SetSize(bw, bh)
 	info := strconv.Itoa(len(s.logs[s.shown].Events))
 	if n := len(s.marked); n > 0 {

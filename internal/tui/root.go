@@ -726,24 +726,13 @@ func (m Root) title() string {
 	return "tau"
 }
 
-// dialog draws a confirmation in a box over the middle of the screen: a
-// title with a ╱ rule, the question, then its keys. A question about losing
+// dialog draws the confirmation over screen. A question about losing
 // something draws in red.
 func (m Root) dialog(screen string) string {
-	width := min(60, m.w-4)
-	edge := theme.Accent
-	if m.prompt.danger {
-		edge = theme.Err
-	}
-	inner := width - 6
-	title := edge.Bold(true).Render("Confirm") + " " + edge.Faint(true).Render(strings.Repeat("╱", max(inner-8, 0)))
-	body := title + "\n\n" + lipgloss.NewStyle().Width(inner).Render(m.prompt.prompt) + "\n\n" +
-		"y" + theme.Dim.Render(" yes") + theme.Border.Render(" · ") + theme.Dim.Render("any other key cancels")
-	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(edge.GetForeground()).
-		Padding(1, 2).Width(width).Render(body)
-	x, y := (m.w-lipgloss.Width(box))/2, (m.h-lipgloss.Height(box))/2
-	return lipgloss.NewCompositor(lipgloss.NewLayer(screen),
-		lipgloss.NewLayer(box).X(max(x, 0)).Y(max(y, 0)).Z(1)).Render()
+	return dialog{
+		title: "Confirm", body: m.prompt.prompt, danger: m.prompt.danger,
+		keys: []bkey.Binding{binding("y", "y", "yes"), binding("", "", "any other key cancels")},
+	}.over(screen, m.w, m.h)
 }
 
 func (m Root) View() tea.View {

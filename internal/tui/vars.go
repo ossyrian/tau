@@ -102,14 +102,18 @@ func (e *varEditor) selected() (envfile.Var, bool) {
 }
 
 // Mouse handles a click or a wheel turn on the table. Clicking the selected
-// row again edits it, as enter does.
+// row again edits it, as enter does. The table takes no mouse input while
+// the edit dialog is over it.
 func (e *varEditor) Mouse(msg tea.MouseMsg) tea.Cmd {
+	if e.step != varBrowse {
+		return nil
+	}
 	at := msg.Mouse()
 	switch msg.(type) {
 	case tea.MouseWheelMsg:
 		return e.pick.Update(msg)
 	case tea.MouseClickMsg:
-		if at.Button == tea.MouseLeft && e.step == varBrowse { // else the prompt pane shifts the table
+		if at.Button == tea.MouseLeft {
 			if again, ok := e.pick.Click(at.Y - 1); ok && again { // -1: the pane's border
 				return e.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 			}
@@ -202,7 +206,7 @@ func (e *varEditor) typingValue(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-// prompt is the input pane shown above the table while a variable is edited.
+// prompt is the title and body of the dialog shown while a variable is edited.
 func (e *varEditor) prompt() (title, body string) {
 	switch e.step {
 	case varName:

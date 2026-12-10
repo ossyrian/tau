@@ -148,19 +148,23 @@ func messagePane(title string, w, h int, active bool, text string) string {
 	return pane(title, w, h, active, lipgloss.NewStyle().Width(iw).Foreground(theme.Dim.GetForeground()).Faint(true).Render(text))
 }
 
-// varsPane draws a variable table; while a value is being typed, the input
-// takes a short pane above the table.
-func varsPane(title string, w, h int, e *varEditor) string {
-	if e.step == varBrowse {
-		iw, ih := inner(w, h)
-		e.pick.SetSize(iw, ih)
-		return pane(title, w, h, e.on(0), e.pick.View())
-	}
-	pt, pb := e.prompt()
-	top := min(5, h-4)
-	iw, ih := inner(w, h-top)
+// varsPane draws a variable table, or empty when there is no variable and
+// empty is set. While a variable is being edited, its input is a dialog
+// over the pane.
+func varsPane(title string, w, h int, e *varEditor, empty string) string {
+	iw, ih := inner(w, h)
 	e.pick.SetSize(iw, ih)
-	return column(pane(pt, w, top, true, pb), pane(title, w, h-top, false, e.pick.View()))
+	table := pane(title, w, h, e.on(0) && e.step == varBrowse, e.pick.View())
+	if empty != "" && e.pick.Total() == 0 {
+		table = messagePane(title, w, h, e.on(0) && e.step == varBrowse, empty)
+	}
+	if e.step == varBrowse {
+		return table
+	}
+	e.name.SetWidth(dialogInner(w) - 2)
+	e.value.SetWidth(dialogInner(w) - 2)
+	pt, pb := e.prompt()
+	return dialog{title: pt, body: pb, keys: e.Keys()}.over(table, w, h)
 }
 
 // splitThirds divides h rows between a list pane on top and a detail pane

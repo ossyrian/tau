@@ -205,6 +205,9 @@ func (s *sessions) Update(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	case tea.MouseMsg:
+		if s.naming {
+			return nil
+		}
 		return s.master.Update(msg)
 	case tea.KeyPressMsg:
 		if s.naming {
@@ -393,8 +396,8 @@ func (s *sessions) View(w, h int) string {
 		return messagePane("sessions", w, h, s.master.on(0), msg)
 	}
 	if s.naming {
-		top := 3
-		return column(pane("new session", w, top, s.master.on(0), s.input.View()), s.panes(w, h-top))
+		s.input.SetWidth(dialogInner(w) - 2)
+		return dialog{title: "new session", body: s.input.View(), keys: s.Keys()}.over(s.panes(w, h), w, h)
 	}
 	return s.panes(w, h)
 }

@@ -124,6 +124,9 @@ func (w *workspaces) Update(msg tea.Msg) tea.Cmd {
 	case reloadMsg:
 		return w.Enter()
 	case tea.MouseMsg:
+		if w.step != wsBrowse {
+			return nil
+		}
 		return w.master.Update(msg)
 	case tea.KeyPressMsg:
 		switch {
@@ -263,7 +266,8 @@ func (w *workspaces) View(wd, ht int) string {
 		if w.live && w.step == wsDir {
 			title += " (live: the agent can edit it)"
 		}
-		return column(pane(title, wd, 3, w.master.on(0), w.input.View()), w.body(wd, ht-3))
+		w.input.SetWidth(dialogInner(wd) - 2)
+		return dialog{title: title, body: w.input.View(), keys: w.Keys()}.over(w.body(wd, ht), wd, ht)
 	}
 	return w.body(wd, ht)
 }
