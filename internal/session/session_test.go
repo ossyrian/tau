@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,7 +67,7 @@ func (f *fake) Run(args ...string) error {
 	return nil
 }
 
-func (f *fake) tmux(sub ...string) []string { return append(append([]string{}, tmuxPrefix...), sub...) }
+func (f *fake) tmux(sub ...string) []string { return slices.Concat(tmuxPrefix, sub) }
 
 func (f *fake) did(args []string) bool {
 	for _, c := range f.calls {
@@ -480,7 +481,7 @@ func TestTheProfilesVariablesAlsoGoToTheServersGlobalEnvironment(t *testing.T) {
 			order = append(order, c[len(tmuxPrefix)])
 		}
 	}
-	if i, j := indexOf(order, "new-session"), indexOf(order, "set-environment"); i < 0 || j < i {
+	if i, j := slices.Index(order, "new-session"), slices.Index(order, "set-environment"); i < 0 || j < i {
 		t.Errorf("order: %v", order)
 	}
 }
@@ -523,15 +524,6 @@ func TestNoEnvFuncMeansNothingIsShared(t *testing.T) {
 			t.Errorf("unexpected %v", c)
 		}
 	}
-}
-
-func indexOf(list []string, s string) int {
-	for i, x := range list {
-		if x == s {
-			return i
-		}
-	}
-	return -1
 }
 
 func TestAnEnvErrorStopsTheSession(t *testing.T) {

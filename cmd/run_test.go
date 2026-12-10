@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 )
 
 // Run executes args the way main does and returns the exit status: 0, or 1 when
@@ -20,7 +21,7 @@ func (a *App) Run(args []string) int {
 	outDone, errDone := drain(outR), drain(errR)
 
 	root := a.NewRootCmd()
-	root.SetArgs(append([]string{}, args...))
+	root.SetArgs(slices.Clone(args))
 	err := root.Execute()
 
 	os.Stdout, os.Stderr = realOut, realErr

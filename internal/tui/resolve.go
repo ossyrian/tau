@@ -3,6 +3,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/help"
@@ -178,7 +179,7 @@ func (m Resolve) act(accept bool) (Resolve, bool) {
 	}
 	m.err = ""
 	m.resolved++
-	m.items = append(m.items[:at:at], m.items[at+1:]...)
+	m.items = slices.Delete(slices.Clone(m.items), at, at+1)
 	m.fill()
 	m.m.pick.SetCursor(at) // the next item takes the place; at the end, the last one
 	if len(m.items) > 0 {

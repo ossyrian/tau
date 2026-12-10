@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"testing"
@@ -43,10 +44,7 @@ func TestSessionNewVariants(t *testing.T) {
 			t.Errorf("%v: exit %d: %s", c.args, code, h.err)
 			continue
 		}
-		want := c.want
-		if want == "" {
-			want = h.docker.State.Sessions["pi"][0].Name
-		}
+		want := cmp.Or(c.want, h.docker.State.Sessions["pi"][0].Name)
 		if h.out.String() != want+"\n" || h.attaches() != 1 || len(h.docker.State.Sessions["pi"]) != 1 {
 			t.Errorf("%v: out %q attaches %d", c.args, h.out, h.attaches())
 		}

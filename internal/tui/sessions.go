@@ -46,8 +46,8 @@ type screenMsg struct {
 // sessions lists every profile's sessions. The pane beside the list shows the
 // screen of the selected one, in colour, and takes typing while it has the focus.
 type sessions struct {
-	prof    *tau.Profile
-	m       *master
+	prof *tau.Profile
+	*master
 	infos   []session.Info
 	preview map[string][]string
 	err     error
@@ -75,19 +75,17 @@ func newSessions(prof *tau.Profile) section {
 	m.split = splitThirds
 	m.det.follow = true
 	return &sessions{
-		prof: prof, now: time.Now, m: m,
+		prof: prof, now: time.Now, master: m,
 		input: newInput("session name (empty for a random one)", 40),
 	}
 }
 
-func (s *sessions) Name() string     { return "sessions" }
-func (s *sessions) Capturing() bool  { return s.naming || s.m.Capturing() }
-func (s *sessions) Panes() int       { return s.m.Panes() }
-func (s *sessions) PaneAt(y int) int { return s.m.PaneAt(y) }
+func (s *sessions) Name() string    { return "sessions" }
+func (s *sessions) Capturing() bool { return s.naming || s.master.Capturing() }
 
 func (s *sessions) Focus(pane int) {
-	s.m.Focus(pane)
-	if !s.m.detailFocused() {
+	s.master.Focus(pane)
+	if !s.master.detailFocused() {
 		s.insert = false
 	}
 }
@@ -95,7 +93,7 @@ func (s *sessions) Focus(pane int) {
 // Typing is true in insert mode: every key goes to the session.
 func (s *sessions) Typing() bool {
 	_, ok := s.selected()
-	return s.insert && ok && !s.naming && s.m.detailFocused()
+	return s.insert && ok && !s.naming && s.master.detailFocused()
 }
 
 func (s *sessions) Keys() []bkey.Binding {
@@ -105,11 +103,11 @@ func (s *sessions) Keys() []bkey.Binding {
 	if s.naming {
 		return []bkey.Binding{binding("enter", "enter", "create"), binding("esc", "esc", "cancel")}
 	}
-	keys := s.m.Keys()
-	if s.m.Capturing() {
+	keys := s.master.Keys()
+	if s.master.Capturing() {
 		return keys
 	}
-	if s.m.detailFocused() {
+	if s.master.detailFocused() {
 		return append([]bkey.Binding{binding("ctrl+i", "ctrl+i", "insert mode")}, keys...)
 	}
 	return append([]bkey.Binding{binding("enter", "enter", "attach"), binding("n", "n", "new"), binding("d", "d", "kill")}, keys...)
@@ -130,7 +128,7 @@ func (s *sessions) load() tea.Cmd {
 func (s *sessions) Enter() tea.Cmd { return s.load() }
 
 func (s *sessions) selected() (session.Info, bool) {
-	r, ok := s.m.pick.Selected()
+	r, ok := s.master.pick.Selected()
 	if !ok {
 		return session.Info{}, false
 	}
@@ -154,7 +152,7 @@ func (s *sessions) setData(m sessionsLoadedMsg) {
 			Search: in.Profile + " " + in.Name, // by name and by profile
 		}
 	}
-	s.m.pick.SetRows(rows)
+	s.master.pick.SetRows(rows)
 }
 
 func (s *sessions) Update(msg tea.Msg) tea.Cmd {
@@ -174,7 +172,7 @@ func (s *sessions) Update(msg tea.Msg) tea.Cmd {
 	case reloadMsg, tickMsg:
 		return s.load()
 	case tea.MouseMsg:
-		return s.m.Update(msg)
+		return s.master.Update(msg)
 	case tea.KeyPressMsg:
 		if s.naming {
 			return s.nameInput(msg)
@@ -190,10 +188,10 @@ func (s *sessions) Update(msg tea.Msg) tea.Cmd {
 			}
 			return s.queue(input)
 		}
-		if s.m.Capturing() {
-			return s.m.Update(msg)
+		if s.master.Capturing() {
+			return s.master.Update(msg)
 		}
-		if msg.String() == enterInsertKey && s.m.detailFocused() {
+		if msg.String() == enterInsertKey && s.master.detailFocused() {
 			_, s.insert = s.selected()
 			return nil
 		}
@@ -318,7 +316,7 @@ func (s *sessions) browse(msg tea.KeyPressMsg) tea.Cmd {
 			})
 		})
 	}
-	return s.m.Update(msg)
+	return s.master.Update(msg)
 }
 
 func (s *sessions) nameInput(msg tea.KeyPressMsg) tea.Cmd {
@@ -363,23 +361,23 @@ func (s *sessions) attachMsg(profile, name string) tea.Msg {
 
 func (s *sessions) View(w, h int) string {
 	if msg := stateMessage(s.err, s.loaded); msg != "" {
-		return messagePane("sessions", w, h, s.m.on(0), msg)
+		return messagePane("sessions", w, h, s.master.on(0), msg)
 	}
 	if s.naming {
 		top := 3
-		return column(pane("new session", w, top, s.m.on(0), s.input.View()), s.panes(w, h-top))
+		return column(pane("new session", w, top, s.master.on(0), s.input.View()), s.panes(w, h-top))
 	}
 	return s.panes(w, h)
 }
 
 func (s *sessions) panes(w, h int) string {
 	if len(s.infos) == 0 {
-		return messagePane("sessions", w, h, s.m.on(0), "no sessions yet — press n to start one")
+		return messagePane("sessions", w, h, s.master.on(0), "no sessions yet — press n to start one")
 	}
 	title, body := "screen", ""
 	if in, ok := s.selected(); ok {
 		title = in.Profile + "/" + in.Name
 		body = strings.Join(s.preview[tau.SessionKey(in)], "\n")
 	}
-	return s.m.View(w, h, "sessions", title, body)
+	return s.master.View(w, h, "sessions", title, body)
 }

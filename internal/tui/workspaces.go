@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	bkey "charm.land/bubbles/v2/key"
@@ -35,7 +37,7 @@ const (
 type workspaces struct {
 	prof    *tau.Profile
 	profile string
-	m       *master
+	*master
 	entries []workspace.Entry
 	err     error
 	loaded  bool
@@ -48,24 +50,21 @@ type workspaces struct {
 
 func newWorkspaces(prof *tau.Profile) section {
 	return &workspaces{
-		prof:  prof,
-		m:     newMaster(true, "PROFILE", "NAME", "KIND", "AGENT SEES", "HOST PATH"),
-		input: newInput("", 60),
+		prof:   prof,
+		master: newMaster(true, "PROFILE", "NAME", "KIND", "AGENT SEES", "HOST PATH"),
+		input:  newInput("", 60),
 	}
 }
 
-func (w *workspaces) Name() string     { return "workspaces" }
-func (w *workspaces) Capturing() bool  { return w.step != wsBrowse || w.m.Capturing() }
-func (w *workspaces) Panes() int       { return w.m.Panes() }
-func (w *workspaces) PaneAt(y int) int { return w.m.PaneAt(y) }
-func (w *workspaces) Focus(pane int)   { w.m.Focus(pane) }
+func (w *workspaces) Name() string    { return "workspaces" }
+func (w *workspaces) Capturing() bool { return w.step != wsBrowse || w.master.Capturing() }
 
 func (w *workspaces) Keys() []bkey.Binding {
 	if w.step != wsBrowse {
 		return []bkey.Binding{binding("enter", "enter", "next"), binding("esc", "esc", "cancel")}
 	}
-	keys := w.m.Keys()
-	if w.m.Capturing() {
+	keys := w.master.Keys()
+	if w.master.Capturing() {
 		return keys
 	}
 	return append([]bkey.Binding{binding("a", "a", "add copy"), binding("A", "A", "add live"), binding("d", "d", "remove")}, keys...)
@@ -92,11 +91,11 @@ func (w *workspaces) setData(m workspacesLoadedMsg) {
 	for i, e := range w.entries {
 		rows[i] = pickerRow{Key: e.Name, Cells: []string{w.profile, e.Name, kindText(e.Kind), e.Container, e.Host}}
 	}
-	w.m.pick.SetRows(rows)
+	w.master.pick.SetRows(rows)
 }
 
 func (w *workspaces) selected() (workspace.Entry, bool) {
-	r, ok := w.m.pick.Selected()
+	r, ok := w.master.pick.Selected()
 	if !ok {
 		return workspace.Entry{}, false
 	}
@@ -115,13 +114,13 @@ func (w *workspaces) Update(msg tea.Msg) tea.Cmd {
 	case reloadMsg:
 		return w.Enter()
 	case tea.MouseMsg:
-		return w.m.Update(msg)
+		return w.master.Update(msg)
 	case tea.KeyPressMsg:
 		switch {
 		case w.step != wsBrowse:
 			return w.adding(msg)
-		case w.m.Capturing():
-			return w.m.Update(msg)
+		case w.master.Capturing():
+			return w.master.Update(msg)
 		}
 		return w.browse(msg)
 	}
@@ -150,7 +149,7 @@ func (w *workspaces) browse(msg tea.KeyPressMsg) tea.Cmd {
 			})
 		})
 	}
-	return w.m.Update(msg)
+	return w.master.Update(msg)
 }
 
 func liveNote(e workspace.Entry) string {
@@ -215,7 +214,7 @@ func contents(dir string) string {
 			fmt.Fprintf(&b, "%s%s\n", indent, theme.Err.Render(err.Error()))
 			return
 		}
-		sort.SliceStable(entries, func(i, j int) bool { return entries[i].IsDir() && !entries[j].IsDir() })
+		slices.SortStableFunc(entries, func(a, b os.DirEntry) int { return cmp.Compare(b.Type()&fs.ModeDir, a.Type()&fs.ModeDir) })
 		for _, e := range entries {
 			if n >= maxListed {
 				return
@@ -244,7 +243,7 @@ func contents(dir string) string {
 
 func (w *workspaces) View(wd, ht int) string {
 	if msg := stateMessage(w.err, w.loaded); msg != "" {
-		return messagePane("workspaces", wd, ht, w.m.on(0), msg)
+		return messagePane("workspaces", wd, ht, w.master.on(0), msg)
 	}
 	if w.step != wsBrowse {
 		title := "directory to add"
@@ -254,19 +253,19 @@ func (w *workspaces) View(wd, ht int) string {
 		if w.live && w.step == wsDir {
 			title += " (live: the agent can edit it)"
 		}
-		return column(pane(title, wd, 3, w.m.on(0), w.input.View()), w.body(wd, ht-3))
+		return column(pane(title, wd, 3, w.master.on(0), w.input.View()), w.body(wd, ht-3))
 	}
 	return w.body(wd, ht)
 }
 
 func (w *workspaces) body(wd, ht int) string {
 	if len(w.entries) == 0 {
-		return messagePane("workspaces", wd, ht, w.m.on(0), "no workspaces — press a to add a copy of a project, A to mount one live")
+		return messagePane("workspaces", wd, ht, w.master.on(0), "no workspaces — press a to add a copy of a project, A to mount one live")
 	}
 	title, text := "files", ""
 	if e, ok := w.selected(); ok {
 		title = e.Name + " files"
 		text = contents(e.Host)
 	}
-	return w.m.View(wd, ht, "workspaces", title, text)
+	return w.master.View(wd, ht, "workspaces", title, text)
 }

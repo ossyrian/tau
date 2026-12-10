@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"errors"
 	"strings"
 
@@ -29,10 +30,10 @@ type packages struct {
 	prof   *tau.Profile
 	status tau.Status
 
-	cfg     *config.Config
-	err     error
-	loaded  bool
-	m       *master
+	cfg    *config.Config
+	err    error
+	loaded bool
+	*master
 	entries map[string]config.Package // base definitions by name
 	added   map[string]config.Package // runtime-only definitions by name
 	changed map[string]bool
@@ -44,19 +45,15 @@ type packages struct {
 func newPackages(prof *tau.Profile) section {
 	return &packages{
 		prof: prof, log: &syncBuffer{},
-		m: newMaster(true, "PROFILE", "NAME", "STATE", "INSTALL", "AS", "NEEDS"),
+		master: newMaster(true, "PROFILE", "NAME", "STATE", "INSTALL", "AS", "NEEDS"),
 	}
 }
 
-func (p *packages) Name() string     { return "packages" }
-func (p *packages) Capturing() bool  { return p.m.Capturing() }
-func (p *packages) Panes() int       { return p.m.Panes() }
-func (p *packages) PaneAt(y int) int { return p.m.PaneAt(y) }
-func (p *packages) Focus(pane int)   { p.m.Focus(pane) }
+func (p *packages) Name() string { return "packages" }
 
 func (p *packages) Keys() []bkey.Binding {
-	keys := p.m.Keys()
-	if p.m.Capturing() {
+	keys := p.master.Keys()
+	if p.master.Capturing() {
 		return keys
 	}
 	own := []bkey.Binding{binding("b", "b", "build"), binding("B", "B", "rebuild")}
@@ -132,7 +129,7 @@ func (p *packages) setData(m packagesLoadedMsg) {
 		p.added[n] = pk
 		add(n, pkgAdded, pk)
 	}
-	p.m.pick.SetRows(rows)
+	p.master.pick.SetRows(rows)
 }
 
 func (p *packages) Update(msg tea.Msg) tea.Cmd {
@@ -144,7 +141,7 @@ func (p *packages) Update(msg tea.Msg) tea.Cmd {
 	case reloadMsg:
 		return p.Enter()
 	case tea.MouseMsg:
-		return p.m.Update(msg)
+		return p.master.Update(msg)
 	case tea.KeyPressMsg:
 		return p.key(msg)
 	}
@@ -152,8 +149,8 @@ func (p *packages) Update(msg tea.Msg) tea.Cmd {
 }
 
 func (p *packages) key(msg tea.KeyPressMsg) tea.Cmd {
-	if p.m.Capturing() {
-		return p.m.Update(msg)
+	if p.master.Capturing() {
+		return p.master.Update(msg)
 	}
 	switch msg.String() {
 	case "a":
@@ -171,7 +168,7 @@ func (p *packages) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	before := p.selectedName()
-	cmd := p.m.Update(msg)
+	cmd := p.master.Update(msg)
 	if p.selectedName() != before {
 		p.showLog = false // moving to another package leaves the log
 	}
@@ -179,7 +176,7 @@ func (p *packages) key(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (p *packages) selectedName() string {
-	r, _ := p.m.pick.Selected()
+	r, _ := p.master.pick.Selected()
 	return r.Key
 }
 
@@ -249,10 +246,7 @@ func (p *packages) detailText() (title, text string) {
 
 // packageYAML is a package as YAML, with a note when it is empty.
 func packageYAML(pk config.Package) string {
-	if y := pk.YAML(); y != "" {
-		return y
-	}
-	return "# empty: uses the catalog definition\n"
+	return cmp.Or(pk.YAML(), "# empty: uses the catalog definition\n")
 }
 
 // driftYAML shows a package that differs between the files: both versions, or
@@ -267,11 +261,11 @@ func driftYAML(cfg *config.Config, name string, runtimeOnly bool) string {
 
 func (p *packages) View(w, h int) string {
 	if msg := stateMessage(p.err, p.loaded); msg != "" {
-		return messagePane("packages", w, h, p.m.on(0), msg)
+		return messagePane("packages", w, h, p.master.on(0), msg)
 	}
 	if len(p.entries)+len(p.added) == 0 {
-		return messagePane("packages", w, h, p.m.on(0), "no packages — add some to config.yaml")
+		return messagePane("packages", w, h, p.master.on(0), "no packages — add some to config.yaml")
 	}
 	title, text := p.detailText()
-	return p.m.View(w, h, "packages", title, text)
+	return p.master.View(w, h, "packages", title, text)
 }

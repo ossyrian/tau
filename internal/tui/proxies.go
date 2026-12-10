@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"path"
+	"slices"
 
 	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -34,7 +35,7 @@ type proxiesSection struct {
 	prof    *tau.Profile
 	profile string
 
-	m       *master
+	*master
 	proxies config.Proxies
 	err     error
 	loaded  bool
@@ -45,7 +46,7 @@ type proxiesSection struct {
 func newProxies(prof *tau.Profile) section {
 	p := &proxiesSection{
 		prof: prof, vars: newVarEditor(),
-		m: newMaster(true, "PROFILE", "NAME", "COMMAND", "ACTIVE", "SEES AGENT FILES", "PROGRAM PATH"),
+		master: newMaster(true, "PROFILE", "NAME", "COMMAND", "ACTIVE", "SEES AGENT FILES", "PROGRAM PATH"),
 	}
 	p.vars.set = func(key, value string) tea.Cmd {
 		name := p.open
@@ -71,23 +72,23 @@ func (p *proxiesSection) Panes() int {
 	if p.open != "" {
 		return 1
 	}
-	return p.m.Panes()
+	return p.master.Panes()
 }
 
-func (p *proxiesSection) Focus(pane int) { p.m.Focus(pane); p.vars.Focus(pane) }
+func (p *proxiesSection) Focus(pane int) { p.master.Focus(pane); p.vars.Focus(pane) }
 
 func (p *proxiesSection) PaneAt(y int) int {
 	if p.open != "" {
 		return 0
 	}
-	return p.m.PaneAt(y)
+	return p.master.PaneAt(y)
 }
 
 func (p *proxiesSection) Capturing() bool {
 	if p.open != "" {
 		return p.vars.Capturing()
 	}
-	return p.m.Capturing()
+	return p.master.Capturing()
 }
 
 func (p *proxiesSection) Keys() []bkey.Binding {
@@ -97,8 +98,8 @@ func (p *proxiesSection) Keys() []bkey.Binding {
 		}
 		return append(p.vars.Keys(), binding("esc", "esc", "back"))
 	}
-	keys := p.m.Keys()
-	if p.m.Capturing() {
+	keys := p.master.Keys()
+	if p.master.Capturing() {
 		return keys
 	}
 	return append([]bkey.Binding{
@@ -158,11 +159,11 @@ func (p *proxiesSection) setData(m proxiesLoadedMsg) {
 			Search: n + " " + d.AgentCommand, // by name and by the command the agent types
 		})
 	}
-	p.m.pick.SetRows(rows)
+	p.master.pick.SetRows(rows)
 }
 
 func (p *proxiesSection) selected() (string, bool) {
-	r, ok := p.m.pick.Selected()
+	r, ok := p.master.pick.Selected()
 	return r.Key, ok
 }
 
@@ -187,13 +188,13 @@ func (p *proxiesSection) Update(msg tea.Msg) tea.Cmd {
 		if p.open != "" {
 			return p.vars.Mouse(msg)
 		}
-		return p.m.Update(msg)
+		return p.master.Update(msg)
 	case tea.KeyPressMsg:
 		if p.open != "" {
 			return p.browseVars(msg)
 		}
-		if p.m.Capturing() {
-			return p.m.Update(msg)
+		if p.master.Capturing() {
+			return p.master.Update(msg)
 		}
 		return p.browse(msg)
 	}
@@ -218,7 +219,7 @@ func (p *proxiesSection) browse(msg tea.KeyPressMsg) tea.Cmd {
 		if !ok {
 			return nil
 		}
-		on := !contains(p.proxies.Active, name)
+		on := !slices.Contains(p.proxies.Active, name)
 		verb := "activating " + name
 		if !on {
 			verb = "deactivating " + name
@@ -243,16 +244,7 @@ func (p *proxiesSection) browse(msg tea.KeyPressMsg) tea.Cmd {
 			return name + " refreshed", p.prof.Proxies.Refresh([]string{name})
 		})
 	}
-	return p.m.Update(msg)
-}
-
-func contains(xs []string, x string) bool {
-	for _, y := range xs {
-		if y == x {
-			return true
-		}
-	}
-	return false
+	return p.master.Update(msg)
 }
 
 // definition is the selected proxy's config, as the YAML a person would write.
@@ -290,14 +282,14 @@ func (p *proxiesSection) definition(name string) string {
 
 func (p *proxiesSection) View(w, h int) string {
 	if msg := stateMessage(p.err, p.loaded); msg != "" {
-		return messagePane("proxies", w, h, p.m.on(0), msg)
+		return messagePane("proxies", w, h, p.master.on(0), msg)
 	}
 	if p.open != "" {
 		return varsPane(p.open+" variables", w, h, p.vars)
 	}
 	if len(p.proxies.Defs) == 0 {
-		return messagePane("proxies", w, h, p.m.on(0), "no proxies defined — define one under proxies.defs in the default profile's config.yaml")
+		return messagePane("proxies", w, h, p.master.on(0), "no proxies defined — define one under proxies.defs in the default profile's config.yaml")
 	}
 	name, _ := p.selected()
-	return p.m.View(w, h, "proxies", name, p.definition(name))
+	return p.master.View(w, h, "proxies", name, p.definition(name))
 }

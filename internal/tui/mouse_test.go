@@ -3,8 +3,9 @@ package tui
 import (
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
 	"slices"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 func click(x, y int) tea.Msg {

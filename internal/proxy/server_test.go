@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -437,19 +438,25 @@ func TestASiblingDirectoryWithTheSamePrefixIsOutsideTheWorkspace(t *testing.T) {
 }
 
 func TestATimeoutLeavesNoChildBehind(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "child-survived")
+	pidFile := filepath.Join(t.TempDir(), "pid")
 	s, c := start(t, cfg, 1000)
 	s.Timeout = 300 * time.Millisecond
-	// The child sleeps past the timeout, then makes the marker. If only the shell
-	// were killed, the child would live on and make it.
-	script := "(sleep 1.5; touch " + marker + ") & sleep 30"
+	// If only the shell were killed, the background child would live on.
+	script := "sh -c 'echo $$ > " + pidFile + "; exec sleep 30' & sleep 30"
 	r, _ := run(t, c, "sh", RunRequest{Args: []string{"-c", script}})
 	if !r.TimedOut {
 		t.Fatalf("did not time out: %+v", r)
 	}
-	time.Sleep(2500 * time.Millisecond)
-	if exists(marker) {
-		t.Error("a child process outlived the timeout")
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatal("a child process outlived the timeout")
+		}
 	}
 }
 

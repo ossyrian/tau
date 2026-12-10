@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -166,7 +167,7 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) tau(t *testing.T, env []string, args ...string) string {
 	t.Helper()
 	c := exec.Command(filepath.Join(binDir, "tau"), args...)
-	c.Env = append(append([]string{}, f.env...), env...)
+	c.Env = slices.Concat(f.env, env)
 	c.Dir = f.home
 	var stdout, stderr bytes.Buffer
 	c.Stdout, c.Stderr = &stdout, &stderr

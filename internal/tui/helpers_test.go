@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ func init() { tickInterval = 0 }
 
 func drive(t *testing.T, m *Root, msgs ...tea.Msg) {
 	t.Helper()
-	queue := append([]tea.Msg{}, msgs...)
+	queue := slices.Clone(msgs)
 	for n := 0; len(queue) > 0; n++ {
 		if n > 200 {
 			t.Fatal("message loop does not end")
