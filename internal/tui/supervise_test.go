@@ -21,21 +21,22 @@ func TestASessionWaitsWhenItsScreenStopsChangingAfterWork(t *testing.T) {
 		screen  string
 		want    activity
 		started bool
+		why     string
 	}{
-		{0, "prompt", idle, false}, // first sight: nothing to compare with
-		{2, "prompt", idle, false}, // still never seen working
-		{4, "thinking.", working, false},
-		{6, "thinking..", working, false},
-		{8, "done", working, false},
-		{10, "done", working, false}, // still for 2s: inside the settle period
-		{11, "done", waiting, true},
-		{13, "done", waiting, false}, // reported once
-		{15, "more output", working, false},
+		{0, "prompt", idle, false, "first sight: nothing to compare with"},
+		{2, "prompt", idle, false, "never seen working"},
+		{4, "thinking.", working, false, "the screen changed"},
+		{6, "thinking..", working, false, "it changed again"},
+		{8, "done", working, false, "it changed again"},
+		{10, "done", working, false, "still for 2s: inside the settle period"},
+		{11, "done", waiting, true, "still for 3s: settled"},
+		{13, "done", waiting, false, "reported once"},
+		{15, "more output", working, false, "the agent went on"},
 	}
 	for _, st := range steps {
 		started := s.observe(at(st.sec), map[string][]string{"default/a": {st.screen}})
 		if got := s.state("default/a"); got != st.want || (len(started) > 0) != st.started {
-			t.Fatalf("t=%ds: state %v started %v, want %v %v", st.sec, got, started, st.want, st.started)
+			t.Fatalf("t=%ds (%s): state %v started %v, want %v %v", st.sec, st.why, got, started, st.want, st.started)
 		}
 	}
 }

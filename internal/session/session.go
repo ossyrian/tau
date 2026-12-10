@@ -223,7 +223,7 @@ func (m *Manager) rows() ([]row, error) {
 		return nil, nil // tmux exits non-zero when it has no server: no sessions
 	}
 	var rows []row
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if r, ok := m.parseRow(line); ok {
 			rows = append(rows, r)
 		}
@@ -301,7 +301,7 @@ func (m *Manager) Snapshot(n int) ([]Info, map[string][]string, error) {
 			screens[infos[len(infos)-1].Name] = tail(lines, n)
 		}
 	}
-	for _, l := range strings.Split(text, "\n") {
+	for l := range strings.SplitSeq(text, "\n") {
 		if rest, ok := strings.CutPrefix(l, "@@@"); ok {
 			if r, ok := m.parseRow(rest); ok {
 				flush()
