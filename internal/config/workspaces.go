@@ -61,6 +61,17 @@ func checkLive(n, src string) error {
 	return nil
 }
 
+// ExpandHome turns a leading "~" into home. Nothing else is expanded.
+func ExpandHome(p, home string) string {
+	switch {
+	case p == "~":
+		return home
+	case strings.HasPrefix(p, "~/"):
+		return filepath.Join(home, p[2:])
+	}
+	return p
+}
+
 func checkMode(mode string) error {
 	if mode != WorkspaceIsolated && mode != WorkspaceShared {
 		return fmt.Errorf("workspaces.mode %q must be %q or %q", mode, WorkspaceShared, WorkspaceIsolated)

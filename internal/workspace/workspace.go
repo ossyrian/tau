@@ -13,16 +13,16 @@
 package workspace
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/ossyrian/tau/internal/config"
-	"github.com/ossyrian/tau/internal/container"
 )
 
 // Kind says how an entry is stored.
@@ -85,9 +85,7 @@ func (s *Store) Add(src, name string, live bool) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if name == "" {
-		name = filepath.Base(abs)
-	}
+	name = cmp.Or(name, filepath.Base(abs))
 	if err := config.CheckWorkspaceName(name); err != nil {
 		return Result{}, err
 	}
@@ -138,7 +136,7 @@ func (s *Store) checkOverlap(src string) error {
 // within reports whether child is parent or lies under it.
 func within(parent, child string) bool {
 	rel, err := filepath.Rel(parent, child)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return err == nil && filepath.IsLocal(rel)
 }
 
 func (s *Store) entry(name string, kind Kind, source, host string) Entry {
@@ -147,7 +145,7 @@ func (s *Store) entry(name string, kind Kind, source, host string) Entry {
 
 func (s *Store) addLive(w config.Workspaces, abs, name string) (Result, error) {
 	if have, ok := w.Live[name]; ok {
-		if container.ExpandHome(have, s.Home) == abs {
+		if config.ExpandHome(have, s.Home) == abs {
 			return Result{Unchanged, s.entry(name, Live, have, abs)}, nil
 		}
 		return Result{}, fmt.Errorf("workspace %q is already live from %s: remove it first, or choose another name", name, have)
@@ -208,7 +206,7 @@ func (s *Store) List() ([]Entry, error) {
 	}
 	var out []Entry
 	for _, n := range w.LiveNames() {
-		out = append(out, s.entry(n, Live, w.Live[n], container.ExpandHome(w.Live[n], s.Home)))
+		out = append(out, s.entry(n, Live, w.Live[n], config.ExpandHome(w.Live[n], s.Home)))
 	}
 	entries, err := os.ReadDir(s.Root)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -224,7 +222,7 @@ func (s *Store) List() ([]Entry, error) {
 		}
 		out = append(out, s.entry(n, Local, "", filepath.Join(s.Root, n)))
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	slices.SortFunc(out, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
 }
 
@@ -239,7 +237,7 @@ func (s *Store) Remove(name string) (Entry, error) {
 		return Entry{}, err
 	}
 	if src, ok := w.Live[name]; ok {
-		e := s.entry(name, Live, src, container.ExpandHome(src, s.Home))
+		e := s.entry(name, Live, src, config.ExpandHome(src, s.Home))
 		if _, err := config.RemoveLive(s.Dir, name); err != nil {
 			return Entry{}, err
 		}
@@ -273,7 +271,7 @@ func (s *Store) Path(name string) (string, error) {
 		return "", err
 	}
 	if src, ok := w.Live[name]; ok {
-		return container.ExpandHome(src, s.Home), nil
+		return config.ExpandHome(src, s.Home), nil
 	}
 	dest := filepath.Join(s.Root, name)
 	if st, err := os.Stat(dest); err != nil || !st.IsDir() {

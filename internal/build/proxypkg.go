@@ -1,15 +1,10 @@
 package build
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"path"
-	"sort"
-	"strings"
-
-	"maps"
 	"slices"
+	"strings"
 
 	"github.com/ossyrian/tau/internal/config"
 	"github.com/ossyrian/tau/internal/proxy"
@@ -22,29 +17,16 @@ const proxyMarkerDir = "/etc/tau/proxy-installed"
 // binariesOf lists, for each package, the files proxies run from it.
 func binariesOf(p config.Proxies) map[string][]string {
 	out := map[string][]string{}
-	for _, name := range p.Names() {
-		d := p.Defs[name]
-		if d.Package == "" {
-			continue
-		}
+	for _, d := range p.Defs {
 		bin := path.Join(proxy.PackagePrefix(d.Package), d.Binary)
-		if !hasString(out[d.Package], bin) {
+		if d.Package != "" && !slices.Contains(out[d.Package], bin) {
 			out[d.Package] = append(out[d.Package], bin)
 		}
 	}
-	for k := range out {
-		sort.Strings(out[k])
+	for _, bins := range out {
+		slices.Sort(bins)
 	}
 	return out
-}
-
-func hasString(l []string, s string) bool {
-	for _, x := range l {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // RenderProxyPackages returns the Dockerfile section that installs the hidden
@@ -62,78 +44,40 @@ func RenderProxyPackages(p config.Proxies) (string, error) {
 	b.WriteString("USER root\n")
 	fmt.Fprintf(&b, "RUN install -d -m 750 -o root -g %s %s %s\n", proxy.PackagesGroup, proxy.PackageDir, proxyMarkerDir)
 	for _, n := range names {
-		block, err := renderProxyPackage(n, p.Packages[n], bins[n])
-		if err != nil {
+		pk := p.Packages[n]
+		if err := checkText(pk.Script, pk.Check, pk.Vars); err != nil {
 			return "", fmt.Errorf("proxy package %q: %w", n, err)
 		}
-		b.WriteString(block)
+		fmt.Fprintf(&b, "# proxy package: %s\n", n)
+		b.WriteString(runBlock(proxyPackageBody(n, pk, bins[n])))
 	}
 	return b.String(), nil
 }
 
-func renderProxyPackage(name string, pk config.ProxyPackage, bins []string) (string, error) {
-	for _, s := range pk.Script {
-		if strings.ContainsRune(s, 0) {
-			return "", fmt.Errorf("script contains a NUL byte")
-		}
-	}
-	if strings.ContainsRune(pk.Check, 0) {
-		return "", fmt.Errorf("check contains a NUL byte")
-	}
-	for k, v := range pk.Vars {
-		if strings.ContainsRune(v, 0) {
-			return "", fmt.Errorf("vars.%s contains a NUL byte", k)
-		}
-	}
-	prefix := proxy.PackagePrefix(name)
-	var body strings.Builder
-	// Files the installer makes are closed to others from the start.
-	body.WriteString("umask 027\n")
-	fmt.Fprintf(&body, "export PREFIX=%s\n", shell.Quote(prefix))
-	for _, k := range slices.Sorted(maps.Keys(pk.Vars)) {
-		fmt.Fprintf(&body, "export %s=%s\n", k, shell.Quote(pk.Vars[k]))
-	}
-	fmt.Fprintf(&body, "mkdir -p \"$PREFIX\"\n")
-	var install strings.Builder
-	for _, s := range pk.Script {
-		install.WriteString("(\n" + strings.TrimRight(s, "\n") + "\n)\n")
-	}
-	if pk.Check != "" {
-		fmt.Fprintf(&body, "if (\n%s\n) >/dev/null 2>&1; then\necho \"tau: proxy package %s: already installed, skipping\"\nelse\n%sfi\n", pk.Check, name, install.String())
-	} else {
-		body.WriteString(install.String())
-	}
-	// Whatever the installer did, close the tree to everyone but root and the proxy group.
-	fmt.Fprintf(&body, "chown -R root:%s \"$PREFIX\"\nchmod -R o-rwx \"$PREFIX\"\nchmod 750 %s\n", proxy.PackagesGroup, shell.Quote(prefix))
+// proxyPackageBody installs with a umask that closes new files to others,
+// then closes whatever the installer made to everyone but root and the proxy
+// group, and checks that each binary a proxy runs is there.
+func proxyPackageBody(n string, pk config.ProxyPackage, bins []string) string {
+	prefix := shell.Quote(proxy.PackagePrefix(n))
+	var b strings.Builder
+	fmt.Fprintf(&b, "umask 027\nexport PREFIX=%s\n%smkdir -p \"$PREFIX\"\n", prefix, exports(pk.Vars))
+	b.WriteString(install(pk.Check, "tau: proxy package "+n, pk.Script))
+	fmt.Fprintf(&b, "chown -R root:%s \"$PREFIX\"\nchmod -R o-rwx \"$PREFIX\"\nchmod 750 %s\n", proxy.PackagesGroup, prefix)
 	for _, bin := range bins {
-		fmt.Fprintf(&body, "test -x %s || { echo \"tau: proxy package %s: %s is missing or not executable\" >&2; exit 1; }\n", shell.Quote(bin), name, bin)
+		fmt.Fprintf(&b, "test -x %s || { echo \"tau: proxy package %s: %s is missing or not executable\" >&2; exit 1; }\n", shell.Quote(bin), n, bin)
 	}
-	fmt.Fprintf(&body, "printf '%%s\\n' '%s' > %s/%s\n", proxyPackageHash(name, pk, bins), proxyMarkerDir, name)
-
-	text := body.String()
-	delim := delimiterFor(text)
-	return fmt.Sprintf("# proxy package: %s\nRUN bash -eo pipefail <<'%s'\n%s%s\n", name, delim, text, delim), nil
+	fmt.Fprintf(&b, "printf '%%s\\n' '%s' > %s/%s\n", proxyPackageHash(n, pk, bins), proxyMarkerDir, n)
+	return b.String()
 }
 
-func proxyPackageHash(name string, pk config.ProxyPackage, bins []string) string {
-	h := sha256.New()
-	field := func(tag, s string) { fmt.Fprintf(h, "%s%d:%s;", tag, len(s), s) }
-	field("name", name)
-	field("check", pk.Check)
-	fmt.Fprintf(h, "script[%d]", len(pk.Script))
-	for _, s := range pk.Script {
-		field("i", s)
-	}
-	fmt.Fprintf(h, "vars{%d}", len(pk.Vars))
-	for _, k := range slices.Sorted(maps.Keys(pk.Vars)) {
-		field("k", k)
-		field("v", pk.Vars[k])
-	}
-	fmt.Fprintf(h, "bins[%d]", len(bins))
-	for _, b := range bins {
-		field("b", b)
-	}
-	return hex.EncodeToString(h.Sum(nil))
+func proxyPackageHash(n string, pk config.ProxyPackage, bins []string) string {
+	f := newFields()
+	f.str("name", n)
+	f.str("check", pk.Check)
+	f.list("script", "i", pk.Script)
+	f.dict("vars", pk.Vars)
+	f.list("bins", "b", bins)
+	return f.sum()
 }
 
 // ProxyHash identifies everything the hidden packages install: each package's
@@ -147,9 +91,9 @@ func ProxyHash(p config.Proxies) string {
 		return ""
 	}
 	bins := binariesOf(p)
-	h := sha256.New()
+	f := newFields()
 	for _, n := range names {
-		fmt.Fprintf(h, "%d:%s=%s;", len(n), n, proxyPackageHash(n, p.Packages[n], bins[n]))
+		fmt.Fprintf(f, "%d:%s=%s;", len(n), n, proxyPackageHash(n, p.Packages[n], bins[n]))
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return f.sum()
 }

@@ -13,14 +13,16 @@
 package skills
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/ossyrian/tau/internal/config"
+	"github.com/ossyrian/tau/internal/name"
 )
 
 // DestFor is the container directory that holds the mounted skills of the
@@ -72,21 +74,9 @@ type Store struct {
 	Mounted func() (map[string]string, bool, error)
 }
 
-var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+func (s *Store) dest() string { return cmp.Or(s.Dest, Dest) }
 
-func (s *Store) dest() string {
-	if s.Dest == "" {
-		return Dest
-	}
-	return s.Dest
-}
-
-func (s *Store) expand(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		p = filepath.Join(s.Home, p[1:])
-	}
-	return filepath.Clean(p)
-}
+func (s *Store) expand(p string) string { return filepath.Clean(config.ExpandHome(p, s.Home)) }
 
 func isDir(p string) bool {
 	st, err := os.Stat(p)
@@ -125,14 +115,14 @@ func (s *Store) discovered(paths []string) []Mount {
 		if err != nil {
 			continue
 		}
-		for _, e := range entries { // ReadDir sorts by name
-			name := e.Name()
-			dir := filepath.Join(s.expand(p), name)
-			if !safeName.MatchString(name) || seen[name] || !isDir(dir) || !hasSkillFile(dir) {
+		for _, e := range entries {
+			n := e.Name()
+			dir := filepath.Join(s.expand(p), n)
+			if !name.File.MatchString(n) || seen[n] || !isDir(dir) || !hasSkillFile(dir) {
 				continue
 			}
-			seen[name] = true
-			out = append(out, Mount{name, real(dir), dir})
+			seen[n] = true
+			out = append(out, Mount{n, real(dir), dir})
 		}
 	}
 	return out
@@ -150,7 +140,7 @@ func (s *Store) resolve(entry string, found []Mount) (m Mount, ok bool) {
 	}
 	dir := s.expand(entry)
 	m = Mount{Name: filepath.Base(dir), Path: real(dir), Shown: dir}
-	return m, isDir(dir) && hasSkillFile(dir) && safeName.MatchString(m.Name) && !unsafePath(m.Path)
+	return m, isDir(dir) && hasSkillFile(dir) && name.File.MatchString(m.Name) && !unsafePath(m.Path)
 }
 
 // Mounts returns what the container must mount: the active skills that exist.
@@ -226,16 +216,11 @@ func (s *Store) List() ([]Skill, error) {
 		}
 	}
 	// Active by path, from outside every search path.
-	var extra []string
-	for name := range active {
-		if !listed[name] {
-			extra = append(extra, name)
+	for _, n := range slices.Sorted(maps.Keys(active)) {
+		if !listed[n] {
+			listed[n] = true
+			out = append(out, Skill{n, active[n].Shown, true, state(active[n])})
 		}
-	}
-	sort.Strings(extra)
-	for _, name := range extra {
-		listed[name] = true
-		out = append(out, Skill{name, active[name].Shown, true, state(active[name])})
 	}
 	for _, entry := range lost {
 		name, path := entry, ""
@@ -246,12 +231,7 @@ func (s *Store) List() ([]Skill, error) {
 		out = append(out, Skill{name, path, true, Missing})
 	}
 
-	dests := make([]string, 0, len(mounted))
-	for dest := range mounted {
-		dests = append(dests, dest)
-	}
-	sort.Strings(dests)
-	for _, dest := range dests {
+	for _, dest := range slices.Sorted(maps.Keys(mounted)) {
 		name, ok := strings.CutPrefix(dest, s.dest())
 		if !ok || name == "" || strings.Contains(name, "/") || listed[name] {
 			continue // not a skill mount, or already listed
@@ -337,7 +317,7 @@ func (s *Store) Deactivate(nameOrPath string) (string, error) {
 		if !hit {
 			continue
 		}
-		cfg.Active = append(cfg.Active[:i:i], cfg.Active[i+1:]...)
+		cfg.Active = slices.Delete(cfg.Active, i, i+1)
 		return m.Name, config.SaveSkills(s.Dir, cfg)
 	}
 	return "", fmt.Errorf("skill %q is not active", nameOrPath)
@@ -398,7 +378,7 @@ func (s *Store) RemovePath(p string) error {
 	if i < 0 {
 		return fmt.Errorf("not a skill path: %s", p)
 	}
-	cfg.Paths = append(cfg.Paths[:i:i], cfg.Paths[i+1:]...)
+	cfg.Paths = slices.Delete(cfg.Paths, i, i+1)
 	return config.SaveSkills(s.Dir, cfg)
 }
 
@@ -420,16 +400,10 @@ func (s *Store) RenamePath(old, to string) error {
 			return fmt.Errorf("already a skill path: %s", q)
 		}
 	}
-	cfg.Paths = append([]string{}, cfg.Paths...)
 	cfg.Paths[i] = to
 	return config.SaveSkills(s.Dir, cfg)
 }
 
 func (s *Store) indexOfPath(paths []string, p string) int {
-	for i, q := range paths {
-		if q == p || s.expand(q) == s.expand(p) {
-			return i
-		}
-	}
-	return -1
+	return slices.IndexFunc(paths, func(q string) bool { return q == p || s.expand(q) == s.expand(p) })
 }

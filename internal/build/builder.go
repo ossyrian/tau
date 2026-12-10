@@ -132,11 +132,11 @@ func (b *Builder) Build(p Plan, noCache bool, out io.Writer) error {
 	if b.Run == nil {
 		return errors.New("building is not available")
 	}
-	o := Options{Tag: b.Tag, Hash: p.Hash, Context: b.Repo}
+	args := []string{"build", "-f", "-", "-t", b.Tag, "--label", LabelConfigHash + "=" + p.Hash}
 	if noCache {
-		o.Extra = append(o.Extra, "--no-cache")
+		args = append(args, "--no-cache")
 	}
-	return b.Run(DockerArgs(o), p.Dockerfile, out)
+	return b.Run(append(args, b.Repo), p.Dockerfile, out)
 }
 
 // Status compares the image's recorded plan hash with hash.

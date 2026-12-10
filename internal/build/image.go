@@ -31,19 +31,3 @@ func assembleSection(dockerfile, section string) (string, error) {
 	lines[at] = section
 	return strings.Join(lines, ""), nil
 }
-
-// Options describe one `docker build`.
-type Options struct {
-	Tag     string
-	Hash    string   // ConfigHash of the plan, stored as an image label
-	Context string   // build context directory
-	Extra   []string // extra docker build flags, passed through
-}
-
-// DockerArgs returns the arguments for `docker build` reading the Dockerfile
-// from stdin.
-func DockerArgs(o Options) []string {
-	args := []string{"build", "-f", "-", "-t", o.Tag, "--label", LabelConfigHash + "=" + o.Hash}
-	args = append(args, o.Extra...)
-	return append(args, o.Context)
-}

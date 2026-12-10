@@ -1,7 +1,6 @@
 package build
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 
@@ -36,23 +35,5 @@ func TestAssemblePropagatesRenderErrors(t *testing.T) {
 	_, err := Assemble(Marker+"\n", []config.Entry{entry("bad", config.Package{})})
 	if err == nil || !strings.Contains(err.Error(), `"bad"`) {
 		t.Errorf("got %v", err)
-	}
-}
-
-func TestDockerArgs(t *testing.T) {
-	got := DockerArgs(Options{
-		Tag:     "tau:test",
-		Hash:    "abc",
-		Context: "/ctx",
-		Extra:   []string{"--no-cache"},
-	})
-	want := []string{
-		"build", "-f", "-", "-t", "tau:test",
-		"--label", LabelConfigHash + "=abc",
-		"--no-cache",
-		"/ctx",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }

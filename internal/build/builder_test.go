@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,7 +83,7 @@ func TestBuildRunsDockerWithTheDockerfileOnStdin(t *testing.T) {
 	if err := b.Build(p, false, &out); err != nil {
 		t.Fatal(err)
 	}
-	want := DockerArgs(Options{Tag: "tau:x", Hash: "h", Context: "/repo"})
+	want := []string{"build", "-f", "-", "-t", "tau:x", "--label", LabelConfigHash + "=h", "/repo"}
 	if !reflect.DeepEqual(f.args, want) || f.dockerfile != "FROM x\n" || f.out != &out {
 		t.Errorf("args %v\nwant %v", f.args, want)
 	}
@@ -94,21 +95,12 @@ func TestBuildNoCacheAndErrors(t *testing.T) {
 	if err := b.Build(Plan{}, true, io.Discard); err == nil {
 		t.Error("error swallowed")
 	}
-	if !contains(f.args, "--no-cache") {
+	if !slices.Contains(f.args, "--no-cache") {
 		t.Errorf("args %v", f.args)
 	}
 	if (&Builder{Repo: "/r", Tag: "t"}).Build(Plan{}, false, io.Discard) == nil {
 		t.Error("no runner must be an error, not a panic")
 	}
-}
-
-func contains(l []string, s string) bool {
-	for _, x := range l {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 type inspector struct {

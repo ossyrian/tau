@@ -4,6 +4,7 @@ package dockercli
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -20,32 +21,14 @@ type CLI struct {
 
 // Output runs `docker <args>` and returns its stdout. On failure the error
 // includes docker's stderr.
-func (CLI) Output(args ...string) (string, error) {
-	cmd := exec.Command("docker", args...)
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		if msg := strings.TrimSpace(errb.String()); msg != "" {
-			return out.String(), fmt.Errorf("docker %s: %s", args[0], msg)
-		}
-		return out.String(), fmt.Errorf("docker %s: %w", args[0], err)
-	}
-	return out.String(), nil
-}
+func (c CLI) Output(args ...string) (string, error) { return c.Exec(nil, args...) }
 
 // Run runs `docker <args>` attached to the terminal, as `docker exec -it` needs.
 func (c CLI) Run(args ...string) error {
 	cmd := exec.Command("docker", args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.Stdin, c.Stdout, c.Stderr
-	if c.Stdin == nil {
-		cmd.Stdin = os.Stdin
-	}
-	if c.Stdout == nil {
-		cmd.Stdout = os.Stdout
-	}
-	if c.Stderr == nil {
-		cmd.Stderr = os.Stderr
-	}
+	cmd.Stdin = cmp.Or[io.Reader](c.Stdin, os.Stdin)
+	cmd.Stdout = cmp.Or[io.Writer](c.Stdout, os.Stdout)
+	cmd.Stderr = cmp.Or[io.Writer](c.Stderr, os.Stderr)
 	return cmd.Run()
 }
 

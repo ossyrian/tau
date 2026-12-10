@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/ossyrian/tau/internal/profile"
 )
@@ -128,10 +127,10 @@ func seedPiConfig(dst, src string, tracked func(string) ([]string, error)) error
 		return err
 	}
 	for _, rel := range files {
-		clean := filepath.Clean(rel)
-		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		if !filepath.IsLocal(rel) {
 			return fmt.Errorf("refusing tracked path outside pi-config: %q", rel)
 		}
+		clean := filepath.Clean(rel)
 		from := filepath.Join(src, clean)
 		data, err := os.ReadFile(from)
 		if err != nil {

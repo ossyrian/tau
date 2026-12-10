@@ -3,6 +3,7 @@ package container
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -79,7 +80,7 @@ func (l *Lifecycle) Running() bool {
 func (l *Lifecycle) create() error {
 	// Resolve first: a broken config must not remove a working container.
 	spec := l.Spec
-	spec.Profiles = append([]Member(nil), l.Spec.Profiles...)
+	spec.Profiles = slices.Clone(l.Spec.Profiles)
 	if l.Members != nil {
 		members, err := l.Members()
 		if err != nil {

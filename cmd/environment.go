@@ -89,7 +89,7 @@ func newEnvironment() *environment {
 				return "", err
 			}
 			rules, err := config.LoadRules(p.Dir)
-			return container.ExpandHome(rules, home), err
+			return config.ExpandHome(rules, home), err
 		},
 	}
 

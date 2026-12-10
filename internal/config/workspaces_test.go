@@ -166,3 +166,11 @@ func TestRemoveLiveOfTheLastEntryLeavesAValidFile(t *testing.T) {
 		t.Errorf("got %+v %v", w, err)
 	}
 }
+
+func TestExpandHomeOnlyExpandsALeadingTilde(t *testing.T) {
+	for in, want := range map[string]string{"~": "/h", "~/a": "/h/a", "/x/~/y": "/x/~/y", "~other/a": "~other/a", "/abs": "/abs"} {
+		if got := ExpandHome(in, "/h"); got != want {
+			t.Errorf("ExpandHome(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
