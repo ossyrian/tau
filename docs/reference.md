@@ -210,8 +210,8 @@ What enforces the rules:
   `bash` commands that name `TAU_EFFORT_FROM`.
 - **Reminder.** When 20 model calls pass with no log line, and the session wrote,
   edited or ran a command that is not a read since its last line, the extension tells
-  the agent to log a line only for a meaningful decision with a meaningful result, not
-  the last thing it did, and otherwise to carry on.
+  the agent to log any decision the log lacks. A routine step is not a decision, even
+  the last one. When nothing qualifies, the agent carries on without logging.
 - **Writing.** The `efforts` extension's `effort_log` tool checks each entry against
   the limits above and stamps `ts`, `session` and `session_id`. When the last lines
   came from another Pi session, it writes a `start` line first, naming the times of

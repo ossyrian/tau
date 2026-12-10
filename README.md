@@ -90,7 +90,7 @@ session, or to a new session when you leave out `--to`. Tau does not write feedb
 the log. Killing a session ends its effort, and a new session of the same name starts
 on none. Recreating or stopping the container ends every session's effort. After 20
 model calls with changes and no log line, the agent gets a reminder. It tells the
-agent to log only a meaningful decision with a result, and otherwise to carry on.
+agent to log any decision the log lacks, and not to log a routine step.
 
 ## The terminal UI
 
