@@ -160,7 +160,7 @@ export default function (pi: ExtensionAPI) {
 		pi.sendMessage(
 			{
 				customType: "effort-reminder",
-				content: `${REMIND_EVERY} model calls have passed since the last line in the log of the effort ${effortName(file)}. If the work since then holds a decision the log lacks, log it with its evidence. A decision is a fork chosen, a unit finished with its check, a pivot or revert, or a blocker. A routine step is not a decision, even when it was the last thing you did. If nothing qualifies, carry on without logging.`,
+				content: `${REMIND_EVERY} model calls have passed since the last line in the log of the effort ${effortName(file)}. If the work since then holds a decision the log lacks, log it with its evidence. A decision is something a later session needs to know, such as a fork chosen, a unit finished with its check, a pivot or revert, or a blocker. A routine step is not one, even when it was the last thing you did. If nothing qualifies, carry on without logging.`,
 				display: true,
 			},
 			{ deliverAs: "steer" },
