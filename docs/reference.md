@@ -208,6 +208,9 @@ decision becomes a `decided` event with a new id, `line N` in its evidence becom
 `event ID`, and the start lines go. Every event names the session that wrote it, so a
 start line adds nothing. The old log stays next to it as `<file>.pre-migrate`.
 
+`tau new --effort NAME` with a name that matches no effort offers the efforts like it,
+or a new one.
+
 What enforces the rules:
 
 - **Who chooses the effort.** `~/.tau/.effort/<session>` holds the log's file name,
@@ -377,6 +380,137 @@ Multiple Pi sessions run in the same tmux server (`tmux -L tau`). The `subagent-
 
 In a Pi session, `/panels` (or `ctrl+alt+v`) shows the `write_todos` plans, the subagents with their latest events, and the registered alerts. `h`/`l` switch panels, `j`/`k` move, `d` destroys the selected subagent or removes the selected alert, `r` refreshes, and `q` closes.
 
+## Terminal UI
+
+`tau -i` shows the menu on the left and the chosen section on the right. A section
+with a list has two panes. The list is above, and the details are below. Each pane
+starts with a heading line. The focused pane's heading is in the accent colour. The
+top of the left column shows the container, the image and the profile.
+
+| Keys | Does |
+|---|---|
+| `h` `l` or `←` `→` | move between the menu and the section; `l` returns to the pane you left |
+| `tab`, `shift+tab` | move between the section's panes; in the menu, open the section |
+| `j` `k` or `↓` `↑` | move the cursor, scroll, or pick a section, in the focused pane only |
+| `1` to `9` | open a section |
+| `/` | filter a list; `esc` clears it |
+| `enter` | act on the selected row: attach, edit or open variables |
+| `w` | open the next session that is waiting for you, with its screen focused |
+| `?` | show every key; press again to hide them |
+| `q`, `ctrl+c` | quit |
+
+Each section lists its own keys on the bottom line. The common ones:
+
+- `x` or `space` toggles a skill, and `t` or `space` toggles a proxy.
+- `e` opens a skill in `$EDITOR`, or edits a variable.
+- `d` kills a session or deletes the selected item.
+- `n` creates a new item.
+
+Every question tau asks opens in a box in the middle of the screen. The box's last line
+names the keys that answer it, the same keys the bottom line shows. A box can ask you
+to confirm, to type a name or path, or to choose from a list. A confirmation takes `y`,
+and any other key cancels. In the other boxes, `enter` answers and `esc` cancels. A
+click behind a box does nothing.
+
+With the mouse, click a menu item to open it, and click a row to select it. Click the
+selected row again for `enter`. The wheel scrolls the pane under the pointer.
+
+Notices stay on the bottom line for 5 seconds, and errors and warnings for 10. A
+warning follows the outcome of what you did. For example, tau warns when it skips an
+active skill that it cannot find.
+
+**Waiting sessions.** `tau -i` watches every session's screen. A session is working
+while its screen changes. When the screen stops changing for 3 seconds after work, the
+agent has finished or wants an answer, and the session is waiting. Waiting sessions
+come first on home, have a badge on the sessions menu item and a STATE column, and are
+counted in the window title (`tau · 2 waiting`). If the window is in the background,
+the terminal bell rings. A session stops waiting when you look at its screen. To answer
+one, press `w`, then `i`.
+
+**Sessions.** The list takes a third of the height. The selected session's screen takes
+the other two thirds, in the colours the session draws, and refreshes four times a
+second. The screen pane starts in normal mode, where the keys above navigate. `i` there
+starts insert mode. In insert mode, every key you type and any text you paste go to the
+session, including `enter`, the arrows, `tab`, `esc` and `ctrl+c`. `ctrl+n` returns to
+normal mode. Insert mode also ends when the focus leaves the pane. `enter` attaches to
+the selected session.
+
+**Efforts.** The list of efforts is above, and the selected effort's log is below. In
+the list, `n` starts an effort, `a` puts a session on it and `u` takes one off. In the
+log, `a` annotates the event under the cursor. You choose good, bad or neutral, then
+write a comment. A neutral annotation needs a comment. `c` comments on the effort. `x`
+or `space` marks an event. `f` writes feedback on the marked events, or on the event
+under the cursor, and then you choose the session to send it to, or a new one. In
+either pane, `e` shows the row under the cursor in full, as YAML, in a floating pane.
+`e` or `esc` closes it.
+
+## Pasting Images
+
+Press Ctrl+V in an attached session, as in Pi on its own. The container has no
+clipboard. Just before Pi sees the key, `tau` copies the image on your clipboard to
+`~/.tau/share/clipboard/image.png`. It uses `osascript` on macOS, and `wl-paste` or
+`xclip` on Linux. An `xclip` stand-in in the image gives that file to Pi. `tau`
+deletes the file when you detach.
+
+This works only when you attach through `tau new`, `tau attach` or the terminal UI. It
+does not work through `docker exec` or `tmux attach`. A new image needs `tau build`
+and `tau restart`.
+
+## Colours
+
+Sessions run with `COLORTERM=truecolor`, so Pi sends 24-bit colour. With 256 colours,
+the close shades of a low-contrast theme such as Everforest become the same colour.
+
+Tau ships two Pi additions in `pi-config/agent`:
+
+- `themes/everforest-dark-shiki.json` is Everforest, with code coloured as Shiki's
+  `everforest-dark` colours it. Pick it with `"theme": "everforest-dark-shiki"` in Pi's
+  `settings.json`. Pi highlights code with highlight.js and gives a theme 9 syntax
+  colours, so the match with Shiki is close but not exact.
+- `extensions/bash-highlight.ts` colours the command in each `bash` tool call in the
+  theme's syntax colours. Pi draws it in one colour.
+
+## Rules
+
+Rules are your own checks of how you write code. Tau applies them in every repo as
+suggestions, beside the repo's own checks. They never block a commit. Set the directory
+that holds them in the default profile's `config.yaml`:
+
+```yaml
+rules: ~/dev/skills/rules
+```
+
+Tau mounts it read-only at `/opt/tau/rules`, where the git proxy's user can read it. It
+holds one directory for each tool:
+
+| Path             | Holds              |
+| ---------------- | ------------------ |
+| `ast-grep/*.yml` | ast-grep rules     |
+| `ruff/ruff.toml` | the Ruff config    |
+| `ty/ty.toml`     | the ty config      |
+
+When your rules and the repo's settings conflict, the repo's settings apply. `tau-rules`
+builds the Ruff and ty config for each project from yours, then applies the project's
+own settings over it. A rule that the project turns off, its per-file ignores and its
+plugin options replace yours.
+
+- **On commit.** Git runs every hook through `/opt/tau/git-hooks/dispatch`, because
+  `/etc/gitconfig` sets `core.hooksPath` to its directory. The dispatcher runs the
+  repo's own hook, or `pre-commit run` when the repo has a `.pre-commit-config.yaml`
+  but no installed hook. A failure there fails the commit. On `pre-commit`, it then runs
+  `tau-rules commit`, which prints your rules' findings on the changed lines and lets
+  the commit through. `pre-commit install` refuses while `core.hooksPath` is set, and
+  is not needed.
+- **While the agent edits.** `tau-rules lsp ruff|ty|ast-grep` runs a language server
+  with your rules and reports every finding as a warning. Add one server for each tool
+  to the `lsp` section of `~/.tau/pi/agent/settings.json`.
+- **Symlinks.** ast-grep's server resolves symlinks in its root but not in file paths,
+  and reports nothing for a file opened through `/workspace`. `lsp-realpath` resolves
+  them. `tau-rules` uses it, and a repo's own ast-grep server should run through it too.
+
+A change to a rule applies at the next commit. In the editor, it applies when the
+language servers restart. Changing the `rules` path needs `tau restart`.
+
 ## Troubleshooting
 
 ### Container won't start
@@ -428,6 +562,9 @@ cd /workspace/myproject  # Then work there
 Each profile keeps its files in its own directory: `~/.tau` for the default profile, `~/.tau/profiles/NAME` for another. The Go `tau` has no per-path overrides: set `TAU_HOME` to move everything.
 
 ## Image and Build
+
+`config.runtime.yaml` is meant to hold packages added after the build, and `tau
+packages diff` compares it to `config.yaml`. Nothing writes it yet.
 
 The Docker image (`tau:latest`) bundles:
 
