@@ -41,6 +41,14 @@ func TestPickerCursorMovesWithTheTableKeys(t *testing.T) {
 	}
 }
 
+func TestPickerTakesFewerColumnsAndRowsToMatch(t *testing.T) {
+	p := newTestPicker(60, 8, "a", "b")
+	p.SetColumnsAndRows([]string{"PROFILE", "NAME"}, []pickerRow{{Key: "a", Cells: []string{"default", "a"}}})
+	if v := ansi.Strip(p.View()); !strings.Contains(v, "NAME") || strings.Contains(v, "DETAIL") {
+		t.Errorf("view:\n%s", v)
+	}
+}
+
 func TestPickerFilterIsFuzzyAndNarrowsTheRows(t *testing.T) {
 	p := newTestPicker(60, 8, "pr-babysitter", "python-linting", "env-tools")
 	p.Update(key("/"))

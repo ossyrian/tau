@@ -368,3 +368,27 @@ func TestASupersededDecisionSaysSoInTheLogAndWhenAnnotated(t *testing.T) {
 		t.Errorf("the verdict menu lacks %q:\n%s", miss, screen(m))
 	}
 }
+
+func TestMovingBetweenEffortsWithAndWithoutASupersededDecision(t *testing.T) {
+	f := newFixture(t)
+	path := f.addEffort()
+	line := strings.Replace(decided("44444444", "2026-12-10T11:00:00Z", "main", "two regions", "o/svc@ce4efb1cd7"), `}`+"\n", `,"supersedes":["11111111-0b4d-4c1a-9e2f-7a6b5c4d3e2f"]}`+"\n", 1)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, line...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.prof.Efforts.New("web"); err != nil {
+		t.Fatal(err)
+	}
+	m := newRoot(t, f)
+	open(t, m, "efforts")
+	for _, k := range []string{"down", "up", "down"} {
+		send(t, m, k)
+		if strings.Contains(screen(m), "SUPERS") != strings.Contains(screen(m), "two re") {
+			t.Errorf("after %s, the log and its columns disagree:\n%s", k, screen(m))
+		}
+	}
+}

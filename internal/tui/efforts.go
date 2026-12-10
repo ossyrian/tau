@@ -259,7 +259,6 @@ func (s *effortsSection) syncLog() {
 
 func (s *effortsSection) fillLog() {
 	log := s.logs[s.shown]
-	s.log.SetColumns(append([]string{" "}, log.Columns()...))
 	rows := make([]pickerRow, 0, len(log.Events)+len(log.Bad))
 	for _, e := range log.Events {
 		mark := " "
@@ -272,7 +271,7 @@ func (s *effortsSection) fillLog() {
 	for _, n := range log.Bad {
 		rows = append(rows, pickerRow{Key: badKey + strconv.Itoa(n), Cells: []string{"×", "line " + strconv.Itoa(n), "", "", "", "", "not an event"}})
 	}
-	s.log.SetRows(rows)
+	s.log.SetColumnsAndRows(append([]string{" "}, log.Columns()...), rows)
 }
 
 // badKey starts the key of a row for a line that is not an event.

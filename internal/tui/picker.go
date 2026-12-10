@@ -202,10 +202,11 @@ func (p *picker) apply(keep string) {
 	p.SetCursor(max(slices.IndexFunc(p.shown, func(r pickerRow) bool { return r.Key == keep }), 0))
 }
 
-// SetColumns replaces the column titles. The rows must hold that many cells.
-func (p *picker) SetColumns(cols []string) {
+// SetColumnsAndRows replaces the column titles and the rows, which hold that
+// many cells, as SetRows does.
+func (p *picker) SetColumnsAndRows(cols []string, rows []pickerRow) {
 	p.cols = cols
-	p.layout()
+	p.SetRows(rows)
 }
 
 // SetSize fits the picker to w×h cells.
@@ -217,8 +218,12 @@ func (p *picker) SetSize(w, h int) {
 
 // layout sizes the columns and the table. Columns take the width their cells
 // need; the widest give way first when the room is short, and the last column
-// takes any room left over.
+// takes any room left over. The table drops its rows first and takes them
+// again from scroll: it draws them against each new set of columns, and a
+// row with more cells than columns panics.
 func (p *picker) layout() {
+	p.table.SetRows(nil)
+	defer p.scroll()
 	if p.w == 0 {
 		// Not sized yet. The table still needs its columns before it takes rows.
 		cols := make([]table.Column, len(p.cols))
@@ -262,7 +267,6 @@ func (p *picker) layout() {
 	p.table.SetColumns(cols)
 	p.table.SetWidth(p.w)
 	p.table.SetHeight(1 + p.visible())
-	p.scroll()
 }
 
 func sum(xs []int) int {
