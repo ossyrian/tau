@@ -163,8 +163,8 @@ proxies:
 in `~/.tau/secrets/git.env` and `gh.env`, and the container has no token of its own.
 Both proxies run in the workspace, so they work only there. Scope the token to the repos
 the agent should reach and protect the branches. The agent pushes a branch and opens a PR. You merge it. The
-`git-guard` extension blocks git in `~/share` and PR merges, which catches accidents
-only. Branch protection is the real limit.
+`git-guard` extension blocks git in `~/share`, PR merges, `--no-verify`, changes to
+`core.hooksPath` and `pre-commit install`, which catches accidents only. Branch protection is the real limit.
 
 ## Not ported yet
 

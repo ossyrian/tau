@@ -6,6 +6,9 @@
  *      a git working tree; the user is the git gate for anything there).
  *   2. Merges of PRs (`gh pr merge`, merge via `gh api`) — merging is the
  *      user's hand, always.
+ *   3. Skipping or rerouting the commit hooks: `--no-verify`, changing
+ *      `core.hooksPath`, and `pre-commit install`. Tau runs the hooks through
+ *      `core.hooksPath`; pre-commit's own refusal hints at unsetting it.
  *
  * Block reasons re-teach the correct path at the moment it's needed. This
  * bounds accidents, not adversaries — an agent can still script around a
@@ -17,7 +20,6 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 
 // The share dropbox: ~/share in the container, bind-mounted from ~/.tau/share
 // on the host. Match both the literal path and the ~ form the agent might type.
@@ -39,6 +41,19 @@ function splitSegments(command: string): string[] {
  * absolute paths like /usr/bin/git. */
 function isGitInvocation(segment: string): boolean {
 	return /(?:^|\s|\/)git\s/.test(` ${segment} `);
+}
+
+const HOOKS_REASON =
+	"Tau runs the commit hooks: the repo's own pre-commit hook or its .pre-commit-config.yaml, " +
+	"through core.hooksPath. Do not install hooks or change core.hooksPath; just commit.";
+
+const NO_VERIFY_REASON =
+	"Do not skip the repo's hooks. When they fail a commit, fix the code and commit again.";
+
+/** Reading core.hooksPath is fine; setting, unsetting or overriding it is not. */
+function changesHooksPath(segment: string): boolean {
+	if (!/hookspath/i.test(segment)) return false;
+	return !/^git\s+config\s+(?:--get(?:-all)?\s+|--show-origin\s+)*core\.hookspath\s*$/i.test(segment);
 }
 
 interface Verdict {
@@ -79,6 +94,10 @@ export function analyzeCommand(command: string, cwd: string): Verdict {
 					"report it and stop.",
 			};
 		}
+		if (/\bpre-commit\s+install\b/.test(segment)) return { block: true, reason: HOOKS_REASON };
+		if (!isGitInvocation(segment)) continue;
+		if (/(?:^|\s)--no-verify\b/.test(segment)) return { block: true, reason: NO_VERIFY_REASON };
+		if (changesHooksPath(segment)) return { block: true, reason: HOOKS_REASON };
 	}
 
 	return { block: false };
@@ -103,9 +122,9 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("tool_call", async (event) => {
 		if (!enabled) return;
-		if (!isToolCallEventType("bash", event)) return;
+		if (event.toolName !== "bash") return;
 
-		const verdict = analyzeCommand(event.input.command, process.cwd());
+		const verdict = analyzeCommand((event.input as { command: string }).command, process.cwd());
 		if (verdict.block) {
 			return { block: true, reason: verdict.reason };
 		}

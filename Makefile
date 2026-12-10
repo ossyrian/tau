@@ -8,6 +8,7 @@ build:
 
 test:
 	go test -race ./...
+	node --test test/*.test.ts pi-config/agent/extensions/*/*.test.ts
 
 vet:
 	gofmt -l . | (! grep .)
