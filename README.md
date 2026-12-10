@@ -169,5 +169,5 @@ the agent should reach and protect the branches. The agent pushes a branch and o
 ## Not ported yet
 
 These still exist only in the old bash script (`git show HEAD:tau`): `gitconfig`
-and `migrate`. `AGENTS.md` has the detailed
+and `migrate`. `docs/reference.md` has the detailed
 reference.
