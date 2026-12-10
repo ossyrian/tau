@@ -108,9 +108,9 @@ top of the left column shows the container, the image and the profile.
 
 | Keys | Does |
 |---|---|
-| `tab`, `shift+tab` | move the focus through the menu and each pane |
-| `h` `l` or `←` `→` | move between the menu and the main area |
-| `j` `k` or `↓` `↑` | move the cursor, scroll the detail pane, or pick a section in the menu |
+| `h` `l` or `←` `→` | move between the menu and the section; `l` returns to the pane you left |
+| `tab`, `shift+tab` | move between the section's panes; in the menu, open the section |
+| `j` `k` or `↓` `↑` | act in the focused pane only: move the cursor, scroll, or pick a section in the menu |
 | `1` to `9` | open a section |
 | `/` | filter a list; `esc` clears it |
 | `enter` | act on the selected row (attach, edit, open variables) |
@@ -124,7 +124,7 @@ wants an answer, and the session is **waiting**. Waiting sessions come first on 
 have a badge on the sessions menu item and a STATE column, and are counted in the
 window title (`tau · 2 waiting`). If the window is in the background, the terminal
 bell rings. A session stops waiting when you look at its screen. To answer one, press
-`w`, then `ctrl+i`.
+`w`, then `i`.
 
 Notices stay on the bottom line for 5 seconds, and errors and warnings for 10. A
 warning follows the outcome of what you did. For example, tau warns when it skips an
@@ -145,12 +145,11 @@ pane: the effort in the list, or the event in the log. `e` or `esc` closes it.
 
 In sessions, the list takes a third of the height. The selected session's screen takes
 the other two thirds, in the colours the session draws, and refreshes four times a
-second. The screen pane starts in normal mode, where the keys above navigate. `ctrl+i`
+second. The screen pane starts in normal mode, where the keys above navigate. `i`
 there starts insert mode. In insert mode, every key you type and any text you paste go
-to the session, including `enter`, the arrows, `tab` and `ctrl+c`. `ctrl+n` returns to
-normal mode.
-Insert mode also ends when the focus leaves the pane. A terminal that cannot tell
-`ctrl+i` from `tab` will not start insert mode. `enter` in the list still attaches.
+to the session, including `enter`, the arrows, `tab`, `esc` and `ctrl+c`. `ctrl+n`
+returns to normal mode. Insert mode also ends when the focus leaves the pane. `enter`
+attaches to the selected session.
 
 Each section lists its own keys on the bottom line. The common keys are:
 

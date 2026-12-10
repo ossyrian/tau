@@ -102,9 +102,9 @@ func TestWOpensTheWaitingSessionWithItsScreenFocusedAndThatClearsIt(t *testing.T
 	if m.View().WindowTitle != "tau" || len(m.sup.waiting()) != 0 {
 		t.Errorf("still waiting after the user looked: %q", m.View().WindowTitle)
 	}
-	send(t, m, "ctrl+i", "y")
+	send(t, m, "i", "y")
 	if !isTyping(s) {
-		t.Error("ctrl+i does not answer the session at once")
+		t.Error("i does not answer the session at once")
 	}
 }
 

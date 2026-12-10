@@ -274,7 +274,7 @@ func TestMovingToAnotherEffortClearsTheMarks(t *testing.T) {
 	if len(sec.marked) != 1 {
 		t.Fatalf("marked %v", sec.marked)
 	}
-	send(t, m, "tab", "tab", "j")
+	send(t, m, "tab", "j") // back to the list, then the next effort
 	if len(sec.marked) != 0 {
 		t.Errorf("marks survived the move: %v", sec.marked)
 	}

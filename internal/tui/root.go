@@ -79,9 +79,12 @@ type Root struct {
 	nav      list.Model
 	active   int
 	focus    int // -1 the menu; 0 and up, a pane of the active section
-	w, h     int
-	status   tau.Status
-	sup      *supervisor
+	// resume is the pane the focus left for the menu, so l, → or tab return to
+	// it. Opening another section resets it to the first pane.
+	resume int
+	w, h   int
+	status tau.Status
+	sup    *supervisor
 
 	blurred             bool
 	polling, refreshing bool
@@ -193,6 +196,7 @@ func (m *Root) forwardAll(msg tea.Msg) tea.Cmd {
 func (m *Root) goTo(i int) tea.Cmd {
 	n := len(m.sections)
 	m.active = ((i % n) + n) % n
+	m.resume = 0
 	m.syncNav()
 	cmd := m.sections[m.active].Enter()
 	if _, ok := m.sections[m.active].(*sessions); ok {
@@ -479,14 +483,14 @@ func (m Root) key(msg tea.KeyPressMsg) (Root, tea.Cmd) {
 		return m.menuKey(msg)
 	}
 	if k == "h" || k == "left" {
-		m.focus = -1
+		m.resume, m.focus = m.focus, -1
 		return m, nil
 	}
 	return m, cur.Update(msg)
 }
 
 // nextWaiting opens the first session waiting for the user, with its screen
-// focused so ctrl+i answers it at once.
+// focused so i answers it at once.
 func (m Root) nextWaiting() (Root, tea.Cmd) {
 	keys := m.sup.waiting()
 	if len(keys) == 0 {
@@ -502,11 +506,15 @@ func (m Root) nextWaiting() (Root, tea.Cmd) {
 	return m, nil
 }
 
-// cycle moves the focus d steps through the menu and the active section's
-// panes, in that order, and wraps.
+// cycle moves the focus d panes through the active section's panes and
+// wraps. It never lands on the menu. From the menu it enters the section.
 func (m *Root) cycle(d int) {
-	n := 1 + m.sections[m.active].Panes()
-	m.focus = ((m.focus+1+d)%n+n)%n - 1
+	if m.focus < 0 {
+		m.focus = m.resume
+		return
+	}
+	n := m.sections[m.active].Panes()
+	m.focus = ((m.focus+d)%n + n) % n
 }
 
 // menuKey handles a key while the menu has the focus: the list's cursor keys
@@ -514,7 +522,7 @@ func (m *Root) cycle(d int) {
 func (m Root) menuKey(msg tea.KeyPressMsg) (Root, tea.Cmd) {
 	switch msg.String() {
 	case "l", "right", "enter":
-		m.focus = 0
+		m.focus = m.resume
 		return m, nil
 	}
 	var cmd tea.Cmd
@@ -635,9 +643,9 @@ func (m Root) sidebar(w, h int) string {
 
 // navKeys are the keys that move around, whatever the section.
 var navKeys = []bkey.Binding{
-	binding("tab", "tab/shift+tab", "next/previous pane"),
-	binding("h", "h/l ←/→", "menu/main area"),
-	binding("j", "j/k ↓/↑", "move"),
+	binding("h", "h/l ←/→", "menu/section"),
+	binding("tab", "tab/shift+tab", "next/previous pane of the section"),
+	binding("j", "j/k ↓/↑", "move in the focused pane"),
 	binding("1", "1-9", "open a section"),
 	binding("/", "/", "filter a list"),
 }
@@ -678,8 +686,11 @@ func (m Root) helpLine() string {
 		keys = []bkey.Binding{binding("j", "↑↓/jk", "section"), binding("l", "→/l", "open")}
 	} else {
 		keys = append(keys, cur.Keys()...)
+		if cur.Panes() > 1 {
+			keys = append(keys, binding("tab", "tab", "pane"))
+		}
+		keys = append(keys, binding("h", "←/h", "menu"))
 	}
-	keys = append(keys, binding("tab", "tab", "pane"))
 	return m.help.ShortHelpView(append(keys, m.globalKeys()...))
 }
 

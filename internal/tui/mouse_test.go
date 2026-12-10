@@ -77,9 +77,9 @@ func TestClickingARowSelectsItAndClickingItAgainActivatesIt(t *testing.T) {
 	f := skillsFake(t)
 	m := newRoot(t, f)
 	open(t, m, "skills")
-	send(t, m, "tab", "tab", "tab") // park the focus away from the list
-	m.View()                        // the program draws before every event
-	row2 := 3                       // border, header, alpha, beta
+	send(t, m, "h") // park the focus away from the list
+	m.View()        // the program draws before every event
+	row2 := 3       // border, header, alpha, beta
 	drive(t, m, click(mainX(m), row2))
 	sec := m.sections[m.active].(*skillsSection)
 	if m.focus != 0 || sec.list.pick.Cursor() != 1 {

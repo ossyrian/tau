@@ -12,36 +12,60 @@ func bigSkills(t *testing.T, f *fixture) {
 	f.addSkill("beta", "beta body\n")
 }
 
-func TestTabCyclesTheMenuAndEveryPaneOfTheSection(t *testing.T) {
+func TestTabMovesThroughTheSectionsPanesAndNeverToTheMenu(t *testing.T) {
 	f := newFixture(t)
 	bigSkills(t, f)
 	m := newRoot(t, f)
 	open(t, m, "skills") // focus is on the first pane
-	want := []int{1, -1, 0, 1}
-	for i, w := range want {
+	for i, w := range []int{1, 0, 1, 0} {
 		send(t, m, "tab")
 		if m.focus != w {
 			t.Errorf("tab %d: focus %d want %d", i+1, m.focus, w)
 		}
 	}
-	send(t, m, "shift+tab")
-	if m.focus != 0 {
-		t.Errorf("shift+tab: focus %d want 0", m.focus)
+	for i, w := range []int{1, 0} {
+		send(t, m, "shift+tab")
+		if m.focus != w {
+			t.Errorf("shift+tab %d: focus %d want %d", i+1, m.focus, w)
+		}
 	}
 }
 
-func TestTabSkipsTheDetailPaneOfASingleSectionAndOfAnEmptyOne(t *testing.T) {
+func TestTabStaysOnTheOnlyPaneOfASingleSectionAndOfAnEmptyOne(t *testing.T) {
 	m := newRoot(t, newFixture(t))
 	open(t, m, "env") // one pane
 	send(t, m, "tab")
-	if m.focus != -1 {
-		t.Errorf("env: tab went to %d, not the menu", m.focus)
+	if m.focus != 0 {
+		t.Errorf("env: tab went to %d", m.focus)
 	}
 	m = newRoot(t, newFixture(t))
 	open(t, m, "skills") // no rows, so only a message
+	send(t, m, "shift+tab")
+	if m.focus != 0 {
+		t.Errorf("empty skills: shift+tab went to %d", m.focus)
+	}
+}
+
+func TestTabInTheMenuEntersTheSection(t *testing.T) {
+	m := newRoot(t, newFixture(t))
 	send(t, m, "tab")
-	if m.focus != -1 {
-		t.Errorf("empty skills: tab went to %d, not the menu", m.focus)
+	if m.focus != 0 {
+		t.Errorf("tab in the menu: focus %d want 0", m.focus)
+	}
+}
+
+func TestLReturnsToThePaneHLeftUntilTheSectionChanges(t *testing.T) {
+	f := newFixture(t)
+	bigSkills(t, f)
+	m := newRoot(t, f)
+	open(t, m, "skills")
+	send(t, m, "tab", "h", "l")
+	if m.focus != 1 {
+		t.Errorf("h, l from the detail: focus %d want 1", m.focus)
+	}
+	send(t, m, "h", "k", "j", "l") // another section, then back
+	if m.focus != 0 {
+		t.Errorf("l after the section changed: focus %d want 0", m.focus)
 	}
 }
 
@@ -120,8 +144,8 @@ func TestMovingTheFocusRedrawsTheBorders(t *testing.T) {
 	m := newRoot(t, f)
 	open(t, m, "skills")
 	seen := map[string]bool{m.View().Content: true}
-	for i := 0; i < 2; i++ { // detail, then menu
-		send(t, m, "tab")
+	for _, k := range []string{"tab", "h"} { // detail, then menu
+		send(t, m, k)
 		seen[m.View().Content] = true
 	}
 	if len(seen) != 3 {

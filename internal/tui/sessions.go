@@ -19,10 +19,10 @@ import (
 // previewLines is how many lines of each session's screen to fetch.
 const previewLines = 40
 
-// The keys that start and end insert mode. Ctrl+I is Tab to a terminal
-// that does not report modifiers apart (see tea.KeyboardEnhancements).
+// The keys that start and end insert mode, as in vi. Insert mode sends esc to
+// the session, so ctrl+n leaves it.
 const (
-	enterInsertKey = "ctrl+i"
+	enterInsertKey = "i"
 	leaveInsertKey = "ctrl+n"
 )
 
@@ -107,7 +107,7 @@ func (s *sessions) Keys() []bkey.Binding {
 		return keys
 	}
 	if s.master.detailFocused() {
-		return append([]bkey.Binding{binding("ctrl+i", "ctrl+i", "insert mode")}, keys...)
+		return append([]bkey.Binding{binding(enterInsertKey, enterInsertKey, "insert mode")}, keys...)
 	}
 	return append([]bkey.Binding{binding("enter", "enter", "attach"), binding("n", "n", "new"), binding("d", "d", "kill")}, keys...)
 }
