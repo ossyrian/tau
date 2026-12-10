@@ -141,12 +141,24 @@ func (s *Store) Migrate(effortName string) (Migrated, error) {
 	if err := os.WriteFile(tmp, out.Bytes(), 0o644); err != nil {
 		return Migrated{}, err
 	}
-	// An agent may have appended while this ran; its event would be lost.
-	if st, err := os.Stat(e.Path); err != nil || st.Size() != int64(len(data)) {
+	if err := unchanged(e, len(data)); err != nil {
 		os.Remove(tmp)
-		return Migrated{}, errors.Join(err, fmt.Errorf("%s grew while it was migrated; run it again", e.File))
+		return Migrated{}, err
 	}
 	return m, os.Rename(tmp, e.Path)
+}
+
+// unchanged refuses a log that an agent appended to after Migrate read its
+// size bytes: renaming over it would lose the event.
+func unchanged(e Effort, size int) error {
+	st, err := os.Stat(e.Path)
+	if err != nil {
+		return err
+	}
+	if st.Size() != int64(size) {
+		return fmt.Errorf("%s grew while it was migrated; run it again", e.File)
+	}
+	return nil
 }
 
 func fromLegacy(old legacy, ids map[int]string) (Event, error) {
