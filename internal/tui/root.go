@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/help"
@@ -12,6 +13,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/ossyrian/tau/internal/build"
 	"github.com/ossyrian/tau/internal/relay"
 	"github.com/ossyrian/tau/internal/tau"
@@ -36,7 +38,7 @@ var (
 )
 
 // How long a notice stays on the bottom line.
-const (
+var (
 	noticeTTL = 5 * time.Second
 	errorTTL  = 10 * time.Second
 )
@@ -45,7 +47,8 @@ const (
 // double click and is ignored, so it does not act on what the first one opened.
 const repeatClick = 400 * time.Millisecond
 
-// statusHeight is the status pane: three lines inside a border.
+// statusHeight is the sidebar's top: the brand, three status rows and a gap.
+// The menu's heading comes next, then its items.
 const statusHeight = 5
 
 // bell rings the terminal: with the window in the background, the user may be
@@ -262,8 +265,7 @@ func (m *Root) prefetch() tea.Cmd {
 
 func (m *Root) resize() {
 	left, _, rows := m.layout()
-	iw, _ := inner(left, rows)
-	m.nav.SetSize(iw, max(rows-statusHeight-2, 1))
+	m.nav.SetSize(max(left-1, 1), max(rows-statusHeight-1, 1))
 	m.help.SetWidth(m.w - 1)
 }
 
@@ -555,27 +557,37 @@ func shifted(msg tea.MouseMsg, dx, dy int) tea.MouseMsg {
 	return tea.MouseMotionMsg(mm)
 }
 
-// statusBody is the status pane's three lines.
-func (m Root) statusBody() string {
-	var state string
+// statusRow is a row in crush's resource style: a dot coloured by state, then
+// the text.
+func statusRow(dot lipgloss.Style, glyph, text string) string {
+	return " " + dot.Render(glyph) + " " + text
+}
+
+// sidebar is the left column: the brand, how the container stands, and the
+// menu under its heading. It is exactly w×h cells.
+func (m Root) sidebar(w, h int) string {
+	brand := " " + theme.Accent.Bold(true).Render("τ tau") + " "
+	brand += theme.Accent.Faint(true).Render(strings.Repeat("╱", max(w-ansi.StringWidth(brand)-1, 0)))
+	container := statusRow(theme.Dim, "○", theme.Dim.Render("not running"))
 	switch {
 	case m.status.Container.Running:
-		state = theme.OK.Render("● running")
+		container = statusRow(theme.OK, "●", "running")
 	case m.status.Container.Exists:
-		state = theme.Warn.Render("○ stopped")
-	default:
-		state = theme.Dim.Render("○ not running")
+		container = statusRow(theme.Warn, "○", "stopped")
 	}
-	image := theme.Dim.Render("image unknown")
+	image := statusRow(theme.Dim, "○", theme.Dim.Render("image unknown"))
 	switch m.status.Image {
 	case build.ImageCurrent:
-		image = "image current"
+		image = statusRow(theme.OK, "●", "image current")
 	case build.ImageStale:
-		image = theme.Warn.Render("image stale")
+		image = statusRow(theme.Warn, "●", "image stale")
 	case build.ImageMissing:
-		image = theme.Warn.Render("image missing")
+		image = statusRow(theme.Warn, "●", "image missing")
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, state, image, theme.Dim.Render("profile ")+m.prof.Name)
+	profile := statusRow(theme.Dim, "◇", m.prof.Name)
+	top := lipgloss.JoinVertical(lipgloss.Left, brand, container, image, profile, "")
+	menu := heading("sections", "", w, m.focus < 0) + "\n" + m.nav.View()
+	return lipgloss.NewStyle().Width(w).Height(h).MaxWidth(w).MaxHeight(h).Render(top + "\n" + menu)
 }
 
 // navKeys are the keys that move around, whatever the section.
@@ -587,13 +599,13 @@ var navKeys = []bkey.Binding{
 	binding("/", "/", "filter a list"),
 }
 
-// globalKeys work everywhere a text input does not have the keyboard.
+// globalKeys work everywhere a text input does not have the keyboard. The
+// short help line words them in as few characters as it can.
 func (m Root) globalKeys() []bkey.Binding {
-	more := binding("?", "?", "more keys")
 	if m.showAll {
-		more = binding("?", "?", "fewer keys")
+		return []bkey.Binding{binding("w", "w", "next waiting session"), binding("?", "?", "fewer keys"), binding("q", "q", "quit")}
 	}
-	return []bkey.Binding{binding("w", "w", "next waiting session"), more, binding("q", "q", "quit")}
+	return []bkey.Binding{binding("w", "w", "waiting"), binding("?", "?", "more"), binding("q", "q", "quit")}
 }
 
 func (m Root) helpLine() string {
@@ -601,9 +613,9 @@ func (m Root) helpLine() string {
 	case m.busy != "":
 		return m.spin.View() + " " + m.busy
 	case m.notice != "" && m.noticeErr:
-		return theme.Err.Render(m.notice)
+		return theme.Err.Bold(true).Render("×") + " " + theme.Err.Render(m.notice)
 	case m.notice != "":
-		return theme.OK.Render(m.notice)
+		return theme.OK.Bold(true).Render("✓") + " " + m.notice
 	}
 	cur := m.sections[m.active]
 	if isTyping(cur) || cur.Capturing() {
@@ -646,7 +658,7 @@ func (m Root) helpHeight() int {
 // helpView is the help cut to the terminal: JoinVertical would otherwise
 // widen every line to match a longer one.
 func (m Root) helpView() string {
-	return lipgloss.NewStyle().MaxWidth(m.w).MaxHeight(m.helpHeight()).Render(m.helpLine())
+	return lipgloss.NewStyle().PaddingLeft(1).MaxWidth(m.w).MaxHeight(m.helpHeight()).Render(m.helpLine())
 }
 
 // title is the window title: it says how many sessions wait for the user, so
@@ -658,12 +670,20 @@ func (m Root) title() string {
 	return "tau"
 }
 
-// dialog draws a confirmation in a box over the middle of the screen.
+// dialog draws a confirmation in a box over the middle of the screen: a
+// title with a ╱ rule, the question, then its keys. A question about losing
+// something draws in red.
 func (m Root) dialog(screen string) string {
 	width := min(60, m.w-4)
-	body := lipgloss.NewStyle().Width(width-6).Render(theme.Warn.Render(m.prompt.prompt)) + "\n\n" +
-		theme.Key.Render("y") + theme.Dim.Render(" yes · any other key cancels")
-	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Accent.GetForeground()).
+	edge := theme.Accent
+	if m.prompt.danger {
+		edge = theme.Err
+	}
+	inner := width - 6
+	title := edge.Bold(true).Render("Confirm") + " " + edge.Faint(true).Render(strings.Repeat("╱", max(inner-8, 0)))
+	body := title + "\n\n" + lipgloss.NewStyle().Width(inner).Render(m.prompt.prompt) + "\n\n" +
+		"y" + theme.Dim.Render(" yes") + theme.Border.Render(" · ") + theme.Dim.Render("any other key cancels")
+	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(edge.GetForeground()).
 		Padding(1, 2).Width(width).Render(body)
 	x, y := (m.w-lipgloss.Width(box))/2, (m.h-lipgloss.Height(box))/2
 	return lipgloss.NewCompositor(lipgloss.NewLayer(screen),
@@ -676,10 +696,7 @@ func (m Root) View() tea.View {
 		v = tea.NewView(tooSmallView(m.w, m.h))
 	} else {
 		left, right, rows := m.layout()
-		sidebar := column(
-			pane("status", left, statusHeight, false, m.statusBody()),
-			pane("tau", left, rows-statusHeight, m.focus < 0, m.nav.View()),
-		)
+		sidebar := m.sidebar(left, rows)
 		main := m.sections[m.active].View(right, rows)
 		screen := column(row(sidebar, main), m.helpView())
 		if m.prompt != nil {

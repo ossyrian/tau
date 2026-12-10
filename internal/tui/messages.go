@@ -45,6 +45,8 @@ type (
 	confirmMsg struct {
 		prompt string
 		run    func() tea.Cmd
+		// danger says something is lost on yes: the dialog draws in red.
+		danger bool
 	}
 	// execMsg asks the root to hand the terminal to cmd until it exits. With a
 	// clip, Ctrl+V on the terminal first copies the host clipboard image.
@@ -63,8 +65,14 @@ func run(label string, fn func() (string, error)) tea.Cmd {
 	return func() tea.Msg { return runMsg{label, fn} }
 }
 
+// confirm asks before something is lost: sessions, files or settings.
 func confirm(prompt string, then func() tea.Cmd) tea.Cmd {
-	return func() tea.Msg { return confirmMsg{prompt, then} }
+	return func() tea.Msg { return confirmMsg{prompt, then, true} }
+}
+
+// ask asks before something slow that loses nothing.
+func ask(prompt string, then func() tea.Cmd) tea.Cmd {
+	return func() tea.Msg { return confirmMsg{prompt, then, false} }
 }
 
 // outcomeNotice words a lifecycle result for the notice line.

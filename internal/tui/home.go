@@ -2,12 +2,14 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	bkey "charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/table"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/ossyrian/tau/internal/build"
 	"github.com/ossyrian/tau/internal/session"
 	"github.com/ossyrian/tau/internal/tau"
@@ -80,81 +82,100 @@ func short(d time.Duration) string {
 	return uptime(d)
 }
 
-// sessionFacts are a row per session, by what it does: waiting, working, idle.
-func (h *home) sessionFacts() [][3]string {
-	now := h.now()
-	var rows [][3]string
-	for _, want := range []activity{waiting, working, idle} {
-		for _, in := range h.infos {
-			key := tau.SessionKey(in)
-			if h.sup.state(key) != want {
-				continue
-			}
-			state := "idle"
-			switch want {
-			case waiting:
-				state = "waiting for you, " + short(now.Sub(h.sup.since(key))) + " (w answers)"
-			case working:
-				state = "working"
-			}
-			rows = append(rows, [3]string{in.Profile, "session " + in.Name, state})
-		}
-	}
-	return rows
+// fact is one row of home: a glyph coloured by how it stands, a name and a
+// description.
+type fact struct {
+	dot        lipgloss.Style
+	glyph      string
+	name, desc string
 }
 
-// facts are the rows of the pane: what, then how it stands.
-func (h *home) facts() [][2]string {
+// group is a heading with its facts under it.
+type group struct {
+	title string
+	facts []fact
+}
+
+// sessionGroups sort the sessions by what they do: those waiting for the
+// user first, then those working, then the rest. An empty group is left out.
+func (h *home) sessionGroups() []group {
+	now := h.now()
+	groups := []group{{title: "needs you"}, {title: "working"}, {title: "sessions"}}
+	for _, in := range h.infos {
+		key := tau.SessionKey(in)
+		name := in.Name
+		if in.Profile != h.prof.Name {
+			name = key
+		}
+		switch h.sup.state(key) {
+		case waiting:
+			groups[0].facts = append(groups[0].facts, fact{theme.Warn, "◆", name, "waiting for you, " + short(now.Sub(h.sup.since(key))) + " · w answers"})
+		case working:
+			groups[1].facts = append(groups[1].facts, fact{theme.OK, "●", name, "working · " + in.Kind})
+		default:
+			groups[2].facts = append(groups[2].facts, fact{theme.Dim, "○", name, "idle · " + in.Kind})
+		}
+	}
+	return slices.DeleteFunc(groups, func(g group) bool { return len(g.facts) == 0 })
+}
+
+// containerGroup is how the container, its image and its config stand.
+func (h *home) containerGroup() group {
 	s := h.status
-	container := "not running"
+	container := fact{theme.Dim, "○", "container", "not running · s starts it"}
 	switch {
 	case s.Container.Running:
-		container = "running"
+		container = fact{theme.OK, "●", "container", "running"}
 		if !s.Container.Started.IsZero() {
-			container += ", up " + uptime(time.Since(s.Container.Started))
+			container.desc += " · up " + uptime(time.Since(s.Container.Started))
 		}
 	case s.Container.Exists:
-		container = "stopped"
+		container = fact{theme.Warn, "○", "container", "stopped · s starts it"}
 	}
-	drift := len(s.Drift.RuntimeOnly) + len(s.Drift.Changed)
-	rows := [][2]string{
-		{"container", container},
-		{"image", s.Image.String()},
-		{"packages", pendingText(drift, "need a decision")},
-		{"skills", pendingText(s.SkillsPending, "pending restart")},
-	}
+	image := fact{theme.OK, "✓", "image", s.Image.String()}
 	if s.Image == build.ImageStale || s.Image == build.ImageMissing {
-		rows[1][1] += ", build it in packages"
+		image = fact{theme.Warn, "●", "image", s.Image.String() + " · build it in packages"}
+	}
+	facts := []fact{
+		container, image,
+		pending("packages", len(s.Drift.RuntimeOnly)+len(s.Drift.Changed), "need a decision"),
+		pending("skills", s.SkillsPending, "pending restart"),
 	}
 	for _, p := range s.Problems {
-		rows = append(rows, [2]string{"problem", strings.TrimSpace(p)})
+		facts = append(facts, fact{theme.Err, "×", "problem", strings.TrimSpace(p)})
 	}
-	return rows
+	return group{title: "container", facts: facts}
 }
 
-func pendingText(n int, what string) string {
+func pending(name string, n int, what string) fact {
 	if n == 0 {
-		return "in sync"
+		return fact{theme.OK, "✓", name, "in sync"}
 	}
-	return fmt.Sprintf("%d %s", n, what)
+	return fact{theme.Warn, "●", name, fmt.Sprintf("%d %s", n, what)}
+}
+
+// nameWidth is the column the names take, so the descriptions line up.
+const nameWidth = 16
+
+// row draws a fact in w cells: the glyph, the name, then the description, cut
+// with … rather than wrapped.
+func (f fact) row(w int) string {
+	name := ansi.Truncate(f.name, nameWidth, "…")
+	name += strings.Repeat(" ", nameWidth-ansi.StringWidth(name))
+	return f.dot.Render(f.glyph) + " " + name + " " + theme.Dim.Render(ansi.Truncate(f.desc, max(w-nameWidth-3, 1), "…"))
 }
 
 func (h *home) View(w, ht int) string {
-	iw, ih := inner(w, ht)
-	facts := h.facts()
-	var rows []table.Row
-	for _, f := range h.sessionFacts() {
-		rows = append(rows, table.Row{f[0], f[1], f[2]})
+	iw, _ := inner(w, ht)
+	var lines []string
+	for _, g := range append(h.sessionGroups(), h.containerGroup()) {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, theme.Dim.Render(g.title))
+		for _, f := range g.facts {
+			lines = append(lines, f.row(iw))
+		}
 	}
-	for _, f := range facts {
-		rows = append(rows, table.Row{h.prof.Name, f[0], f[1]})
-	}
-	t := table.New(
-		table.WithColumns([]table.Column{
-			{Title: "PROFILE", Width: 10}, {Title: "WHAT", Width: 20}, {Title: "STATE", Width: max(iw-30-2*3, 8)},
-		}),
-		table.WithRows(rows), table.WithWidth(iw), table.WithHeight(ih),
-		table.WithStyles(table.Styles{Header: theme.Dim.Padding(0, 1), Cell: theme.Dim.Padding(0, 1).UnsetFaint(), Selected: theme.Selected}),
-	)
-	return pane("home", w, ht, h.on(0), t.View())
+	return pane("home", w, ht, h.on(0), strings.Join(lines, "\n"))
 }

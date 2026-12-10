@@ -146,6 +146,14 @@ func programPath(d config.Proxy) string {
 	return path.Join(proxy.PackagePrefix(d.Package), d.Binary)
 }
 
+// onOff marks whether a proxy is active: ● yes, ○ no.
+func onOff(b bool) string {
+	if b {
+		return "● yes"
+	}
+	return "○ no"
+}
+
 func yesNo(b bool) string {
 	if b {
 		return "yes"
@@ -165,7 +173,7 @@ func (p *proxiesSection) setData(m proxiesLoadedMsg) {
 		d := p.proxies.Defs[n]
 		rows = append(rows, pickerRow{
 			Key:    n,
-			Cells:  []string{p.profile, n, d.AgentCommand, yesNo(on[n]), yesNo(d.InAgentDirectory()), programPath(d)},
+			Cells:  []string{p.profile, n, d.AgentCommand, onOff(on[n]), yesNo(d.InAgentDirectory()), programPath(d)},
 			Search: n + " " + d.AgentCommand, // by name and by the command the agent types
 		})
 	}

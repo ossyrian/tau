@@ -82,8 +82,9 @@ func TestAStoppedAgentShowsOnHomeInTheTitleAndOnTheMenu(t *testing.T) {
 		t.Errorf("title %q", v.WindowTitle)
 	}
 	out := screen(m)
-	if !strings.Contains(out, "session main") || !strings.Contains(out, "waiting for you") {
-		t.Errorf("home does not say main waits:\n%s", out)
+	needs, row, container := strings.Index(out, "needs you"), strings.Index(out, "◆ main"), strings.Index(out, "container  ")
+	if needs < 0 || row < needs || container < row || !strings.Contains(out, "waiting for you") {
+		t.Errorf("home does not lead with main waiting:\n%s", out)
 	}
 	if !strings.Contains(out, "sessions  1") {
 		t.Errorf("the menu has no badge on sessions:\n%s", out)

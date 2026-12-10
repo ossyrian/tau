@@ -60,7 +60,9 @@ Run `tau -h` for the other commands:
 ## The terminal UI
 
 `tau -i` shows the menu on the left and the chosen section on the right. A section
-with a list has two panes. The list is above, and the details are below.
+with a list has two panes. The list is above, and the details are below. Each pane
+starts with a heading line; the focused pane's heading is in the accent colour. The
+top of the left column shows the container, the image and the profile.
 
 | Keys | Does |
 |---|---|

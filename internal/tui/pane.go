@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 
 	bkey "charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
@@ -9,26 +10,64 @@ import (
 	"github.com/ossyrian/tau/internal/theme"
 )
 
-// pane draws body inside a rounded border of exactly w×h cells, with title set
-// into the top edge as lazygit does. The title is a second lipgloss layer laid
-// over the box, so the border is never rebuilt by hand. An active pane has a
-// coloured border; the others follow the terminal's dim border colour.
+// pane draws a region of exactly w×h cells in crush's borderless style: a
+// heading rule on the first line, then body with a margin of one cell either
+// side. Focus shows in the heading, which takes the accent colour.
 func pane(title string, w, h int, active bool, body string) string {
-	edge := theme.Border
+	return paneWithBar(title, "", w, h, active, body, "")
+}
+
+// paneWithBar is pane with info at the right end of the heading and a
+// scrollbar, one character per body line, in the right margin.
+func paneWithBar(title, info string, w, h int, active bool, body, bar string) string {
+	iw, ih := inner(w, h)
+	text := lipgloss.NewStyle().Width(iw).Height(ih).MaxWidth(iw).MaxHeight(ih).Render(body)
+	right := strings.Repeat(" \n", ih-1) + " "
+	if bar != "" {
+		right = bar
+	}
+	block := lipgloss.JoinHorizontal(lipgloss.Top, strings.Repeat(" \n", ih-1)+" ", text, right)
+	return lipgloss.NewStyle().MaxWidth(w).MaxHeight(h).Render(heading(title, info, w, active) + "\n" + block)
+}
+
+// heading is a rule exactly w cells wide: " title ──── info ". The title of
+// the focused region is bold in the accent colour; the rest are faint.
+func heading(title, info string, w int, active bool) string {
+	title = ansi.Truncate(title, max(w-4, 1), "…")
+	style, line := theme.Dim, theme.Border
 	if active {
-		edge = theme.Accent
+		style, line = theme.Accent.Bold(true), theme.Accent
 	}
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(edge.GetForeground()).
-		Width(w).Height(h).MaxWidth(w).MaxHeight(h).
-		Render(body)
-	if title == "" || w < 8 {
-		return box
+	if info != "" {
+		info = " " + info
 	}
-	label := " " + ansi.Truncate(title, w-6, "…") + " "
-	over := lipgloss.NewLayer(label).X(2).Z(1)
-	return lipgloss.NewCompositor(lipgloss.NewLayer(box).AddLayers(over)).Render()
+	fill := w - 1 - ansi.StringWidth(title) - 1 - ansi.StringWidth(info) - 1
+	if fill < 1 {
+		return ansi.Truncate(" "+style.Render(title), w, "") + strings.Repeat(" ", max(w-1-ansi.StringWidth(title), 0))
+	}
+	return " " + style.Render(title) + " " + line.Render(strings.Repeat("─", fill)) + theme.Dim.Render(info) + " "
+}
+
+// scrollbar is a column of height characters: a thick thumb where the visible
+// part of the content sits, on a thin track. It is "" when everything fits.
+func scrollbar(height, total, visible, offset int) string {
+	if height <= 0 || total <= visible {
+		return ""
+	}
+	thumb := max(1, height*visible/total)
+	var pos int
+	if track, maxOff := height-thumb, total-visible; track > 0 && maxOff > 0 {
+		pos = min(track, offset*track/maxOff)
+	}
+	lines := make([]string, height)
+	for i := range lines {
+		if i >= pos && i < pos+thumb {
+			lines[i] = theme.Accent.Render("┃")
+		} else {
+			lines[i] = theme.Border.Render("│")
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // focus says which of a section's panes has the keyboard: 0 the first (the
@@ -42,8 +81,9 @@ func (f *focus) Focus(pane int) { *f = focus(pane) }
 // on reports whether pane has the keyboard.
 func (f focus) on(pane int) bool { return int(f) == pane }
 
-// inner is the room inside a pane of w×h cells.
-func inner(w, h int) (int, int) { return max(w-2, 1), max(h-2, 1) }
+// inner is the room for the body of a pane of w×h cells: the heading takes a
+// line, the margins a column either side.
+func inner(w, h int) (int, int) { return max(w-2, 1), max(h-1, 1) }
 
 // Sizes of the screen's regions. Everything is derived from the terminal size,
 // so the panes grow and shrink with it.

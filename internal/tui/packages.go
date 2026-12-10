@@ -13,9 +13,9 @@ import (
 
 // Package states shown in the STATE column.
 const (
-	pkgOK      = "ok"
-	pkgChanged = "changed"
-	pkgAdded   = "added at runtime"
+	pkgOK      = "✓ ok"
+	pkgChanged = "● changed"
+	pkgAdded   = "+ added at runtime"
 )
 
 type packagesLoadedMsg struct {
@@ -177,7 +177,7 @@ func (p *packages) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "b":
 		return p.startBuild(false)
 	case "B":
-		return confirm("Rebuild the image from scratch without the cache? This is slow.", func() tea.Cmd {
+		return ask("Rebuild the image from scratch without the cache? This is slow.", func() tea.Cmd {
 			return p.startBuild(true)
 		})
 	case "o":

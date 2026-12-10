@@ -64,7 +64,7 @@ func TestSplitHeightAddsUpAndKeepsBothPanesUsable(t *testing.T) {
 func TestTooSmallTerminalShowsAMessageAndNoPanes(t *testing.T) {
 	m := newRoot(t, newFixture(t))
 	resize(t, m, 40, 8)
-	if strings.Contains(m.View().Content, "╭") {
+	if out := screen(m); strings.Contains(out, "─") || strings.Contains(out, "sections") {
 		t.Error("panes drawn in a terminal that is too small")
 	}
 }

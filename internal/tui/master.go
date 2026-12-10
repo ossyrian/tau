@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"fmt"
+	"strconv"
+
 	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/ossyrian/tau/internal/theme"
@@ -167,6 +170,14 @@ func (m *master) Update(msg tea.Msg) tea.Cmd {
 	return m.pick.Update(msg)
 }
 
+// count is the heading's row count: "12", or "3 of 12" while a filter hides some.
+func (m *master) count() string {
+	if m.pick.Len() == m.pick.Total() {
+		return strconv.Itoa(m.pick.Total())
+	}
+	return fmt.Sprintf("%d of %d", m.pick.Len(), m.pick.Total())
+}
+
 // View draws the panes in w×h cells. body is the detail text for the selected
 // row; section code passes it already highlighted.
 func (m *master) View(w, h int, listTitle, detTitle, body string) string {
@@ -174,7 +185,7 @@ func (m *master) View(w, h int, listTitle, detTitle, body string) string {
 	if m.det == nil {
 		iw, ih := inner(w, h)
 		m.pick.SetSize(iw, ih)
-		return pane(listTitle, w, h, m.on(0), m.pick.View())
+		return paneWithBar(listTitle, m.count(), w, h, m.on(0), m.pick.View(), "")
 	}
 	top, bottom := m.split(h)
 	iw, ih := inner(w, top)
@@ -182,11 +193,8 @@ func (m *master) View(w, h int, listTitle, detTitle, body string) string {
 	dw, dh := inner(w, bottom)
 	m.det.SetSize(dw, dh)
 	m.det.Set(body)
-	if s := m.det.Scroll(); s != "" {
-		detTitle += "  " + s
-	}
 	return column(
-		pane(listTitle, w, top, m.on(0), m.pick.View()),
-		pane(detTitle, w, bottom, m.on(1), m.det.View()),
+		paneWithBar(listTitle, m.count(), w, top, m.on(0), m.pick.View(), ""),
+		paneWithBar(detTitle, "", w, bottom, m.on(1), m.det.View(), m.det.Bar()),
 	)
 }

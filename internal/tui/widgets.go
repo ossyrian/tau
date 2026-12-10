@@ -18,10 +18,12 @@ var noColor color.Color // nil: leave the terminal's own colour alone
 
 func newHelp(width int) help.Model {
 	h := help.New()
+	plain := lipgloss.NewStyle()
 	h.Styles = help.Styles{
-		Ellipsis: theme.Dim, ShortKey: theme.Key, ShortDesc: theme.Dim, ShortSeparator: theme.Dim,
-		FullKey: theme.Key, FullDesc: theme.Dim, FullSeparator: theme.Dim,
+		Ellipsis: theme.Dim, ShortKey: plain, ShortDesc: theme.Dim, ShortSeparator: theme.Border,
+		FullKey: plain, FullDesc: theme.Dim, FullSeparator: theme.Border,
 	}
+	h.ShortSeparator = " · "
 	h.SetWidth(width)
 	return h
 }

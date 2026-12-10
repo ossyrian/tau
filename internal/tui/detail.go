@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"strconv"
-
 	bkey "charm.land/bubbles/v2/key"
 
 	"charm.land/bubbles/v2/viewport"
@@ -79,10 +77,7 @@ func (d *detail) Update(msg tea.Msg) tea.Cmd {
 // View draws the visible part.
 func (d *detail) View() string { return d.vp.View() }
 
-// Scroll reads "42%" for the pane's title, or "" when everything fits.
-func (d *detail) Scroll() string {
-	if d.vp.TotalLineCount() <= d.vp.Height() {
-		return ""
-	}
-	return strconv.Itoa(int(d.vp.ScrollPercent()*100)) + "%"
+// Bar is the scrollbar for the pane's right margin, or "" when everything fits.
+func (d *detail) Bar() string {
+	return scrollbar(d.vp.Height(), d.vp.TotalLineCount(), d.vp.Height(), d.vp.YOffset())
 }

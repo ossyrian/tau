@@ -10,7 +10,6 @@ import (
 	bkey "charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"github.com/ossyrian/tau/internal/render"
 	"github.com/ossyrian/tau/internal/session"
 	"github.com/ossyrian/tau/internal/tau"
 )
@@ -151,7 +150,7 @@ func stateText(sup *supervisor, key string, now time.Time) string {
 	case waiting:
 		return "◆ waiting " + short(now.Sub(sup.since(key)))
 	}
-	return "idle"
+	return "○ idle"
 }
 
 func (s *sessions) selected() (session.Info, bool) {
@@ -180,7 +179,7 @@ func (s *sessions) refill() {
 	for i, in := range s.infos {
 		rows[i] = pickerRow{
 			Key:    tau.SessionKey(in),
-			Cells:  []string{in.Profile, in.Name, in.Kind, stateText(s.sup, tau.SessionKey(in), now), render.Ago(now, in.Created), render.Ago(now, in.Active)},
+			Cells:  []string{in.Profile, in.Name, in.Kind, stateText(s.sup, tau.SessionKey(in), now), short(now.Sub(in.Created)) + " ago", short(now.Sub(in.Active)) + " ago"},
 			Search: in.Profile + " " + in.Name, // by name and by profile
 		}
 	}

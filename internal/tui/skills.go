@@ -116,6 +116,13 @@ func (s *skillsSection) Enter() tea.Cmd {
 	}
 }
 
+// skillGlyph marks a skill's state as the rest of the interface does: ● on,
+// ○ off, ◐ waiting for a restart, × wrong.
+var skillGlyph = map[skills.State]string{
+	skills.Inactive: "○", skills.Synced: "●", skills.Configured: "●",
+	skills.Pending: "◐", skills.Stale: "◐", skills.Missing: "×",
+}
+
 func (s *skillsSection) selectedSkill() (skills.Skill, bool) {
 	r, ok := s.list.pick.Selected()
 	if !ok {
@@ -147,14 +154,14 @@ func (s *skillsSection) setData(m skillsLoadedMsg) {
 	s.list.Invalidate()
 	rows := make([]pickerRow, len(s.all))
 	for i, k := range s.all {
-		rows[i] = pickerRow{Key: k.Name, Cells: []string{s.profile, k.Name, string(k.State), k.Path}, Search: k.Name}
+		rows[i] = pickerRow{Key: k.Name, Cells: []string{s.profile, k.Name, skillGlyph[k.State] + " " + string(k.State), k.Path}, Search: k.Name}
 	}
 	s.list.pick.SetRows(rows)
 	prows := make([]pickerRow, len(s.paths))
 	for i, p := range s.paths {
-		state := "found"
+		state := "● found"
 		if !p.Found {
-			state = "missing"
+			state = "× missing"
 		}
 		prows[i] = pickerRow{Key: p.Path, Cells: []string{s.profile, p.Path, state, fmt.Sprint(p.Skills)}}
 	}

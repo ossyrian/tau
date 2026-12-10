@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -12,10 +13,17 @@ import (
 	"github.com/ossyrian/tau/internal/tau"
 )
 
+// TestMain makes the interface's own timers zero, so drive runs them at once
+// and skips them by type.
+func TestMain(m *testing.M) {
+	tickInterval, pollInterval, frameInterval = 0, 0, 0
+	blurredTickInterval, blurredPollInterval = 0, 0
+	noticeTTL, errorTTL = 0, 0
+	os.Exit(m.Run())
+}
+
 // drive feeds msgs to the model and runs every command it returns, feeding the
 // results back, until no command is left. Timers and spinner ticks are skipped.
-func init() { tickInterval, pollInterval = 0, 0 }
-
 func drive(t *testing.T, m *Root, msgs ...tea.Msg) {
 	t.Helper()
 	queue := slices.Clone(msgs)
@@ -55,14 +63,16 @@ func collect(cmd tea.Cmd) []tea.Msg {
 	return []tea.Msg{msg}
 }
 
-// runCmd runs cmd, giving up on one that blocks (a cursor blink or a timer).
+// runCmd runs cmd. The interface's own timers are zero in tests, so only a
+// bubbles timer (a spinner frame) takes long; the bound only stops a broken
+// command from hanging the test.
 func runCmd(cmd tea.Cmd) tea.Msg {
 	ch := make(chan tea.Msg, 1)
 	go func() { ch <- cmd() }()
 	select {
 	case m := <-ch:
 		return m
-	case <-time.After(50 * time.Millisecond):
+	case <-time.After(5 * time.Second):
 		return nil
 	}
 }
