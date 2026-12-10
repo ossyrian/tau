@@ -79,7 +79,7 @@ func (it item) kind() string {
 }
 
 // cursor is the index of the selected item.
-func (m Resolve) cursor() int { return m.m.pick.table.Cursor() }
+func (m Resolve) cursor() int { return m.m.pick.Cursor() }
 
 // Done reports whether all drift is resolved and config.runtime.yaml is gone.
 func (m Resolve) Done() bool { return m.settled }

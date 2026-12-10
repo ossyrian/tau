@@ -54,7 +54,7 @@ func (m *master) Prefetch() tea.Cmd {
 	if m.asked == nil {
 		m.asked, m.bodies = map[string]bool{}, map[string]string{}
 	}
-	cur := m.pick.table.Cursor()
+	cur := m.pick.Cursor()
 	var cmds []tea.Cmd
 	for _, i := range []int{cur, cur + 1, cur - 1} {
 		if i < 0 || i >= len(m.pick.shown) {

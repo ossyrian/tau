@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/ossyrian/tau/internal/theme"
 )
 
 func rowsOf(keys ...string) []pickerRow {
@@ -215,5 +216,56 @@ func TestWheelMovesThePickersCursor(t *testing.T) {
 	p.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	if selectedKey(p) != "b" {
 		t.Errorf("selected %q", selectedKey(p))
+	}
+}
+
+// selectedPrefix is the escape sequence that opens the selected row's style.
+var selectedPrefix = strings.SplitN(theme.Selected.Render("\x00"), "\x00", 2)[0]
+
+// selectedLine is the line of the picker's view that shows the selected row,
+// or -1 when that row is scrolled out of sight.
+func selectedLine(p *picker) int {
+	for i, l := range strings.Split(p.View(), "\n") {
+		if strings.HasPrefix(l, selectedPrefix) {
+			return i
+		}
+	}
+	return -1
+}
+
+// A reload replaces the rows; the selected row must stay in sight, and where
+// it was when its place in the list did not change.
+func TestTheSelectedRowStaysInSightAndInPlaceWhenTheRowsReload(t *testing.T) {
+	keys := make([]string, 40)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("row%02d", i)
+	}
+	for _, from := range []int{0, 3, 9, 15, 25, 39} {
+		for _, to := range []int{0, 2, 10, 20, 38, 39} {
+			p := newTestPicker(60, 10, keys...)
+			for range from {
+				p.Update(key("j"))
+			}
+			for range to - from {
+				p.Update(key("j"))
+			}
+			for range from - to {
+				p.Update(key("k"))
+			}
+			before := selectedLine(p)
+			p.SetRows(rowsOf(keys...))
+			if got := selectedLine(p); got != before {
+				t.Errorf("via %d to %d: the selected row moved from line %d to %d", from, to, before, got)
+			}
+			withRowAbove := append([]string{"new"}, keys...)
+			p.SetRows(rowsOf(withRowAbove...))
+			if selectedKey(p) != keys[to] || selectedLine(p) < 0 {
+				t.Errorf("via %d to %d: after a row was added, selected %q on line %d", from, to, selectedKey(p), selectedLine(p))
+			}
+			p.SetCursor(0)
+			if selectedLine(p) != 1 {
+				t.Errorf("via %d to %d: the first row is on line %d", from, to, selectedLine(p))
+			}
+		}
 	}
 }

@@ -82,8 +82,8 @@ func TestClickingARowSelectsItAndClickingItAgainActivatesIt(t *testing.T) {
 	row2 := 3                       // border, header, alpha, beta
 	drive(t, m, click(mainX(m), row2))
 	sec := m.sections[m.active].(*skillsSection)
-	if m.focus != 0 || sec.list.pick.table.Cursor() != 1 {
-		t.Fatalf("focus %d cursor %d", m.focus, sec.list.pick.table.Cursor())
+	if m.focus != 0 || sec.list.pick.Cursor() != 1 {
+		t.Fatalf("focus %d cursor %d", m.focus, sec.list.pick.Cursor())
 	}
 	if len(f.activeSkills()) != 0 {
 		t.Fatal("the first click already activated it")
@@ -106,7 +106,11 @@ func TestClickingTheDetailPaneFocusesItWithoutMovingTheCursor(t *testing.T) {
 	if m.focus != 1 {
 		t.Errorf("focus %d, want the detail pane", m.focus)
 	}
-	if c := m.sections[m.active].(*skillsSection).list.pick.table.Cursor(); c != 0 {
+	sec, ok := m.sections[m.active].(*skillsSection)
+	if !ok {
+		t.Fatalf("not the skills section: %T", m.sections[m.active])
+	}
+	if c := sec.list.pick.Cursor(); c != 0 {
 		t.Errorf("cursor moved to %d", c)
 	}
 }
@@ -128,7 +132,7 @@ func TestWheelScrollsThePaneUnderThePointerWhateverHasFocus(t *testing.T) {
 	}
 	m.View()
 	drive(t, m, wheel(mainX(m), 3, tea.MouseWheelDown))
-	if c := sec.list.pick.table.Cursor(); c != 1 {
+	if c := sec.list.pick.Cursor(); c != 1 {
 		t.Errorf("list cursor %d, want 1", c)
 	}
 }
@@ -187,8 +191,8 @@ func TestClickingTheSelectedVariableAgainEditsIt(t *testing.T) {
 	sec := m.sections[m.active].(*envSection)
 	m.View()
 	drive(t, m, click(mainX(m), 3)) // border, header, A, B → B
-	if sec.vars.step != varBrowse || sec.vars.pick.table.Cursor() != 1 {
-		t.Fatalf("first click: step %d cursor %d", sec.vars.step, sec.vars.pick.table.Cursor())
+	if sec.vars.step != varBrowse || sec.vars.pick.Cursor() != 1 {
+		t.Fatalf("first click: step %d cursor %d", sec.vars.step, sec.vars.pick.Cursor())
 	}
 	m.View()
 	drive(t, m, click(mainX(m), 3))

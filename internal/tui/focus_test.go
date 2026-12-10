@@ -95,8 +95,8 @@ func TestJKMoveTheCursorOrScrollTheDetailByFocus(t *testing.T) {
 	sec := m.sections[m.active].(*skillsSection)
 	m.View() // the viewport is sized and filled when drawn, as it is before every key in a real run
 	send(t, m, "j")
-	if sec.list.pick.table.Cursor() != 1 {
-		t.Fatalf("j did not move the cursor: %d", sec.list.pick.table.Cursor())
+	if sec.list.pick.Cursor() != 1 {
+		t.Fatalf("j did not move the cursor: %d", sec.list.pick.Cursor())
 	}
 	send(t, m, "k")
 	m.View()
@@ -104,7 +104,7 @@ func TestJKMoveTheCursorOrScrollTheDetailByFocus(t *testing.T) {
 	if y := sec.list.det.vp.YOffset(); y != 3 {
 		t.Errorf("detail offset %d want 3", y)
 	}
-	if c := sec.list.pick.table.Cursor(); c != 0 {
+	if c := sec.list.pick.Cursor(); c != 0 {
 		t.Errorf("scrolling moved the table cursor to %d", c)
 	}
 	m.View()

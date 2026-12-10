@@ -32,17 +32,20 @@ func (r pickerRow) searchText() string {
 }
 
 // picker is a table of rows with a fuzzy filter: the one list component every
-// section uses. The table, the cursor keys and the text input are bubbles'; the
-// picker only joins them and fits the columns to the width.
+// section uses. bubbles' table draws the rows in sight, and its text input
+// takes the filter. The picker owns the cursor and the scrolling.
 type picker struct {
 	cols   []string
 	table  table.Model
+	keys   table.KeyMap
 	filter textinput.Model
 	typing bool
 
 	all   []pickerRow
 	shown []pickerRow
 	w, h  int
+	// cursor indexes shown; top is the first shown row in sight.
+	cursor, top int
 }
 
 const (
@@ -60,34 +63,23 @@ func newPicker(cols ...string) *picker {
 	km.HalfPageUp = bkey.NewBinding(bkey.WithKeys("ctrl+u"))
 	km.HalfPageDown = bkey.NewBinding(bkey.WithKeys("ctrl+d"))
 
-	t := table.New(table.WithFocused(true), table.WithKeyMap(km), table.WithStyles(table.Styles{
+	t := table.New(table.WithFocused(true), table.WithStyles(table.Styles{
 		Header:   theme.Secondary.Padding(0, 1),
 		Cell:     lipgloss.NewStyle().Padding(0, 1),
 		Selected: theme.Selected,
 	}))
 	in := newInput("", 30)
 	in.Prompt = "/ "
-	p := &picker{cols: cols, table: t, filter: in}
+	p := &picker{cols: cols, table: t, keys: km, filter: in}
 	p.layout()
 	return p
 }
 
-// selectedPrefix is the escape sequence that opens the selected row's style.
-// bubbles/table does not say which row is drawn on which line, but the selected
-// row is the one line that starts with this, and the rest follow from it.
-var selectedPrefix = strings.SplitN(theme.Selected.Render("\x00"), "\x00", 2)[0]
-
 // rowAt returns the index into the shown rows of the row drawn y lines below
 // the top of the picker (line 0 is the header).
 func (p *picker) rowAt(y int) (int, bool) {
-	lines := strings.Split(p.table.View(), "\n")[1:]
-	sel := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, selectedPrefix) })
-	line := y - 1
-	if sel < 0 || line < 0 || line >= len(lines) {
-		return 0, false
-	}
-	i := p.table.Cursor() + line - sel
-	return i, i >= 0 && i < len(p.shown)
+	i := p.top + y - 1
+	return i, y >= 1 && y <= p.visible() && i < len(p.shown)
 }
 
 // Click moves the cursor to the row y lines below the top and reports whether
@@ -97,18 +89,52 @@ func (p *picker) Click(y int) (again, ok bool) {
 	if !ok {
 		return false, false
 	}
-	d := i - p.table.Cursor()
-	switch {
-	case d > 0:
-		p.table.MoveDown(d)
-	case d < 0:
-		p.table.MoveUp(-d)
-	}
-	return d == 0, true
+	again = i == p.cursor
+	p.SetCursor(i)
+	return again, true
 }
 
-// SetCursor puts the cursor on shown row i, or the nearest row.
-func (p *picker) SetCursor(i int) { p.table.SetCursor(i) }
+// Cursor is the index of the selected row among the shown rows.
+func (p *picker) Cursor() int { return p.cursor }
+
+// SetCursor puts the cursor on shown row i, or the nearest row, and scrolls
+// it into sight.
+func (p *picker) SetCursor(i int) {
+	p.cursor = max(min(i, len(p.shown)-1), 0)
+	p.scroll()
+}
+
+// move moves the cursor n rows, down for n > 0.
+func (p *picker) move(n int) { p.SetCursor(p.cursor + n) }
+
+// visible is how many rows the table has room for under its header, and
+// under them the filter line while a filter is in use.
+func (p *picker) visible() int {
+	if p.Filtering() {
+		return max(p.h-2, 1)
+	}
+	return max(p.h-1, 1)
+}
+
+// scroll brings the cursor into sight with the smallest move and hands the
+// table the rows in sight. It leaves no blank line under the last row.
+func (p *picker) scroll() {
+	n := p.visible()
+	if p.cursor < p.top {
+		p.top = p.cursor
+	}
+	if p.cursor >= p.top+n {
+		p.top = p.cursor - n + 1
+	}
+	p.top = max(min(p.top, len(p.shown)-n), 0)
+	end := min(p.top+n, len(p.shown))
+	cells := make([]table.Row, 0, end-p.top)
+	for _, r := range p.shown[p.top:end] {
+		cells = append(cells, r.Cells)
+	}
+	p.table.SetRows(cells)
+	p.table.SetCursor(p.cursor - p.top)
+}
 
 // Capturing is true while the filter has the keyboard.
 func (p *picker) Capturing() bool { return p.typing }
@@ -127,14 +153,14 @@ func (p *picker) Len() int { return len(p.shown) }
 
 // Selected returns the row under the cursor.
 func (p *picker) Selected() (pickerRow, bool) {
-	i := p.table.Cursor()
-	if i < 0 || i >= len(p.shown) {
+	if p.cursor >= len(p.shown) {
 		return pickerRow{}, false
 	}
-	return p.shown[i], true
+	return p.shown[p.cursor], true
 }
 
-// SetRows replaces the rows, keeping the cursor on the same Key.
+// SetRows replaces the rows, keeping the cursor on the same Key. The rows in
+// sight stay put unless the selected row moved.
 func (p *picker) SetRows(rows []pickerRow) {
 	keep := ""
 	if r, ok := p.Selected(); ok {
@@ -158,15 +184,7 @@ func (p *picker) apply(keep string) {
 		}
 	}
 	p.layout()
-	cells := make([]table.Row, len(p.shown))
-	for i, r := range p.shown {
-		cells[i] = r.Cells
-	}
-	p.table.SetRows(cells)
-	p.table.SetCursor(0)
-	if i := slices.IndexFunc(p.shown, func(r pickerRow) bool { return r.Key == keep }); i >= 0 {
-		p.table.SetCursor(i)
-	}
+	p.SetCursor(max(slices.IndexFunc(p.shown, func(r pickerRow) bool { return r.Key == keep }), 0))
 }
 
 // SetSize fits the picker to w×h cells.
@@ -222,11 +240,8 @@ func (p *picker) layout() {
 	}
 	p.table.SetColumns(cols)
 	p.table.SetWidth(p.w)
-	h := p.h
-	if p.Filtering() {
-		h-- // the filter line
-	}
-	p.table.SetHeight(max(h, 2))
+	p.table.SetHeight(1 + p.visible())
+	p.scroll()
 }
 
 func sum(xs []int) int {
@@ -240,11 +255,7 @@ func sum(xs []int) int {
 // Update handles a key: it moves the cursor, or edits the filter.
 func (p *picker) Update(msg tea.Msg) tea.Cmd {
 	if w, ok := wheelOf(msg); ok {
-		if w.Delta < 0 {
-			p.table.MoveUp(-w.Delta)
-		} else {
-			p.table.MoveDown(w.Delta)
-		}
+		p.move(w.Delta)
 		return nil
 	}
 	k, isKey := msg.(tea.KeyPressMsg)
@@ -265,9 +276,26 @@ func (p *picker) Update(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	}
-	var cmd tea.Cmd
-	p.table, cmd = p.table.Update(msg)
-	return cmd
+	n := p.visible()
+	switch {
+	case bkey.Matches(k, p.keys.LineUp):
+		p.move(-1)
+	case bkey.Matches(k, p.keys.LineDown):
+		p.move(1)
+	case bkey.Matches(k, p.keys.PageUp):
+		p.move(-n)
+	case bkey.Matches(k, p.keys.PageDown):
+		p.move(n)
+	case bkey.Matches(k, p.keys.HalfPageUp):
+		p.move(-max(n/2, 1))
+	case bkey.Matches(k, p.keys.HalfPageDown):
+		p.move(max(n/2, 1))
+	case bkey.Matches(k, p.keys.GotoTop):
+		p.SetCursor(0)
+	case bkey.Matches(k, p.keys.GotoBottom):
+		p.SetCursor(len(p.shown) - 1)
+	}
+	return nil
 }
 
 func (p *picker) typeFilter(k tea.KeyPressMsg) tea.Cmd {
