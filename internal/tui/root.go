@@ -81,10 +81,11 @@ type Root struct {
 	focus    int // -1 the menu; 0 and up, a pane of the active section
 	// resume is the pane the focus left for the menu, so l, → or tab return to
 	// it. Opening another section resets it to the first pane.
-	resume int
-	w, h   int
-	status tau.Status
-	sup    *supervisor
+	resume        int
+	sidebarHidden bool
+	w, h          int
+	status        tau.Status
+	sup           *supervisor
 
 	blurred             bool
 	polling, refreshing bool
@@ -465,6 +466,9 @@ func (m Root) key(msg tea.KeyPressMsg) (Root, tea.Cmd) {
 		return m, nil
 	case "w":
 		return m.nextWaiting()
+	case "S":
+		m.toggleSidebar()
+		return m, nil
 	case "tab":
 		m.cycle(1)
 		return m, nil
@@ -483,10 +487,20 @@ func (m Root) key(msg tea.KeyPressMsg) (Root, tea.Cmd) {
 		return m.menuKey(msg)
 	}
 	if k == "h" || k == "left" {
-		m.resume, m.focus = m.focus, -1
+		if !m.sidebarHidden {
+			m.resume, m.focus = m.focus, -1
+		}
 		return m, nil
 	}
 	return m, cur.Update(msg)
+}
+
+func (m *Root) toggleSidebar() {
+	m.sidebarHidden = !m.sidebarHidden
+	if m.sidebarHidden && m.focus < 0 {
+		m.focus = m.resume
+	}
+	m.resize()
 }
 
 // nextWaiting opens the first session waiting for the user, with its screen
@@ -647,6 +661,7 @@ var navKeys = []bkey.Binding{
 	binding("tab", "tab/shift+tab", "next/previous pane of the section"),
 	binding("j", "j/k ↓/↑", "move in the focused pane"),
 	binding("1", "1-9", "open a section"),
+	binding("S", "S", "hide/show the sidebar"),
 	binding("/", "/", "filter a list"),
 }
 
@@ -689,7 +704,11 @@ func (m Root) helpLine() string {
 		if cur.Panes() > 1 {
 			keys = append(keys, binding("tab", "tab", "pane"))
 		}
-		keys = append(keys, binding("h", "←/h", "menu"))
+		if m.sidebarHidden {
+			keys = append(keys, binding("S", "S", "sidebar"))
+		} else {
+			keys = append(keys, binding("h", "←/h", "menu"))
+		}
 	}
 	return m.help.ShortHelpView(append(keys, m.globalKeys()...))
 }
@@ -699,7 +718,9 @@ func (m Root) helpLine() string {
 func (m Root) layout() (left, right, rows int) { return m.layoutAt(m.w, m.h) }
 
 func (m Root) layoutAt(w, h int) (left, right, rows int) {
-	left = sidebarWidth(w)
+	if !m.sidebarHidden {
+		left = sidebarWidth(w)
+	}
 	return left, w - left, h - m.helpHeight()
 }
 
@@ -741,9 +762,11 @@ func (m Root) View() tea.View {
 		v = tea.NewView(tooSmallView(m.w, m.h))
 	} else {
 		left, right, rows := m.layout()
-		sidebar := m.sidebar(left, rows)
 		main := m.sections[m.active].View(right, rows)
-		screen := column(row(sidebar, main), m.helpView())
+		if !m.sidebarHidden {
+			main = row(m.sidebar(left, rows), main)
+		}
+		screen := column(main, m.helpView())
 		if m.prompt != nil {
 			screen = m.dialog(screen)
 		}

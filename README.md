@@ -84,7 +84,8 @@ an effort, such as a subagent, works on it too. Agents append decisions with the
 `tau -i` shows a menu on the left and the chosen section on the right. A section with a
 list shows the list above and the selected row's details below. `h` and `l` move
 between the menu and the section, `tab` moves between panes, and `j` and `k` move the
-cursor. Each section names its other keys on the bottom line, and `?` shows them all.
+cursor. `S` hides the menu, and shows it again. Each section names its other keys on
+the bottom line, and `?` shows them all.
 Every question opens in a box in the middle of the screen.
 
 `tau -i` also watches each session's screen. When a screen stops changing after work,

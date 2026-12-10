@@ -409,6 +409,7 @@ top of the left column shows the container, the image and the profile.
 | `tab`, `shift+tab` | move between the section's panes; in the menu, open the section |
 | `j` `k` or `↓` `↑` | move the cursor, scroll, or pick a section, in the focused pane only |
 | `1` to `9` | open a section |
+| `S` | hide the left column, so the section takes the whole width; press again to show it. While it is hidden, no key moves to the menu |
 | `/` | filter a list; `esc` clears it |
 | `enter` | act on the selected row: attach, edit or open variables |
 | `w` | open the next session that is waiting for you, with its screen focused |

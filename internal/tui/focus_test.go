@@ -178,3 +178,27 @@ func TestTheMenuHasTheFocusAtStartSoNavigationNeedsNoTab(t *testing.T) {
 		t.Errorf("up did not pick the previous section: on %q", got)
 	}
 }
+
+func TestShiftSHidesTheSidebarAndKeysCannotFocusItUntilItIsBack(t *testing.T) {
+	f := newFixture(t)
+	bigSkills(t, f)
+	m := newRoot(t, f)
+	send(t, m, "S")
+	if m.focus != 0 {
+		t.Errorf("S in the menu: focus %d want the section's first pane", m.focus)
+	}
+	if strings.Contains(screen(m), "workspaces") {
+		t.Errorf("S left the menu on screen:\n%s", screen(m))
+	}
+	open(t, m, "skills")
+	for _, k := range []string{"h", "left", "shift+tab", "tab", "shift+tab"} {
+		send(t, m, k)
+		if m.focus < 0 {
+			t.Errorf("%s moved the focus to the hidden menu", k)
+		}
+	}
+	send(t, m, "S", "h")
+	if m.focus != -1 || !strings.Contains(screen(m), "workspaces") {
+		t.Errorf("S again: focus %d, want the menu back and h to reach it:\n%s", m.focus, screen(m))
+	}
+}
