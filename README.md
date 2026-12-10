@@ -86,8 +86,8 @@ which effort. The agent cannot type a slash command, and a guard stops its tools
 changing the choice. A session started from one that works on an effort, such as a
 subagent, works on it too, however it was started. Turning a session off turns off the
 sessions started from it. The session's Pi footer shows its effort, and `tau list` and
-the terminal UI show each session's effort, or `—` for none. Agents append to the log
-with the `effort_log` tool. The tool refuses when no effort applies, and agents cannot
+the terminal UI show each session's effort, or `—` for none. Agents read the log with
+the `effort_read` tool and append to it with `effort_log`. Both refuse when no effort applies, and agents cannot
 edit or delete an event. `--effort` with a name that
 matches no effort offers the efforts like it, or a new one. Feedback goes to one
 session, or to a new session when you leave out `--to`. Tau does not write feedback to

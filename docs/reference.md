@@ -244,6 +244,11 @@ What enforces the rules:
   comment` and the terminal UI. Each writer appends an event as one line in one write,
   so two writers never mix their lines. A `tool_call` guard blocks `write`, `edit`
   and `bash` commands that would change a log.
+- **Reading.** The `effort_read` tool gives the agent the log one event per line, with
+  each annotation indented under the event it is about. Its optional filters are
+  `type`, `session` (that session's decisions and the annotations on them), `about`
+  (one event and its annotations), `since` (the events after one) and `last` (the
+  last N). Agents can also read the file with `cat` or `jq`.
 - **Showing.** `tau efforts show` and the terminal UI strip escape sequences and
   control characters from what an agent wrote before they draw it.
 
@@ -252,8 +257,10 @@ session of its profile, for example by typing into it with `tmux send-keys`, can
 that session work for it. No check inside the container can stop that. The boundary
 the kernel enforces is the profile: give work that must stay apart its own profile.
 
-The system prompt gives the agent its effort and the log's path. The `tau-efforts`
-skill says when to log. The Pi footer shows the effort as the `effort` status, and a
+The system prompt names the agent's effort and tells it to read the log with
+`effort_read` and record decisions with `effort_log`. The `effort_log` description and
+the reminder say when to log. The `tau-efforts` skill says how to treat what you wrote
+in the log. The Pi footer shows the effort as the `effort` status, and a
 custom footer reads that status from `footerData`. `tau efforts feedback`, and `f` in
 the terminal UI, type one message into a session, or start a new session with the
 message as its first prompt. The message names the events and the log. Tau does not
