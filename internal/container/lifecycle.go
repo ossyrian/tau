@@ -57,6 +57,9 @@ type Lifecycle struct {
 	// printed. An error stops the start: a broken config must not start the
 	// agent without the skills the user chose.
 	Skills func(profile string) ([]SkillMount, []string, error)
+	// Rules returns the host directory of rules at each start. An error stops
+	// the start, as for Skills.
+	Rules func() (string, error)
 }
 
 func (l *Lifecycle) exists() bool {
@@ -95,6 +98,13 @@ func (l *Lifecycle) create() error {
 			}
 			spec.Profiles[i].Skills = mounts
 		}
+	}
+	if l.Rules != nil {
+		rules, err := l.Rules()
+		if err != nil {
+			return fmt.Errorf("rules: %w", err)
+		}
+		spec.Rules = rules
 	}
 	if l.exists() {
 		if _, err := l.D.Output("rm", "-f", l.Spec.Name); err != nil {

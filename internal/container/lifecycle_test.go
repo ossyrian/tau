@@ -289,3 +289,28 @@ func TestAFailedAfterIsReportedButTheContainerStays(t *testing.T) {
 		t.Error("removed the container")
 	}
 }
+
+func TestTheRulesAreReadAtEachStart(t *testing.T) {
+	f := &fakeDocker{}
+	lc := newLC(t, f)
+	rules := t.TempDir()
+	lc.Rules = func() (string, error) { return rules, nil }
+	if _, err := lc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if run := f.did("run"); len(run) != 1 || !has(run[0], "-v", rules+":"+RulesDir+":ro") {
+		t.Errorf("rules not mounted: %v", run)
+	}
+}
+
+func TestABrokenRulesConfigStopsTheStartAndKeepsTheContainer(t *testing.T) {
+	f := &fakeDocker{exists: true}
+	lc := newLC(t, f)
+	lc.Rules = func() (string, error) { return "", errors.New("bad rules") }
+	if _, err := lc.Start(); err == nil || !strings.Contains(err.Error(), "bad rules") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(f.did("rm")) != 0 || len(f.did("run")) != 0 {
+		t.Errorf("the container was touched: %v", f.calls)
+	}
+}

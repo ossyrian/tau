@@ -38,6 +38,9 @@ type Spec struct {
 	Home               string // host home directory
 	// Profiles lists every profile, the default first.
 	Profiles []Member
+	// Rules is the host directory of rules that apply in every repo. Empty
+	// means none.
+	Rules string
 }
 
 // RunArgs returns the arguments for `docker run`. Warnings about skipped
@@ -53,6 +56,7 @@ func RunArgs(s Spec, warn io.Writer) []string {
 	for _, m := range s.Profiles {
 		a = append(a, memberArgs(m, s.Home, warn)...)
 	}
+	a = append(a, RulesArgs(s.Rules, warn)...)
 	return append(a, s.Image)
 }
 

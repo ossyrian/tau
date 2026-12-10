@@ -83,6 +83,14 @@ func newEnvironment() *environment {
 			}
 			return out, warnings, err
 		},
+		Rules: func() (string, error) {
+			p, err := e.set.Get(profile.Default)
+			if err != nil {
+				return "", err
+			}
+			rules, err := config.LoadRules(p.Dir)
+			return container.ExpandHome(rules, home), err
+		},
 	}
 
 	e.builder = &build.Builder{

@@ -59,6 +59,23 @@ func SkillArgs(home string, mounts []SkillMount) []string {
 	return args
 }
 
+// RulesDir is where the rules directory is mounted, read-only. It is outside
+// every home, so the git proxy's user, which runs the commit hook, can read it.
+const RulesDir = "/opt/tau/rules"
+
+// RulesArgs returns the -v argument for the rules directory. A directory that
+// does not exist is skipped with a warning.
+func RulesArgs(dir string, warn io.Writer) []string {
+	if dir == "" {
+		return nil
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		fmt.Fprintf(warn, "tau: rules directory not found, skipping: %s\n", dir)
+		return nil
+	}
+	return []string{"-v", dir + ":" + RulesDir + ":ro"}
+}
+
 // ExpandHome turns a leading "~" into home. Nothing else is expanded.
 func ExpandHome(p, home string) string {
 	switch {

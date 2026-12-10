@@ -264,3 +264,30 @@ func TestPrepareFixesTheModeOfAnExistingFile(t *testing.T) {
 		t.Errorf("mode %v", st.Mode().Perm())
 	}
 }
+
+func TestRunArgsMountTheRulesReadOnlyOutsideTheHomes(t *testing.T) {
+	s := baseSpec(t)
+	s.Rules = t.TempDir()
+	if a := RunArgs(s, &strings.Builder{}); !has(a, "-v", s.Rules+":"+RulesDir+":ro") {
+		t.Errorf("rules not mounted read-only at %s: %v", RulesDir, a)
+	}
+}
+
+func TestRunArgsSkipMissingRulesWithAWarning(t *testing.T) {
+	s := baseSpec(t)
+	s.Rules = filepath.Join(t.TempDir(), "gone")
+	var warn strings.Builder
+	a := RunArgs(s, &warn)
+	if strings.Contains(strings.Join(a, " "), RulesDir) {
+		t.Errorf("a missing rules directory was mounted: %v", a)
+	}
+	if !strings.Contains(warn.String(), s.Rules) {
+		t.Errorf("no warning names the missing directory: %q", warn.String())
+	}
+}
+
+func TestRunArgsMountNoRulesWhenNoneAreSet(t *testing.T) {
+	if strings.Contains(strings.Join(RunArgs(baseSpec(t), &strings.Builder{}), " "), RulesDir) {
+		t.Error("rules mounted with none set")
+	}
+}
