@@ -266,8 +266,9 @@ What enforces the rules:
   control characters from what an agent wrote before they draw it. When a decision of
   the log supersedes another, they add a `SUPERSEDED BY` column with the id of the
   decision that replaced each one. In the terminal UI, the cursor on a decision that
-  no longer holds shows the decision that replaced it in green. Annotating a decision
-  that no longer holds says which decision superseded it. The verdict stays in the log.
+  no longer holds shows the decision that replaced it in bold yellow. Annotating a
+  decision that no longer holds says which decision superseded it. The verdict stays in
+  the log.
 
 The sessions of one profile are one OS user. An agent that sets out to subvert another
 session of its profile, for example by typing into it with `tmux send-keys`, can make

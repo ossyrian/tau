@@ -7,7 +7,8 @@ package theme
 import "charm.land/lipgloss/v2"
 
 // Each colour has one job. Magenta is the focused pane and the brand's rule.
-// Bold cyan is the selected row, and cyan a name. Blue is structure: column
+// Bold cyan is the selected row, and cyan a name. Bold yellow is the row
+// the selected row points at. Blue is structure: column
 // headers and keys. Green is a good state, yellow one that needs a look, red
 // a failure. The brand's name is bright white.
 var (
@@ -21,6 +22,7 @@ var (
 	Info      = lipgloss.NewStyle().Foreground(lipgloss.Color("6")) // cyan
 
 	Selected = Info.Bold(true)
+	Related  = Warn.Bold(true)
 	Brand    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15")) // bright white
 	Border   = lipgloss.NewStyle().Faint(true)
 	Key      = lipgloss.NewStyle().Bold(true)

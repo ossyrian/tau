@@ -330,7 +330,7 @@ func TestAAnnotatesTheEventUnderTheCursorFromAMenuAndCCommentsOnTheEffort(t *tes
 }
 
 func pickedOut(m *Root, text string) bool {
-	prefix := strings.SplitN(theme.OK.Render("\x00"), "\x00", 2)[0]
+	prefix := strings.SplitN(theme.Related.Render("\x00"), "\x00", 2)[0]
 	for l := range strings.Lines(m.View().Content) {
 		if strings.Contains(ansi.Strip(l), text) {
 			return strings.Contains(l, prefix)
@@ -357,11 +357,11 @@ func TestASupersededDecisionSaysSoInTheLogAndWhenAnnotated(t *testing.T) {
 	}
 	send(t, m, "tab")
 	if !pickedOut(m, "two re") {
-		t.Errorf("with the cursor on the superseded decision, the decision that superseded it is not green:\n%q", m.View().Content)
+		t.Errorf("with the cursor on the superseded decision, the decision that superseded it is not picked out:\n%q", m.View().Content)
 	}
 	send(t, m, "j")
 	if pickedOut(m, "two re") {
-		t.Error("with the cursor off the superseded decision, the decision that superseded it is still green")
+		t.Error("with the cursor off the superseded decision, the decision that superseded it is still picked out")
 	}
 	send(t, m, "k", "a")
 	if miss := onScreen(m, "annotate event 11111111", "no longer holds: event 44444444 superseded it"); len(miss) > 0 {
