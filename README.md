@@ -180,6 +180,46 @@ The `git-guard` extension blocks git in `~/share`, PR merges, `--no-verify`, cha
 `core.hooksPath` and `pre-commit install`. It stops accidents, not an agent that works
 around it. Branch protection on GitHub enforces the limit.
 
+## Rules
+
+Rules are your own checks of how you write code. Tau applies them in every repo as
+suggestions, beside the repo's own checks. They never block a commit. Set the directory
+that holds them in the default profile's `config.yaml`:
+
+```yaml
+rules: ~/dev/skills/rules
+```
+
+Tau mounts it read-only at `/opt/tau/rules`, where the git proxy's user can read it. It
+holds one directory for each tool:
+
+| Path             | Holds              |
+| ---------------- | ------------------ |
+| `ast-grep/*.yml` | ast-grep rules     |
+| `ruff/ruff.toml` | the Ruff config    |
+| `ty/ty.toml`     | the ty config      |
+
+When your rules and the repo's settings conflict, the repo's settings apply. `tau-rules`
+builds the Ruff and ty config for each project from yours, then applies the project's
+own settings over it. So a rule that the project turns off, its per-file ignores and its
+plugin options replace yours.
+
+- **On commit.** Git runs every hook through `/opt/tau/git-hooks/dispatch`, because
+  `/etc/gitconfig` sets `core.hooksPath` to its directory. The dispatcher runs the repo's own hook, or
+  `pre-commit run` when the repo has a `.pre-commit-config.yaml` but no installed hook.
+  A failure there fails the commit. On `pre-commit`, it then runs `tau-rules commit`,
+  which prints your rules' findings on the changed lines and lets the commit through.
+  `pre-commit install` refuses while `core.hooksPath` is set, and is not needed.
+- **While the agent edits.** `tau-rules lsp ruff|ty|ast-grep` runs a language server
+  with your rules and reports every finding as a warning. Add one server for each tool
+  to the `lsp` section of `~/.tau/pi/agent/settings.json`.
+- **Symlinks.** ast-grep's server resolves symlinks in its root but not in file paths,
+  so it reports nothing for a file opened through `/workspace`. `lsp-realpath` resolves
+  them. `tau-rules` uses it, and a repo's own ast-grep server should run through it too.
+
+A change to a rule applies at the next commit. In the editor, it applies when the
+language servers restart. Changing the `rules` path needs `tau restart`.
+
 ## Not ported yet
 
 These still exist only in the old bash script (`git show HEAD:tau`): `gitconfig`
