@@ -1,0 +1,1405 @@
+$  tau --help
+--- stdout
+a sandbox for the Pi coding agent
+
+Usage:
+  tau [flags]
+  tau [command]
+
+Available Commands:
+  attach      attach to a session
+  build       build the container image
+  help        Help about any command
+  kill        end a session
+  list        list sessions
+  new         start a new session
+  packages    manage packages
+  profiles    manage profiles
+  proxies     manage proxies
+  restart     restart the container
+  sessions    manage sessions
+  shell       open a shell in the container
+  skills      manage skills
+  start       start the container
+  status      show the container's status
+  stop        stop the container
+  workspaces  manage workspace projects
+
+Flags:
+  -h, --help           help for tau
+  -i, --interactive    open the interactive interface
+  -p, --profile NAME   act on the profile NAME (default: $TAU_PROFILE, else the default profile)
+
+Use "tau [command] --help" for more information about a command.
+--- stderr
+--- exit 0
+
+$  tau status
+--- stdout
+PROFILE   CONTAINER     IMAGE     PACKAGES            SKILLS
+default   not running   missing   2 need a decision   in sync
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "tau"
+docker "image" "inspect" "-f" "{{index .Config.Labels \"tau.config-hash\"}}" "tau:latest"
+
+$  tau packages list
+--- stdout
+PROFILE   NAME   AS     NEEDS   INSTALL
+default   jq     root           apt: jq
+default   tool   root   jq      script
+default   mine   user           script
+--- stderr
+--- exit 0
+
+$  tau packages diff
+--- stdout
+PROFILE   CHANGE         PACKAGE
+default   runtime-only   extra
+default   changed        mine
+--- stderr
+--- exit 0
+
+$  tau packages diff --exit-code
+--- stdout
+PROFILE   CHANGE         PACKAGE
+default   runtime-only   extra
+default   changed        mine
+--- stderr
+Error: drift needs a decision
+--- exit 1
+
+$  tau packages resolve
+--- stdout
+--- stderr
+Error: resolving needs a terminal
+--- exit 1
+
+$  tau build --print
+--- stdout
+--- stderr
+Error: config.runtime.yaml differs from config.yaml (extra, mine).
+Run `tau packages resolve` in a terminal, or pass --ignore-drift to build from config.yaml only
+--- exit 1
+
+$  tau build --print --ignore-drift
+--- stdout
+FROM scratch
+USER root
+RUN install -d -o pi -g pi /etc/tau/installed
+# package: jq
+USER root
+RUN bash -eo pipefail <<'TAU_EOS'
+(
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends jq
+rm -rf /var/lib/apt/lists/*
+)
+printf '%s\n' 'b550cf8ed7e4d985d70bb8f349e16320e9d126270dc1a255800a4d99bcff65ae' > /etc/tau/installed/jq
+TAU_EOS
+# package: tool
+USER root
+ENV TOOL_HOME="/opt/tool"
+RUN bash -eo pipefail <<'TAU_EOS'
+export version='1.2'
+if (
+command -v tool
+) >/dev/null 2>&1; then
+echo "tau: tool: already installed, skipping"
+else
+(
+echo install tool
+)
+fi
+printf '%s\n' 'ebbf04bcf40f2b98630646a7476c6f2b4eebc2025c93ab374f83b33b7ef5e3eb' > /etc/tau/installed/tool
+TAU_EOS
+# package: mine
+USER pi
+RUN bash -eo pipefail <<'TAU_EOS'
+(
+echo mine
+)
+printf '%s\n' '7fad6390edd558ae3134d96dd6a0d58df350502c53ff872950d8863a13c79668' > /etc/tau/installed/mine
+TAU_EOS
+USER root
+RUN install -d -m 750 -o root -g tau-proxies /opt/tau/proxy-packages /etc/tau/proxy-installed
+# proxy package: gh-cli
+RUN bash -eo pipefail <<'TAU_EOS'
+umask 027
+export PREFIX='/opt/tau/proxy-packages/gh-cli'
+mkdir -p "$PREFIX"
+if (
+test -x "$PREFIX/bin/gh"
+) >/dev/null 2>&1; then
+echo "tau: proxy package gh-cli: already installed, skipping"
+else
+(
+echo gh
+)
+fi
+chown -R root:tau-proxies "$PREFIX"
+chmod -R o-rwx "$PREFIX"
+chmod 750 '/opt/tau/proxy-packages/gh-cli'
+test -x '/opt/tau/proxy-packages/gh-cli/bin/gh' || { echo "tau: proxy package gh-cli: /opt/tau/proxy-packages/gh-cli/bin/gh is missing or not executable" >&2; exit 1; }
+printf '%s\n' 'fe5f7e2981839b3a35a9d9f8becffa50aa87b023352a5dd14ba9999beaf3db2b' > /etc/tau/proxy-installed/gh-cli
+TAU_EOS
+USER pi
+CMD ["pi"]
+--- stderr
+--- exit 0
+
+$  tau skills list
+--- stdout
+PROFILE   NAME    STATE        PATH
+default   prune   inactive     $ROOT/home/.agents/skills/prune
+default   voice   configured   $ROOT/home/.agents/skills/voice
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "tau"
+
+$  tau skills activate prune
+--- stdout
+prune
+--- stderr
+--- exit 0
+
+$  tau skills deactivate voice
+--- stdout
+voice
+--- stderr
+--- exit 0
+
+$  tau skills activate nope
+--- stdout
+--- stderr
+Error: no skill named "nope" (tau skills list shows what is found)
+--- exit 1
+
+$  tau skills activate ~/more-skills/extra
+--- stdout
+extra
+--- stderr
+--- exit 0
+
+$  tau skills paths list
+--- stdout
+PROFILE   PATH               STATE   SKILLS
+default   ~/.agents/skills   found   2
+--- stderr
+--- exit 0
+
+$  tau skills paths add ~/more-skills
+--- stdout
+~/more-skills
+--- stderr
+--- exit 0
+
+$  tau skills paths add ~/more-skills
+--- stdout
+--- stderr
+Error: already a skill path: ~/more-skills
+--- exit 1
+
+$  tau skills list
+--- stdout
+PROFILE   NAME    STATE        PATH
+default   prune   configured   $ROOT/home/.agents/skills/prune
+default   voice   inactive     $ROOT/home/.agents/skills/voice
+default   extra   configured   $ROOT/home/more-skills/extra
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "tau"
+
+$  tau skills paths rm ~/more-skills
+--- stdout
+~/more-skills
+--- stderr
+--- exit 0
+
+$  tau env set FOO bar
+--- stdout
+FOO
+--- stderr
+--- exit 0
+
+$  tau env set API_TOKEN=abcdefgh
+--- stdout
+API_TOKEN
+--- stderr
+tau: API_TOKEN looks like a credential. The agent can read every variable here;
+     keep credentials out of its reach with: tau proxies env set PROXY API_TOKEN
+--- exit 0
+
+$  tau env set BAD
+--- stdout
+--- stderr
+Error: env set needs KEY VALUE or KEY=VALUE
+--- exit 1
+
+$  tau env list
+--- stdout
+PROFILE   KEY         VALUE
+default   FOO         •••
+default   API_TOKEN   ••••efgh
+--- stderr
+--- exit 0
+
+$  tau env list --show
+--- stdout
+PROFILE   KEY         VALUE
+default   FOO         bar
+default   API_TOKEN   abcdefgh
+--- stderr
+--- exit 0
+
+$  tau env unset FOO
+--- stdout
+FOO
+--- stderr
+--- exit 0
+
+$  tau env unset FOO
+--- stdout
+--- stderr
+Error: FOO is not set
+--- exit 1
+
+$  tau profiles list
+--- stdout
+NAME      USER   WORKSPACE
+default   pi     owner
+--- stderr
+--- exit 0
+
+$  tau profiles new work
+--- stdout
+work
+--- stderr
+--- exit 0
+
+$  tau profiles new work
+--- stdout
+--- stderr
+Error: profile "work" already exists
+--- exit 1
+
+$  tau profiles new Bad_Name
+--- stdout
+--- stderr
+Error: profile name must be lowercase letters, digits and - (starting with a letter, at most 24): "Bad_Name"
+--- exit 1
+
+$  tau profiles workspaces work shared
+--- stdout
+work
+--- stderr
+--- exit 0
+
+$  tau profiles workspaces default shared
+--- stdout
+--- stderr
+Error: the default profile owns the shared workspace; set the mode on another profile
+--- exit 1
+
+$  tau profiles list
+--- stdout
+NAME      USER     WORKSPACE
+default   pi       owner
+work      p-work   shared
+--- stderr
+--- exit 0
+
+$  tau workspaces add dev/app
+--- stdout
+$ROOT/home/.tau/workspace/app
+--- stderr
+tau: added app: /workspace/app
+--- exit 0
+
+$  tau workspaces add dev/app
+--- stdout
+$ROOT/home/.tau/workspace/app
+--- stderr
+tau: refreshed app from its source: /workspace/app
+--- exit 0
+
+$  tau workspaces add dev/app --name app2
+--- stdout
+$ROOT/home/.tau/workspace/app2
+--- stderr
+tau: added app2: /workspace/app2
+--- exit 0
+
+$  tau workspaces add dev/live --live
+--- stdout
+$ROOT/home/dev/live
+--- stderr
+tau: added live: $ROOT/home/dev/live will appear at /workspace/live
+tau: WARNING: a live directory is mounted read/write. The agent can edit or delete your files.
+tau: applies on the next tau start
+--- exit 0
+--- docker
+docker "container" "inspect" "tau"
+
+$  tau workspaces add dev/live --live
+--- stdout
+$ROOT/home/dev/live
+--- stderr
+tau: live is already live
+--- exit 0
+
+$  tau workspaces list
+--- stdout
+PROFILE   NAME   KIND   AGENT SEES        HOST PATH
+default   app    copy   /workspace/app    $ROOT/home/.tau/workspace/app
+default   app2   copy   /workspace/app2   $ROOT/home/.tau/workspace/app2
+default   live   live   /workspace/live   $ROOT/home/dev/live
+--- stderr
+--- exit 0
+
+$  tau workspaces cd app
+--- stdout
+$ROOT/home/.tau/workspace/app
+--- stderr
+--- exit 0
+
+$  tau workspaces cd live
+--- stdout
+$ROOT/home/dev/live
+--- stderr
+--- exit 0
+
+$  tau workspaces cd
+--- stdout
+$ROOT/home/.tau/workspace
+--- stderr
+--- exit 0
+
+$  tau workspaces rm app2
+--- stdout
+--- stderr
+tau: removed the copy app2: the original is untouched; edits the agent made to the copy are gone
+--- exit 0
+
+$  tau workspaces rm nope
+--- stdout
+--- stderr
+Error: no workspace "nope"
+--- exit 1
+
+$  tau proxies list
+--- stdout
+PROFILE   NAME   COMMAND   ACTIVE   SEES AGENT FILES   PROGRAM PATH                            DESCRIPTION
+default   gh     gh        yes      no                 /opt/tau/proxy-packages/gh-cli/bin/gh   GitHub CLI
+default   git    git       no       yes                /usr/bin/git
+--- stderr
+--- exit 0
+
+$  tau proxies activate git
+--- stdout
+--- stderr
+Error: activating git saved, but the proxy servers did not reload: docker exec: Error response from daemon: container is not running (tau proxies reload retries)
+--- exit 1
+--- docker
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+set -e
+rm -rf /opt/tau/shims
+mkdir -p /opt/tau/shims
+cd /opt/tau/shims
+cat > 'gh' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call gh -- "$@"
+TAU_SHIM
+chmod 755 'gh'
+cat > 'git' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call git -- "$@"
+TAU_SHIM
+chmod 755 'git'
+
+>>>
+
+$  tau proxies activate git
+--- stdout
+--- stderr
+Error: git is already active
+--- exit 1
+
+$  tau proxies activate nope
+--- stdout
+--- stderr
+Error: no proxy "nope" (defined: gh, git)
+--- exit 1
+
+$  tau proxies env set gh GH_TOKEN secret-value
+--- stdout
+--- stderr
+Error: variable GH_TOKEN saved, but the proxy servers did not reload: docker exec: Error response from daemon: container is not running (tau proxies reload retries)
+--- exit 1
+--- docker
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+set -e
+rm -rf /opt/tau/shims
+mkdir -p /opt/tau/shims
+cd /opt/tau/shims
+cat > 'gh' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call gh -- "$@"
+TAU_SHIM
+chmod 755 'gh'
+cat > 'git' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call git -- "$@"
+TAU_SHIM
+chmod 755 'git'
+
+>>>
+
+$  tau proxies env list gh
+--- stdout
+PROFILE   KEY        VALUE
+default   GH_HOST    ••••••.com
+default   GH_TOKEN   ••••••••alue
+--- stderr
+--- exit 0
+
+$  tau proxies env list gh --show
+--- stdout
+PROFILE   KEY        VALUE
+default   GH_HOST    github.com
+default   GH_TOKEN   secret-value
+--- stderr
+--- exit 0
+
+$  tau proxies env unset gh GH_TOKEN
+--- stdout
+--- stderr
+Error: removal of GH_TOKEN saved, but the proxy servers did not reload: docker exec: Error response from daemon: container is not running (tau proxies reload retries)
+--- exit 1
+--- docker
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+set -e
+rm -rf /opt/tau/shims
+mkdir -p /opt/tau/shims
+cd /opt/tau/shims
+cat > 'gh' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call gh -- "$@"
+TAU_SHIM
+chmod 755 'gh'
+cat > 'git' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call git -- "$@"
+TAU_SHIM
+chmod 755 'git'
+
+>>>
+
+$  tau proxies env unset gh GH_TOKEN
+--- stdout
+--- stderr
+Error: gh has no variable GH_TOKEN
+--- exit 1
+
+$  tau new s1
+--- stdout
+--- stderr
+Error: container not running — 'tau start' first
+--- exit 1
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+
+$  tau list
+--- stdout
+--- stderr
+Error: container not running — 'tau start' first
+--- exit 1
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+
+$  tau start
+--- stdout
+started
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "container" "inspect" "tau"
+docker "run" "-d" "--name" "tau" "--security-opt" "no-new-privileges" "-e" "TAU_PORTS=8400-8409" "-p" "127.0.0.1:8400-8409:8400-8409" "-v" "$ROOT/home/.tau/treehouse:/home/pi/.treehouse" "-v" "$ROOT/home/.tau/scripts:/home/pi/scripts" "-v" "$ROOT/home/.tau/share:/home/pi/share" "-v" "$ROOT/home/.tau/pi:/home/pi/.pi" "-v" "$ROOT/home/.tau/workspace:/srv/shared/workspace" "-v" "$ROOT/home/.agents/skills/prune:/home/pi/.pi/agent/skills/prune" "-v" "$ROOT/home/more-skills/extra:/home/pi/.pi/agent/skills/extra" "-v" "$ROOT/home/dev/live:/srv/shared/workspace/live" "-v" "$ROOT/home/.tau/profiles/work/treehouse:/home/p-work/.treehouse" "-v" "$ROOT/home/.tau/profiles/work/scripts:/home/p-work/scripts" "-v" "$ROOT/home/.tau/profiles/work/share:/home/p-work/share" "-v" "$ROOT/home/.tau/profiles/work/pi:/home/p-work/.pi" "-v" "$ROOT/home/rules:/opt/tau/rules:ro" "tau:latest"
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+set -e
+rm -rf /opt/tau/shims
+mkdir -p /opt/tau/shims
+cd /opt/tau/shims
+cat > 'gh' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call gh -- "$@"
+TAU_SHIM
+chmod 755 'gh'
+cat > 'git' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call git -- "$@"
+TAU_SHIM
+chmod 755 'git'
+
+>>>
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+keep='gh git'
+set -e
+ensure() { # name user uid shared
+  if ! id -u "$2" >/dev/null 2>&1; then
+    useradd -r -u "$3" -g tau-proxies -G tau-clients -d /nonexistent -s /usr/sbin/nologin "$2"
+  fi
+  in=no; id -nG "$2" | tr ' ' '\n' | grep -qx tau-shared && in=yes
+  if [ "$4" = shared ] && [ $in = no ]; then usermod -aG tau-shared "$2"; echo "$1"; fi
+  if [ "$4" != shared ] && [ $in = yes ]; then gpasswd -d "$2" tau-shared >/dev/null; echo "$1"; fi
+  install -d -m 0750 -o "$2" -g tau-clients /run/tau-proxy/"$1"
+}
+ensure 'gh' 'tx-gh' 42042 private
+ensure 'git' 'tx-git' 36891 shared
+for d in /run/tau-proxy/*; do
+  [ -d "$d" ] || continue
+  n=${d##*/}
+  case " $keep " in *" $n "*) continue;; esac
+  pkill -KILL -u "tx-$n" 2>/dev/null || true
+  rm -rf "$d"
+done
+
+>>>
+docker "exec" "-u" "tx-gh" "tau" "tau-proxy" "up" "gh"
+docker "exec" "-u" "tx-git" "tau" "tau-proxy" "up" "git"
+docker "exec" "-u" "tx-gh" "tau" "sh" "-c" "rm -f \"$1\" && mkfifo -m 600 \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+docker "exec" "-d" "-u" "tx-gh" "tau" "sh" "-c" "tau-proxy serve \"$1\" < \"$2\"" "sh" "gh" "/run/tau-proxy/gh/boot"
+docker "exec" "-i" "-u" "tx-gh" "tau" "sh" "-c" "cat > \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+<<<
+{"proxies":{"gh":{"exec":"/opt/tau/proxy-packages/gh-cli/bin/gh","path":"/opt/tau/proxy-packages/gh-cli/bin:/usr/local/bin:/usr/bin:/bin","agent_command":"gh","description":"GitHub CLI","deny":["auth token"],"env":{"GH_HOST":"github.com"},"minted":{}}},"users":{"1000":["gh"]},"roots":{}}
+>>>
+docker "exec" "-u" "tx-git" "tau" "sh" "-c" "rm -f \"$1\" && mkfifo -m 600 \"$1\"" "sh" "/run/tau-proxy/git/boot"
+docker "exec" "-d" "-u" "tx-git" "tau" "sh" "-c" "tau-proxy serve \"$1\" < \"$2\"" "sh" "git" "/run/tau-proxy/git/boot"
+docker "exec" "-i" "-u" "tx-git" "tau" "sh" "-c" "cat > \"$1\"" "sh" "/run/tau-proxy/git/boot"
+<<<
+{"proxies":{"git":{"exec":"/usr/bin/git","agent_command":"git","in_workspace":true,"minted":{"GIT_TOKEN":"minted"}}},"users":{"1000":["git"]},"roots":{"1000":["/srv/shared/workspace"]}}
+>>>
+
+$  tau start
+--- stdout
+already-running
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+
+$  tau status
+--- stdout
+PROFILE   CONTAINER   IMAGE     PACKAGES            SKILLS
+default   running     missing   2 need a decision   in sync
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "tau"
+docker "image" "inspect" "-f" "{{index .Config.Labels \"tau.config-hash\"}}" "tau:latest"
+docker "container" "inspect" "tau"
+
+$  tau skills list
+--- stdout
+PROFILE   NAME    STATE      PATH
+default   prune   synced     $ROOT/home/.agents/skills/prune
+default   voice   inactive   $ROOT/home/.agents/skills/voice
+default   extra   synced     $ROOT/home/more-skills/extra
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "tau"
+
+$  tau -p work proxies activate gh
+--- stdout
+gh
+--- stderr
+--- exit 0
+--- docker
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+set -e
+rm -rf /opt/tau/shims
+mkdir -p /opt/tau/shims
+cd /opt/tau/shims
+cat > 'gh' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call gh -- "$@"
+TAU_SHIM
+chmod 755 'gh'
+cat > 'git' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call git -- "$@"
+TAU_SHIM
+chmod 755 'git'
+
+>>>
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+keep='gh git'
+set -e
+ensure() { # name user uid shared
+  if ! id -u "$2" >/dev/null 2>&1; then
+    useradd -r -u "$3" -g tau-proxies -G tau-clients -d /nonexistent -s /usr/sbin/nologin "$2"
+  fi
+  in=no; id -nG "$2" | tr ' ' '\n' | grep -qx tau-shared && in=yes
+  if [ "$4" = shared ] && [ $in = no ]; then usermod -aG tau-shared "$2"; echo "$1"; fi
+  if [ "$4" != shared ] && [ $in = yes ]; then gpasswd -d "$2" tau-shared >/dev/null; echo "$1"; fi
+  install -d -m 0750 -o "$2" -g tau-clients /run/tau-proxy/"$1"
+}
+ensure 'gh' 'tx-gh' 42042 private
+ensure 'git' 'tx-git' 36891 shared
+for d in /run/tau-proxy/*; do
+  [ -d "$d" ] || continue
+  n=${d##*/}
+  case " $keep " in *" $n "*) continue;; esac
+  pkill -KILL -u "tx-$n" 2>/dev/null || true
+  rm -rf "$d"
+done
+
+>>>
+docker "exec" "-u" "tx-gh" "tau" "tau-proxy" "up" "gh"
+docker "exec" "-u" "tx-git" "tau" "tau-proxy" "up" "git"
+docker "exec" "-u" "tx-gh" "tau" "sh" "-c" "rm -f \"$1\" && mkfifo -m 600 \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+docker "exec" "-d" "-u" "tx-gh" "tau" "sh" "-c" "tau-proxy serve \"$1\" < \"$2\"" "sh" "gh" "/run/tau-proxy/gh/boot"
+docker "exec" "-i" "-u" "tx-gh" "tau" "sh" "-c" "cat > \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+<<<
+{"proxies":{"gh":{"exec":"/opt/tau/proxy-packages/gh-cli/bin/gh","path":"/opt/tau/proxy-packages/gh-cli/bin:/usr/local/bin:/usr/bin:/bin","agent_command":"gh","description":"GitHub CLI","deny":["auth token"],"env":{"GH_HOST":"github.com"},"minted":{}}},"users":{"1000":["gh"],"3984":["gh"]},"roots":{}}
+>>>
+docker "exec" "-u" "tx-git" "tau" "sh" "-c" "rm -f \"$1\" && mkfifo -m 600 \"$1\"" "sh" "/run/tau-proxy/git/boot"
+docker "exec" "-d" "-u" "tx-git" "tau" "sh" "-c" "tau-proxy serve \"$1\" < \"$2\"" "sh" "git" "/run/tau-proxy/git/boot"
+docker "exec" "-i" "-u" "tx-git" "tau" "sh" "-c" "cat > \"$1\"" "sh" "/run/tau-proxy/git/boot"
+<<<
+{"proxies":{"git":{"exec":"/usr/bin/git","agent_command":"git","in_workspace":true,"minted":{"GIT_TOKEN":"minted"}}},"users":{"1000":["git"]},"roots":{"1000":["/srv/shared/workspace"]}}
+>>>
+
+$  tau -p work proxies list
+--- stdout
+PROFILE   NAME   COMMAND   ACTIVE   SEES AGENT FILES   PROGRAM PATH                            DESCRIPTION
+work      gh     gh        yes      no                 /opt/tau/proxy-packages/gh-cli/bin/gh   GitHub CLI
+work      git    git       no       yes                /usr/bin/git
+--- stderr
+--- exit 0
+
+$ TAU_PROFILE=work tau skills list
+--- stdout
+PROFILE   NAME    STATE      PATH
+work      prune   inactive   $ROOT/home/.agents/skills/prune
+work      voice   inactive   $ROOT/home/.agents/skills/voice
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "tau"
+
+$  tau new s1
+--- stdout
+s1
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "has-session" "-t" "=s1"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "new-session" "-d" "-s" "s1" "-e" "API_TOKEN=abcdefgh" "-c" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "umask 002 && exec env PATH='/opt/tau/shims:/home/pi/.local/bin:/home/pi/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' pi"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "show-environment" "-g" "TAU_ENV_KEYS"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "set-environment" "-g" "--" "API_TOKEN" "abcdefgh"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "set-environment" "-g" "--" "TAU_ENV_KEYS" "API_TOKEN"
+docker "exec" "-it" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "attach" "-t" "=s1"
+
+$  tau sessions new --name s2
+--- stdout
+s2
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "has-session" "-t" "=s2"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "new-session" "-d" "-s" "s2" "-e" "API_TOKEN=abcdefgh" "-c" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "umask 002 && exec env PATH='/opt/tau/shims:/home/pi/.local/bin:/home/pi/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' pi"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "show-environment" "-g" "TAU_ENV_KEYS"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "set-environment" "-g" "--" "API_TOKEN" "abcdefgh"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "set-environment" "-g" "--" "TAU_ENV_KEYS" "API_TOKEN"
+docker "exec" "-it" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "attach" "-t" "=s2"
+
+$  tau new s1
+--- stdout
+--- stderr
+Error: session "s1" already exists
+--- exit 1
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "has-session" "-t" "=s1"
+
+$  tau new bad.name
+--- stdout
+--- stderr
+Error: session name must be [a-zA-Z0-9_-] (no . or :): "bad.name"
+--- exit 1
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+
+$  tau -p work new w1
+--- stdout
+w1
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "has-session" "-t" "=w1"
+docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "new-session" "-d" "-s" "w1" "-c" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "umask 002 && exec env PATH='/opt/tau/shims:/home/p-work/.local/bin:/home/p-work/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' pi"
+docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "show-environment" "-g" "TAU_ENV_KEYS"
+docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "set-environment" "-g" "--" "TAU_ENV_KEYS" ""
+docker "exec" "-it" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "attach" "-t" "=w1"
+
+$  tau list
+--- stdout
+PROFILE   NAME   TYPE      CREATED                  LAST ACTIVE
+default   s1     session   less than a minute ago   less than a minute ago
+default   s2     session   less than a minute ago   less than a minute ago
+work      w1     session   less than a minute ago   less than a minute ago
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
+
+$  tau sessions list
+--- stdout
+PROFILE   NAME   TYPE      CREATED                  LAST ACTIVE
+default   s1     session   less than a minute ago   less than a minute ago
+default   s2     session   less than a minute ago   less than a minute ago
+work      w1     session   less than a minute ago   less than a minute ago
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
+
+$  tau attach s
+--- stdout
+--- stderr
+Error: ambiguous 's' — matches multiple sessions
+--- exit 1
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
+
+$  tau attach w1
+--- stdout
+--- stderr
+Error: no session matching 'w1'
+--- exit 1
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
+
+$  tau -p work attach w1
+--- stdout
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
+docker "exec" "-it" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "attach" "-t" "=w1"
+
+$  tau kill s2
+--- stdout
+s2
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
+docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "kill-session" "-t" "=s2"
+
+$  tau shell
+--- stdout
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "exec" "-it" "-e" "API_TOKEN=abcdefgh" "-e" "PATH=/opt/tau/shims:/home/pi/.local/bin:/home/pi/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "-w" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "-u" "pi" "tau" "sh" "-c" "umask 002 && exec zsh"
+
+$  tau proxies reload
+--- stdout
+proxy servers
+--- stderr
+--- exit 0
+--- docker
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+set -e
+rm -rf /opt/tau/shims
+mkdir -p /opt/tau/shims
+cd /opt/tau/shims
+cat > 'gh' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call gh -- "$@"
+TAU_SHIM
+chmod 755 'gh'
+cat > 'git' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call git -- "$@"
+TAU_SHIM
+chmod 755 'git'
+
+>>>
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+keep='gh git'
+set -e
+ensure() { # name user uid shared
+  if ! id -u "$2" >/dev/null 2>&1; then
+    useradd -r -u "$3" -g tau-proxies -G tau-clients -d /nonexistent -s /usr/sbin/nologin "$2"
+  fi
+  in=no; id -nG "$2" | tr ' ' '\n' | grep -qx tau-shared && in=yes
+  if [ "$4" = shared ] && [ $in = no ]; then usermod -aG tau-shared "$2"; echo "$1"; fi
+  if [ "$4" != shared ] && [ $in = yes ]; then gpasswd -d "$2" tau-shared >/dev/null; echo "$1"; fi
+  install -d -m 0750 -o "$2" -g tau-clients /run/tau-proxy/"$1"
+}
+ensure 'gh' 'tx-gh' 42042 private
+ensure 'git' 'tx-git' 36891 shared
+for d in /run/tau-proxy/*; do
+  [ -d "$d" ] || continue
+  n=${d##*/}
+  case " $keep " in *" $n "*) continue;; esac
+  pkill -KILL -u "tx-$n" 2>/dev/null || true
+  rm -rf "$d"
+done
+
+>>>
+docker "exec" "-u" "tx-gh" "tau" "tau-proxy" "up" "gh"
+docker "exec" "-u" "tx-git" "tau" "tau-proxy" "up" "git"
+docker "exec" "-u" "tx-gh" "tau" "sh" "-c" "rm -f \"$1\" && mkfifo -m 600 \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+docker "exec" "-d" "-u" "tx-gh" "tau" "sh" "-c" "tau-proxy serve \"$1\" < \"$2\"" "sh" "gh" "/run/tau-proxy/gh/boot"
+docker "exec" "-i" "-u" "tx-gh" "tau" "sh" "-c" "cat > \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+<<<
+{"proxies":{"gh":{"exec":"/opt/tau/proxy-packages/gh-cli/bin/gh","path":"/opt/tau/proxy-packages/gh-cli/bin:/usr/local/bin:/usr/bin:/bin","agent_command":"gh","description":"GitHub CLI","deny":["auth token"],"env":{"GH_HOST":"github.com"},"minted":{}}},"users":{"1000":["gh"],"3984":["gh"]},"roots":{}}
+>>>
+docker "exec" "-u" "tx-git" "tau" "sh" "-c" "rm -f \"$1\" && mkfifo -m 600 \"$1\"" "sh" "/run/tau-proxy/git/boot"
+docker "exec" "-d" "-u" "tx-git" "tau" "sh" "-c" "tau-proxy serve \"$1\" < \"$2\"" "sh" "git" "/run/tau-proxy/git/boot"
+docker "exec" "-i" "-u" "tx-git" "tau" "sh" "-c" "cat > \"$1\"" "sh" "/run/tau-proxy/git/boot"
+<<<
+{"proxies":{"git":{"exec":"/usr/bin/git","agent_command":"git","in_workspace":true,"minted":{"GIT_TOKEN":"minted"}}},"users":{"1000":["git"]},"roots":{"1000":["/srv/shared/workspace"]}}
+>>>
+
+$  tau proxies refresh
+--- stdout
+all proxies
+--- stderr
+--- exit 0
+--- docker
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+keep='gh git'
+set -e
+ensure() { # name user uid shared
+  if ! id -u "$2" >/dev/null 2>&1; then
+    useradd -r -u "$3" -g tau-proxies -G tau-clients -d /nonexistent -s /usr/sbin/nologin "$2"
+  fi
+  in=no; id -nG "$2" | tr ' ' '\n' | grep -qx tau-shared && in=yes
+  if [ "$4" = shared ] && [ $in = no ]; then usermod -aG tau-shared "$2"; echo "$1"; fi
+  if [ "$4" != shared ] && [ $in = yes ]; then gpasswd -d "$2" tau-shared >/dev/null; echo "$1"; fi
+  install -d -m 0750 -o "$2" -g tau-clients /run/tau-proxy/"$1"
+}
+ensure 'gh' 'tx-gh' 42042 private
+ensure 'git' 'tx-git' 36891 shared
+for d in /run/tau-proxy/*; do
+  [ -d "$d" ] || continue
+  n=${d##*/}
+  case " $keep " in *" $n "*) continue;; esac
+  pkill -KILL -u "tx-$n" 2>/dev/null || true
+  rm -rf "$d"
+done
+
+>>>
+docker "exec" "-u" "tx-gh" "tau" "tau-proxy" "up" "gh"
+docker "exec" "-u" "tx-git" "tau" "tau-proxy" "up" "git"
+docker "exec" "-u" "tx-gh" "tau" "sh" "-c" "rm -f \"$1\" && mkfifo -m 600 \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+docker "exec" "-d" "-u" "tx-gh" "tau" "sh" "-c" "tau-proxy serve \"$1\" < \"$2\"" "sh" "gh" "/run/tau-proxy/gh/boot"
+docker "exec" "-i" "-u" "tx-gh" "tau" "sh" "-c" "cat > \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+<<<
+{"proxies":{"gh":{"exec":"/opt/tau/proxy-packages/gh-cli/bin/gh","path":"/opt/tau/proxy-packages/gh-cli/bin:/usr/local/bin:/usr/bin:/bin","agent_command":"gh","description":"GitHub CLI","deny":["auth token"],"env":{"GH_HOST":"github.com"},"minted":{}}},"users":{"1000":["gh"],"3984":["gh"]},"roots":{}}
+>>>
+docker "exec" "-u" "tx-git" "tau" "sh" "-c" "rm -f \"$1\" && mkfifo -m 600 \"$1\"" "sh" "/run/tau-proxy/git/boot"
+docker "exec" "-d" "-u" "tx-git" "tau" "sh" "-c" "tau-proxy serve \"$1\" < \"$2\"" "sh" "git" "/run/tau-proxy/git/boot"
+docker "exec" "-i" "-u" "tx-git" "tau" "sh" "-c" "cat > \"$1\"" "sh" "/run/tau-proxy/git/boot"
+<<<
+{"proxies":{"git":{"exec":"/usr/bin/git","agent_command":"git","in_workspace":true,"minted":{"GIT_TOKEN":"minted"}}},"users":{"1000":["git"]},"roots":{"1000":["/srv/shared/workspace"]}}
+>>>
+
+$  tau proxies refresh git
+--- stdout
+git
+--- stderr
+--- exit 0
+--- docker
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+keep='gh git'
+set -e
+ensure() { # name user uid shared
+  if ! id -u "$2" >/dev/null 2>&1; then
+    useradd -r -u "$3" -g tau-proxies -G tau-clients -d /nonexistent -s /usr/sbin/nologin "$2"
+  fi
+  in=no; id -nG "$2" | tr ' ' '\n' | grep -qx tau-shared && in=yes
+  if [ "$4" = shared ] && [ $in = no ]; then usermod -aG tau-shared "$2"; echo "$1"; fi
+  if [ "$4" != shared ] && [ $in = yes ]; then gpasswd -d "$2" tau-shared >/dev/null; echo "$1"; fi
+  install -d -m 0750 -o "$2" -g tau-clients /run/tau-proxy/"$1"
+}
+ensure 'gh' 'tx-gh' 42042 private
+ensure 'git' 'tx-git' 36891 shared
+for d in /run/tau-proxy/*; do
+  [ -d "$d" ] || continue
+  n=${d##*/}
+  case " $keep " in *" $n "*) continue;; esac
+  pkill -KILL -u "tx-$n" 2>/dev/null || true
+  rm -rf "$d"
+done
+
+>>>
+docker "exec" "-u" "tx-git" "tau" "tau-proxy" "up" "git"
+docker "exec" "-u" "tx-git" "tau" "sh" "-c" "rm -f \"$1\" && mkfifo -m 600 \"$1\"" "sh" "/run/tau-proxy/git/boot"
+docker "exec" "-d" "-u" "tx-git" "tau" "sh" "-c" "tau-proxy serve \"$1\" < \"$2\"" "sh" "git" "/run/tau-proxy/git/boot"
+docker "exec" "-i" "-u" "tx-git" "tau" "sh" "-c" "cat > \"$1\"" "sh" "/run/tau-proxy/git/boot"
+<<<
+{"proxies":{"git":{"exec":"/usr/bin/git","agent_command":"git","in_workspace":true,"minted":{"GIT_TOKEN":"minted"}}},"users":{"1000":["git"]},"roots":{"1000":["/srv/shared/workspace"]}}
+>>>
+
+$  tau proxies refresh nope
+--- stdout
+--- stderr
+Error: no proxy "nope" (defined: gh, git)
+--- exit 1
+
+$  tau proxies deactivate git
+--- stdout
+git
+--- stderr
+--- exit 0
+--- docker
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+set -e
+rm -rf /opt/tau/shims
+mkdir -p /opt/tau/shims
+cd /opt/tau/shims
+cat > 'gh' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call gh -- "$@"
+TAU_SHIM
+chmod 755 'gh'
+cat > 'git' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call git -- "$@"
+TAU_SHIM
+chmod 755 'git'
+
+>>>
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+keep='gh'
+set -e
+ensure() { # name user uid shared
+  if ! id -u "$2" >/dev/null 2>&1; then
+    useradd -r -u "$3" -g tau-proxies -G tau-clients -d /nonexistent -s /usr/sbin/nologin "$2"
+  fi
+  in=no; id -nG "$2" | tr ' ' '\n' | grep -qx tau-shared && in=yes
+  if [ "$4" = shared ] && [ $in = no ]; then usermod -aG tau-shared "$2"; echo "$1"; fi
+  if [ "$4" != shared ] && [ $in = yes ]; then gpasswd -d "$2" tau-shared >/dev/null; echo "$1"; fi
+  install -d -m 0750 -o "$2" -g tau-clients /run/tau-proxy/"$1"
+}
+ensure 'gh' 'tx-gh' 42042 private
+for d in /run/tau-proxy/*; do
+  [ -d "$d" ] || continue
+  n=${d##*/}
+  case " $keep " in *" $n "*) continue;; esac
+  pkill -KILL -u "tx-$n" 2>/dev/null || true
+  rm -rf "$d"
+done
+
+>>>
+docker "exec" "-u" "tx-gh" "tau" "tau-proxy" "up" "gh"
+docker "exec" "-u" "tx-gh" "tau" "sh" "-c" "rm -f \"$1\" && mkfifo -m 600 \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+docker "exec" "-d" "-u" "tx-gh" "tau" "sh" "-c" "tau-proxy serve \"$1\" < \"$2\"" "sh" "gh" "/run/tau-proxy/gh/boot"
+docker "exec" "-i" "-u" "tx-gh" "tau" "sh" "-c" "cat > \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+<<<
+{"proxies":{"gh":{"exec":"/opt/tau/proxy-packages/gh-cli/bin/gh","path":"/opt/tau/proxy-packages/gh-cli/bin:/usr/local/bin:/usr/bin:/bin","agent_command":"gh","description":"GitHub CLI","deny":["auth token"],"env":{"GH_HOST":"github.com"},"minted":{}}},"users":{"1000":["gh"],"3984":["gh"]},"roots":{}}
+>>>
+
+$  tau restart
+--- stdout
+restarted
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+docker "container" "inspect" "tau"
+docker "rm" "-f" "tau"
+docker "run" "-d" "--name" "tau" "--security-opt" "no-new-privileges" "-e" "TAU_PORTS=8400-8409" "-p" "127.0.0.1:8400-8409:8400-8409" "-v" "$ROOT/home/.tau/treehouse:/home/pi/.treehouse" "-v" "$ROOT/home/.tau/scripts:/home/pi/scripts" "-v" "$ROOT/home/.tau/share:/home/pi/share" "-v" "$ROOT/home/.tau/pi:/home/pi/.pi" "-v" "$ROOT/home/.tau/workspace:/srv/shared/workspace" "-v" "$ROOT/home/.agents/skills/prune:/home/pi/.pi/agent/skills/prune" "-v" "$ROOT/home/more-skills/extra:/home/pi/.pi/agent/skills/extra" "-v" "$ROOT/home/dev/live:/srv/shared/workspace/live" "-v" "$ROOT/home/.tau/profiles/work/treehouse:/home/p-work/.treehouse" "-v" "$ROOT/home/.tau/profiles/work/scripts:/home/p-work/scripts" "-v" "$ROOT/home/.tau/profiles/work/share:/home/p-work/share" "-v" "$ROOT/home/.tau/profiles/work/pi:/home/p-work/.pi" "-v" "$ROOT/home/rules:/opt/tau/rules:ro" "tau:latest"
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+set -e
+rm -rf /opt/tau/shims
+mkdir -p /opt/tau/shims
+cd /opt/tau/shims
+cat > 'gh' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call gh -- "$@"
+TAU_SHIM
+chmod 755 'gh'
+cat > 'git' <<'TAU_SHIM'
+#!/bin/sh
+exec tau-proxy call git -- "$@"
+TAU_SHIM
+chmod 755 'git'
+
+>>>
+docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
+<<<
+keep='gh'
+set -e
+ensure() { # name user uid shared
+  if ! id -u "$2" >/dev/null 2>&1; then
+    useradd -r -u "$3" -g tau-proxies -G tau-clients -d /nonexistent -s /usr/sbin/nologin "$2"
+  fi
+  in=no; id -nG "$2" | tr ' ' '\n' | grep -qx tau-shared && in=yes
+  if [ "$4" = shared ] && [ $in = no ]; then usermod -aG tau-shared "$2"; echo "$1"; fi
+  if [ "$4" != shared ] && [ $in = yes ]; then gpasswd -d "$2" tau-shared >/dev/null; echo "$1"; fi
+  install -d -m 0750 -o "$2" -g tau-clients /run/tau-proxy/"$1"
+}
+ensure 'gh' 'tx-gh' 42042 private
+for d in /run/tau-proxy/*; do
+  [ -d "$d" ] || continue
+  n=${d##*/}
+  case " $keep " in *" $n "*) continue;; esac
+  pkill -KILL -u "tx-$n" 2>/dev/null || true
+  rm -rf "$d"
+done
+
+>>>
+docker "exec" "-u" "tx-gh" "tau" "tau-proxy" "up" "gh"
+docker "exec" "-u" "tx-gh" "tau" "sh" "-c" "rm -f \"$1\" && mkfifo -m 600 \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+docker "exec" "-d" "-u" "tx-gh" "tau" "sh" "-c" "tau-proxy serve \"$1\" < \"$2\"" "sh" "gh" "/run/tau-proxy/gh/boot"
+docker "exec" "-i" "-u" "tx-gh" "tau" "sh" "-c" "cat > \"$1\"" "sh" "/run/tau-proxy/gh/boot"
+<<<
+{"proxies":{"gh":{"exec":"/opt/tau/proxy-packages/gh-cli/bin/gh","path":"/opt/tau/proxy-packages/gh-cli/bin:/usr/local/bin:/usr/bin:/bin","agent_command":"gh","description":"GitHub CLI","deny":["auth token"],"env":{"GH_HOST":"github.com"},"minted":{}}},"users":{"1000":["gh"],"3984":["gh"]},"roots":{}}
+>>>
+
+$  tau stop
+--- stdout
+stopped
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "tau"
+docker "rm" "-f" "tau"
+
+$  tau stop
+--- stdout
+not-running
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "tau"
+
+$  tau restart
+--- stdout
+not-running
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
+
+$  tau build --ignore-drift
+--- stdout
+--- stderr
+--- exit 0
+--- docker
+docker "build" "-f" "-" "-t" "tau:latest" "--label" "tau.config-hash=7b5faf7cee6d71494a8504ef36247b4dbd39b16ab609a2a3161a584f6cd23608" "$ROOT/repo"
+<<<
+FROM scratch
+USER root
+RUN useradd -m -u 3984 -d /home/p-work -s /bin/zsh -G tau-clients p-work && chmod 700 /home/p-work && usermod -aG tau-shared p-work && \
+    mkdir -p /home/p-work/.treehouse /home/p-work/share /home/p-work/.config/tau && \
+    ln -s /home/p-work/.pi/agent/treehouse /home/p-work/.config/treehouse && \
+    chown -R p-work:p-work /home/p-work
+COPY --chown=3984:3984 zshrc.base /home/p-work/.zshrc
+USER root
+RUN install -d -o pi -g pi /etc/tau/installed
+# package: jq
+USER root
+RUN bash -eo pipefail <<'TAU_EOS'
+(
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends jq
+rm -rf /var/lib/apt/lists/*
+)
+printf '%s\n' 'b550cf8ed7e4d985d70bb8f349e16320e9d126270dc1a255800a4d99bcff65ae' > /etc/tau/installed/jq
+TAU_EOS
+# package: tool
+USER root
+ENV TOOL_HOME="/opt/tool"
+RUN bash -eo pipefail <<'TAU_EOS'
+export version='1.2'
+if (
+command -v tool
+) >/dev/null 2>&1; then
+echo "tau: tool: already installed, skipping"
+else
+(
+echo install tool
+)
+fi
+printf '%s\n' 'ebbf04bcf40f2b98630646a7476c6f2b4eebc2025c93ab374f83b33b7ef5e3eb' > /etc/tau/installed/tool
+TAU_EOS
+# package: mine
+USER pi
+RUN bash -eo pipefail <<'TAU_EOS'
+(
+echo mine
+)
+printf '%s\n' '7fad6390edd558ae3134d96dd6a0d58df350502c53ff872950d8863a13c79668' > /etc/tau/installed/mine
+TAU_EOS
+USER root
+RUN install -d -o p-work -g p-work /etc/tau/installed/p-work
+USER root
+RUN install -d -m 750 -o root -g tau-proxies /opt/tau/proxy-packages /etc/tau/proxy-installed
+# proxy package: gh-cli
+RUN bash -eo pipefail <<'TAU_EOS'
+umask 027
+export PREFIX='/opt/tau/proxy-packages/gh-cli'
+mkdir -p "$PREFIX"
+if (
+test -x "$PREFIX/bin/gh"
+) >/dev/null 2>&1; then
+echo "tau: proxy package gh-cli: already installed, skipping"
+else
+(
+echo gh
+)
+fi
+chown -R root:tau-proxies "$PREFIX"
+chmod -R o-rwx "$PREFIX"
+chmod 750 '/opt/tau/proxy-packages/gh-cli'
+test -x '/opt/tau/proxy-packages/gh-cli/bin/gh' || { echo "tau: proxy package gh-cli: /opt/tau/proxy-packages/gh-cli/bin/gh is missing or not executable" >&2; exit 1; }
+printf '%s\n' 'fe5f7e2981839b3a35a9d9f8becffa50aa87b023352a5dd14ba9999beaf3db2b' > /etc/tau/proxy-installed/gh-cli
+TAU_EOS
+USER pi
+CMD ["pi"]
+
+>>>
+
+$  tau status
+--- stdout
+PROFILE   CONTAINER     IMAGE     PACKAGES            SKILLS
+default   not running   current   2 need a decision   in sync
+--- stderr
+--- exit 0
+--- docker
+docker "container" "inspect" "tau"
+docker "image" "inspect" "-f" "{{index .Config.Labels \"tau.config-hash\"}}" "tau:latest"
+
+$  tau workspaces rm live
+--- stdout
+--- stderr
+tau: unregistered live: your directory $ROOT/home/dev/live is untouched
+tau: applies on the next tau start
+--- exit 0
+--- docker
+docker "container" "inspect" "tau"
+
+$  tau -p nope status
+--- stdout
+--- stderr
+Error: no profile "nope" (tau profiles new nope creates it)
+--- exit 1
+
+$  tau bogus
+--- stdout
+--- stderr
+Error: unknown command "bogus" for "tau"
+Run 'tau --help' for usage.
+--- exit 1
+
+$  tau sessions
+--- stdout
+manage sessions
+
+Usage:
+  tau sessions [flags]
+  tau sessions [command]
+
+Available Commands:
+  attach      attach to a session
+  kill        end a session
+  list        list sessions
+  new         start a new session
+
+Flags:
+  -h, --help   help for sessions
+
+Global Flags:
+  -p, --profile NAME   act on the profile NAME (default: $TAU_PROFILE, else the default profile)
+
+Use "tau sessions [command] --help" for more information about a command.
+--- stderr
+--- exit 0
+
+$  tau -i
+--- stdout
+--- stderr
+Error: the interactive interface needs a terminal
+--- exit 1
+
+=== files under HOME
+./ -rwxr-xr-x
+.agents/ -rwxr-xr-x
+.agents/skills/ -rwxr-xr-x
+.agents/skills/prune/ -rwxr-xr-x
+.agents/skills/prune/SKILL.md -rw-r--r--
+# prune
+
+.agents/skills/voice/ -rwxr-xr-x
+.agents/skills/voice/SKILL.md -rw-r--r--
+# voice
+
+.tau/ -rwxr-xr-x
+.tau/.env -rw-------
+API_TOKEN=abcdefgh
+
+.tau/config.runtime.yaml -rw-r--r--
+packages:
+  jq:
+    apt: [jq]
+  tool:
+    needs: [jq]
+    check: command -v tool
+    script: |
+      echo install tool
+    vars:
+      version: "1.2"
+    env:
+      TOOL_HOME: /opt/tool
+  mine:
+    as: user
+    script: echo mine changed
+  extra:
+    apt: [htop]
+
+.tau/config.yaml -rw-r--r--
+# hand-written config
+rules: ~/rules
+packages:
+  jq:
+    apt: [jq]
+  tool:
+    needs: [jq]
+    check: command -v tool
+    script: |
+      echo install tool
+    vars:
+      version: "1.2"
+    env:
+      TOOL_HOME: /opt/tool
+  mine:
+    as: user
+    script: echo mine
+skills:
+  paths:
+    - ~/.agents/skills
+  active:
+    - prune
+    - ~/more-skills/extra
+proxies:
+  packages:
+    gh-cli:
+      script: echo gh
+      check: test -x "$PREFIX/bin/gh"
+  defs:
+    gh:
+      package: gh-cli
+      binary: bin/gh
+      agent_command: gh
+      description: GitHub CLI
+      deny: [auth token]
+    git:
+      system_binary: /usr/bin/git
+      agent_command: git
+      runs_in: agent_directory
+      env_from: printf 'export GIT_TOKEN=minted\n'
+  active:
+    - gh
+workspaces:
+  live: {}
+
+.tau/pi/ -rwxr-xr-x
+.tau/pi/agent/ -rwxr-xr-x
+.tau/pi/agent/settings.json -rw-r--r--
+{}
+
+.tau/pi/agent/skills/ -rwxr-xr-x
+.tau/pi/agent/treehouse/ -rwxr-xr-x
+.tau/profiles/ -rwxr-xr-x
+.tau/profiles/work/ -rwxr-xr-x
+.tau/profiles/work/config.yaml -rw-r--r--
+workspaces:
+  mode: shared
+proxies:
+  active:
+    - gh
+
+.tau/profiles/work/pi/ -rwxr-xr-x
+.tau/profiles/work/pi/agent/ -rwxr-xr-x
+.tau/profiles/work/pi/agent/settings.json -rw-r--r--
+{}
+
+.tau/profiles/work/pi/agent/skills/ -rwxr-xr-x
+.tau/profiles/work/pi/agent/treehouse/ -rwxr-xr-x
+.tau/profiles/work/scripts/ -rwxr-xr-x
+.tau/profiles/work/share/ -rwxr-xr-x
+.tau/profiles/work/treehouse/ -rwxr-xr-x
+.tau/scripts/ -rwxr-xr-x
+.tau/secrets/ -rwxr-xr-x
+.tau/secrets/gh.env -rw-r--r--
+GH_HOST=github.com
+
+.tau/share/ -rwxr-xr-x
+.tau/treehouse/ -rwxr-xr-x
+.tau/workspace/ -rwxr-xr-x
+.tau/workspace/app/ -rwxr-xr-x
+.tau/workspace/app/main.go -rw-r--r--
+package main
+
+dev/ -rwxr-xr-x
+dev/app/ -rwxr-xr-x
+dev/app/main.go -rw-r--r--
+package main
+
+dev/live/ -rwxr-xr-x
+dev/live/notes.md -rw-r--r--
+notes
+
+more-skills/ -rwxr-xr-x
+more-skills/extra/ -rwxr-xr-x
+more-skills/extra/SKILL.md -rw-r--r--
+# extra
+
+rules/ -rwxr-xr-x
+rules/ast-grep/ -rwxr-xr-x
+rules/ast-grep/rule.yml -rw-r--r--
+id: r
+
