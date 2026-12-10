@@ -89,7 +89,8 @@ matches no effort offers the efforts like it, or a new one. Feedback goes to one
 session, or to a new session when you leave out `--to`. Tau does not write feedback to
 the log. Killing a session ends its effort, and a new session of the same name starts
 on none. Recreating or stopping the container ends every session's effort. After 20
-model calls with changes and no log line, the agent gets a reminder to log.
+model calls with changes and no log line, the agent gets a reminder. It tells the
+agent to log only a meaningful decision with a result, and otherwise to carry on.
 
 ## The terminal UI
 
@@ -129,6 +130,8 @@ In efforts, the list of efforts is above and the selected effort's log is below.
 the log, `x` or `space` marks a line and `f` writes feedback on the marked lines, or
 on the line under the cursor. Then you choose the session to send it to, or a new
 one. In the list, `n` starts an effort, `a` puts a session on it and `u` takes one off.
+In either pane, `e` shows the whole log as YAML in a floating pane, at the line under
+the cursor when you are in the log. `e` or `esc` closes it.
 
 In sessions, the list takes a third of the height. The selected session's screen takes
 the other two thirds, in the colours the session draws, and refreshes four times a

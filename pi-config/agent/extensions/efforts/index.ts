@@ -160,7 +160,7 @@ export default function (pi: ExtensionAPI) {
 		pi.sendMessage(
 			{
 				customType: "effort-reminder",
-				content: `${REMIND_EVERY} model calls have passed since the last line in the log of the effort ${effortName(file)}, and this session changed something since. If it made a decision worth a line, log it with effort_log.`,
+				content: `${REMIND_EVERY} model calls have passed since the last line in the log of the effort ${effortName(file)}. Log a line only if this session made a meaningful decision since then, such as a fork chosen, a pivot or a blocker, and that decision has a meaningful result you can point to. Do not log the last thing you did, and do not log to answer this reminder. If nothing qualifies, carry on without logging.`,
 				display: true,
 			},
 			{ deliverAs: "steer" },

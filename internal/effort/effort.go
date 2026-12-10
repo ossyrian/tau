@@ -4,9 +4,8 @@
 // the decisions they make, and nothing edits a line once it is written.
 //
 // The user, and only the user, chooses which session works on which effort:
-// tau writes one file per session to a state directory that the container
-// mounts read-only. A subagent works on the effort of the session that
-// spawned it.
+// tau, or /effort in Pi, writes one file per session to a state directory.
+// A subagent works on the effort of the session that spawned it.
 package effort
 
 import (
@@ -27,6 +26,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/ossyrian/tau/internal/name"
 	"github.com/sahilm/fuzzy"
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -447,6 +447,43 @@ func (e Entry) Cells(loc *time.Location) []string {
 		strconv.Itoa(e.Line), e.TS.In(loc).Format("01-02 15:04"), clean(e.Session),
 		clean(e.Phase), clean(e.Decision), clean(e.Evidence), clean(e.Result),
 	}
+}
+
+// yamlEntry is an entry as YAML shows it: the JSON fields in their order,
+// after the line number that names it.
+type yamlEntry struct {
+	Line      int       `yaml:"line"`
+	TS        time.Time `yaml:"ts"`
+	Session   string    `yaml:"session"`
+	SessionID string    `yaml:"session_id"`
+	Phase     string    `yaml:"phase"`
+	Decision  string    `yaml:"decision"`
+	Evidence  string    `yaml:"evidence"`
+	Result    string    `yaml:"result"`
+}
+
+// YAML is the entry in full as a one-item YAML sequence, so entries joined
+// in order read as the whole log. An agent wrote the text, so escape
+// sequences and control characters are removed; line breaks stay. The time
+// is in loc.
+func (e Entry) YAML(loc *time.Location) (string, error) {
+	var b strings.Builder
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	err := enc.Encode([]yamlEntry{{
+		Line: e.Line, TS: e.TS.In(loc), Session: cleanText(e.Session), SessionID: cleanText(e.SessionID),
+		Phase: cleanText(e.Phase), Decision: cleanText(e.Decision), Evidence: cleanText(e.Evidence), Result: cleanText(e.Result),
+	}})
+	return b.String(), errors.Join(err, enc.Close())
+}
+
+// cleanText is clean that keeps line breaks.
+func cleanText(s string) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	for i, l := range lines {
+		lines[i] = clean(l)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ContainerDir is where the container mounts a profile's logs, from the

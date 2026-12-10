@@ -3,10 +3,13 @@ package effort
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func newStore(t *testing.T) *Store {
@@ -302,6 +305,31 @@ func TestCellsHoldNoEscapeSequencesOrLineBreaks(t *testing.T) {
 	}
 	if got := e.Cells(time.UTC); got[1] != "12-10 09:02" || got[2] != "main" || got[4] != "red text and a bell" || got[5] != "link" {
 		t.Errorf("cells %q", got)
+	}
+}
+
+func TestYAMLKeepsEveryFieldAndLineBreakButNoEscapeSequence(t *testing.T) {
+	e := Entry{
+		Line: 4, TS: time.Date(2026, 12, 10, 9, 2, 0, 0, time.UTC), Session: "main", SessionID: "a1",
+		Phase: "frame", Decision: "red \x1b[31mtext\x1b[0m\nand a bell\a", Evidence: "ci/9", Result: "ok",
+	}
+	out, err := e.YAML(time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(out, "\x1b\a") {
+		t.Errorf("an escape sequence or control character survived:\n%s", out)
+	}
+	var back []map[string]any
+	if err := yaml.Unmarshal([]byte(out), &back); err != nil || len(back) != 1 {
+		t.Fatalf("not a one-item YAML sequence: %v\n%s", err, out)
+	}
+	want := map[string]any{
+		"line": 4, "ts": time.Date(2026, 12, 10, 9, 2, 0, 0, time.UTC), "session": "main", "session_id": "a1",
+		"phase": "frame", "decision": "red text\nand a bell", "evidence": "ci/9", "result": "ok",
+	}
+	if !reflect.DeepEqual(back[0], want) {
+		t.Errorf("read back %v\nwant %v", back[0], want)
 	}
 }
 

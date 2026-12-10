@@ -12,9 +12,12 @@ import (
 	bkey "charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/ossyrian/tau/internal/effort"
 	"github.com/ossyrian/tau/internal/render"
 	"github.com/ossyrian/tau/internal/tau"
+	"github.com/ossyrian/tau/internal/theme"
 )
 
 // effortStep is what the efforts section is doing with the keyboard.
@@ -72,6 +75,13 @@ type effortsSection struct {
 	note    string
 	purpose targetPurpose
 	target  *picker
+
+	// expanded shows the shown log in full, as YAML, in a pane that floats
+	// over the section.
+	expanded bool
+	yaml     *detail
+	yamlFor  string // the log, entry count and width yaml holds text for
+	jumpTo   int    // the entry to scroll to when the text is next built; 0 for none
 }
 
 func newEfforts(prof *tau.Profile) *effortsSection {
@@ -81,6 +91,7 @@ func newEfforts(prof *tau.Profile) *effortsSection {
 		log:    newPicker(append([]string{" "}, effort.Columns...)...),
 		target: newPicker("SESSION"),
 		marked: map[int]bool{},
+		yaml:   newDetail(),
 	}
 }
 
@@ -103,10 +114,10 @@ func (s *effortsSection) PaneAt(y int) int {
 	return 0
 }
 
-// Capturing is true while a text input, a filter or the session chooser has
-// the keyboard.
+// Capturing is true while a text input, a filter, the session chooser or the
+// floating log has the keyboard.
 func (s *effortsSection) Capturing() bool {
-	return s.step != effortBrowse || s.list.Capturing() || s.log.Capturing()
+	return s.expanded || s.step != effortBrowse || s.list.Capturing() || s.log.Capturing()
 }
 
 // Enter loads the efforts and their logs.
@@ -133,6 +144,9 @@ func (s *effortsSection) load() tea.Cmd {
 
 // Keys lists the bindings for the help line.
 func (s *effortsSection) Keys() []bkey.Binding {
+	if s.expanded {
+		return []bkey.Binding{binding("e", "e/esc", "close"), binding("j", "j/k", "scroll"), binding("ctrl+d", "ctrl+d/u", "half page")}
+	}
 	switch s.step {
 	case effortNaming, effortNote:
 		return []bkey.Binding{binding("enter", "enter", "next"), binding("esc", "esc", "cancel")}
@@ -143,7 +157,7 @@ func (s *effortsSection) Keys() []bkey.Binding {
 		if s.log.Capturing() {
 			return s.log.Keys()
 		}
-		keys := []bkey.Binding{binding("x", "x/space", "mark"), binding("f", "f", "feedback")}
+		keys := []bkey.Binding{binding("x", "x/space", "mark"), binding("f", "f", "feedback"), binding("e", "e", "expand")}
 		if len(s.marked) > 0 {
 			keys = append(keys, binding("esc", "esc", "clear marks"))
 		}
@@ -152,7 +166,7 @@ func (s *effortsSection) Keys() []bkey.Binding {
 	if s.list.Capturing() {
 		return s.list.Keys()
 	}
-	return append([]bkey.Binding{binding("n", "n", "new"), binding("a", "a", "activate for a session"), binding("u", "u", "deactivate")}, s.list.Keys()...)
+	return append([]bkey.Binding{binding("n", "n", "new"), binding("a", "a", "activate for a session"), binding("u", "u", "deactivate"), binding("e", "e", "expand")}, s.list.Keys()...)
 }
 
 func (s *effortsSection) selected() (effort.Effort, bool) {
@@ -262,6 +276,9 @@ func (s *effortsSection) Update(msg tea.Msg) tea.Cmd {
 // mouse scrolls or selects in the pane under the pointer. A row's line in the
 // picker is one less than its line in the pane, below the heading.
 func (s *effortsSection) mouse(msg tea.MouseMsg) tea.Cmd {
+	if s.expanded {
+		return s.yaml.Update(msg)
+	}
 	if s.step != effortBrowse {
 		return nil
 	}
@@ -284,6 +301,13 @@ func (s *effortsSection) mouse(msg tea.MouseMsg) tea.Cmd {
 }
 
 func (s *effortsSection) key(msg tea.KeyPressMsg) tea.Cmd {
+	if s.expanded {
+		if k := msg.String(); k == "e" || k == "esc" {
+			s.expanded = false
+			return nil
+		}
+		return s.yaml.Update(msg)
+	}
 	switch s.step {
 	case effortNaming, effortNote:
 		return s.typing(msg)
@@ -320,6 +344,9 @@ func (s *effortsSection) key(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		return s.choose(forDeactivate, e.Sessions, false)
+	case "e":
+		s.expand(0)
+		return nil
 	}
 	cmd := s.list.Update(msg)
 	s.syncLog()
@@ -352,8 +379,88 @@ func (s *effortsSection) logKey(msg tea.KeyPressMsg) tea.Cmd {
 		s.step = effortNote
 		s.input = newInput("what the agent should know about these lines", 60)
 		return s.input.Focus()
+	case "e":
+		var line int
+		if r, ok := s.log.Selected(); ok {
+			line, _ = strconv.Atoi(r.Key)
+		}
+		s.expand(line)
+		return nil
 	}
 	return s.log.Update(msg)
+}
+
+// expand opens the floating log at the entry on line, or at the top for 0.
+func (s *effortsSection) expand(line int) {
+	if len(s.efforts) == 0 {
+		return
+	}
+	s.expanded, s.jumpTo, s.yamlFor = true, line, ""
+	s.yaml.vp.GotoTop()
+}
+
+// yamlLines are the shown log as coloured YAML, wrapped to w cells, and the
+// first line of each entry by its line number.
+func (s *effortsSection) yamlLines(w int) ([]string, map[int]int) {
+	log := s.logs[s.shown]
+	var out []string
+	starts := make(map[int]int, len(log.Entries))
+	for _, e := range log.Entries {
+		text, err := e.YAML(time.Local)
+		if err != nil {
+			text = fmt.Sprintf("# line %d: %v\n", e.Line, err)
+		}
+		starts[e.Line] = len(out)
+		var wrapped []string
+		for l := range strings.Lines(text) {
+			wrapped = append(wrapped, hang(strings.TrimSuffix(l, "\n"), w)...)
+		}
+		out = append(out, strings.Split(highlight("yaml", strings.Join(wrapped, "\n")), "\n")...)
+	}
+	for _, n := range log.Bad {
+		out = append(out, fmt.Sprintf("# line %d is not an entry", n))
+	}
+	return out, starts
+}
+
+// hang wraps a YAML line to w cells. The lines it wraps onto start under the
+// value, so the keys stay in a clear column.
+func hang(line string, w int) []string {
+	if ansi.StringWidth(line) <= w {
+		return []string{line}
+	}
+	indent := len(line) - len(strings.TrimLeft(line, " -"))
+	if i := strings.Index(line, ": "); i >= 0 && i+2 <= w/2 {
+		indent = i + 2
+	}
+	parts := strings.Split(ansi.Wrap(line[indent:], max(w-indent, 1), ""), "\n")
+	parts[0] = line[:indent] + parts[0]
+	for i := 1; i < len(parts); i++ {
+		parts[i] = strings.Repeat(" ", indent) + parts[i]
+	}
+	return parts
+}
+
+// float draws the floating log over screen, the section's w×h cells.
+func (s *effortsSection) float(screen string, w, h int) string {
+	bw, bh := max(w-4, 20), max(h-2, 6)
+	pw, ph := bw-2, bh-2
+	iw, ih := inner(pw, ph)
+	log := s.logs[s.shown]
+	s.yaml.SetSize(iw, ih)
+	if key := fmt.Sprintf("%s %d %d", log.File, len(log.Entries), iw); key != s.yamlFor {
+		s.yamlFor = key
+		lines, starts := s.yamlLines(iw)
+		s.yaml.vp.SetContentLines(lines)
+		if s.jumpTo > 0 {
+			s.yaml.vp.SetYOffset(starts[s.jumpTo])
+		}
+		s.jumpTo = 0
+	}
+	body := paneWithBar(log.File, "yaml", pw, ph, true, s.yaml.View(), s.yaml.Bar())
+	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Accent.GetForeground()).Render(body)
+	return lipgloss.NewCompositor(lipgloss.NewLayer(screen),
+		lipgloss.NewLayer(box).X(max((w-bw)/2, 0)).Y(max((h-bh)/2, 0)).Z(1)).Render()
 }
 
 // choose opens the session chooser with sessions, and with a row for a new
@@ -463,6 +570,9 @@ func (s *effortsSection) View(w, h int) string {
 			title = fmt.Sprintf("feedback on %s, %s", s.shown, linesText(s.markedLines()))
 		}
 		return column(pane(title, w, 3, true, s.input.View()), s.body(w, h-3))
+	}
+	if s.expanded {
+		return s.float(s.body(w, h), w, h)
 	}
 	return s.body(w, h)
 }
