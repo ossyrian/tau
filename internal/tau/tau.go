@@ -16,6 +16,7 @@ import (
 	"github.com/ossyrian/tau/internal/build"
 	"github.com/ossyrian/tau/internal/config"
 	"github.com/ossyrian/tau/internal/container"
+	"github.com/ossyrian/tau/internal/effort"
 	"github.com/ossyrian/tau/internal/hostclip"
 	"github.com/ossyrian/tau/internal/profile"
 	"github.com/ossyrian/tau/internal/proxy"
@@ -69,6 +70,7 @@ type Profile struct {
 	Skills     *skills.Store
 	Proxies    *proxy.Store
 	Workspaces *workspace.Store
+	Efforts    *effort.Store
 }
 
 // Open wires the tau home that o describes. It reads nothing yet.
@@ -123,6 +125,7 @@ func (t *Tau) Profile(name string) (*Profile, error) {
 			Dir: p.Dir, Root: host, Home: t.Home, Mount: agentDir(dest),
 			Clone: workspace.CloneDir, Merge: workspace.MergeDir,
 		},
+		Efforts: &effort.Store{Dir: p.Efforts(), StateDir: p.EffortState(), Now: time.Now},
 	}
 	t.open[p.Name] = open
 	return open, nil

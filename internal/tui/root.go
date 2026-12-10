@@ -100,7 +100,7 @@ func NewRoot(prof *tau.Profile) Root {
 		spin:  newSpinner(),
 		help:  newHelp(80),
 		sections: []section{
-			newHome(prof, sup), newSessions(prof, sup), newSkills(prof), newPackages(prof),
+			newHome(prof, sup), newSessions(prof, sup), newEfforts(prof), newSkills(prof), newPackages(prof),
 			newEnv(prof), newProxies(prof), newWorkspaces(prof),
 		},
 	}
@@ -137,7 +137,8 @@ func (m *Root) poll() tea.Cmd {
 				err = errNotRunning
 			}
 		}
-		return snapshotMsg{infos, screens, err, time.Now()}
+		efforts, effortErr := prof.Tau.SessionEfforts()
+		return snapshotMsg{infos, screens, efforts, errors.Join(err, effortErr), time.Now()}
 	}
 }
 

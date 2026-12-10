@@ -53,9 +53,37 @@ Run `tau -h` for the other commands:
 | `workspaces` | add a project as a copy, or `--live` to mount the real directory |
 | `profiles` | create profiles and set their workspace mode |
 | `proxies` | list, activate, deactivate, refresh and reload proxies, and set their variables |
+| `efforts` | start efforts, show their logs, choose which session works on which, and send feedback |
 
 `tau workspaces cd NAME` and `tau workspaces add` print the host path, so
 `cd "$(tau workspaces cd NAME)"` changes your shell's directory.
+
+## Efforts
+
+An effort is the work to do one thing, such as creating a new service, across
+sessions and repos. Its log, `~/.tau/efforts/<date>-<name>.jsonl`, is the single
+source of truth for it. Each line records one decision. The line holds the time, the
+session's tmux name and Pi session id, the phase, the decision, the evidence and the
+result. A line holds no reasoning. A reason belongs in code, a test or a commit, and
+the evidence points at it.
+
+```bash
+tau efforts new new-service          # an empty log; prints its path
+tau new main --effort new-service    # a session that works on it
+tau efforts activate new-service s2  # or put a running session on it
+tau efforts deactivate s2
+tau efforts show new-service         # the log as a table; # is the line number
+tau efforts feedback new-service --lines 4,7 --to main "use the org template"
+```
+
+Only you choose which session works on which effort. An agent cannot. A subagent works
+on the effort of the session that spawned it. The session's Pi footer shows its
+effort. Agents append to the log with the `effort_log` tool. The tool refuses when no
+effort applies, and agents cannot edit or delete a line. `--effort` with a name that
+matches no effort offers the efforts like it, or a new one. Feedback goes to one
+session, or to a new session when you leave out `--to`. Tau does not write feedback to
+the log. Killing a session ends its effort, and a new session of the same name starts
+on none.
 
 ## The terminal UI
 
@@ -91,6 +119,11 @@ You can also use the mouse. Click a menu item to open it, and click a row to sel
 it. Click the selected row again for `enter`. The wheel scrolls the pane under the
 pointer.
 
+In efforts, the list of efforts is above and the selected effort's log is below. In
+the log, `x` or `space` marks a line and `f` writes feedback on the marked lines, or
+on the line under the cursor. Then you choose the session to send it to, or a new
+one. In the list, `n` starts an effort, `a` puts a session on it and `u` takes one off.
+
 In sessions, the list takes a third of the height. The selected session's screen takes
 the other two thirds, in the colours the session draws, and refreshes four times a
 second. The screen pane starts in normal mode, where the keys above navigate. `ctrl+i`
@@ -119,6 +152,8 @@ not track any of it.
 | `workspace/` | `/workspace` | project copies and live mounts |
 | `scripts/` | `~/scripts` | the agent's scripts |
 | `share/` | `~/share` | files the agent gives you |
+| `efforts/` | `~/efforts` | effort logs |
+| `.effort/` | `~/.effort`, read-only | the effort each session works on |
 | `treehouse/` | `~/.treehouse` | git worktree pools |
 | `secrets/` | | proxy secrets, never mounted |
 | `profiles/NAME/` | | the same layout for another profile |

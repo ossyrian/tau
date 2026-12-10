@@ -53,11 +53,13 @@ func TestPathsBelongToTheProfile(t *testing.T) {
 		"config": p.ConfigFile(), "runtime": p.RuntimeFile(), "pi": p.PiDir(), "env": p.EnvFile(),
 		"zshrc": p.Zshrc(), "vimrc": p.Vimrc(), "git": p.GitConfig(), "scripts": p.Scripts(),
 		"share": p.Share(), "treehouse": p.Treehouse(), "workspace": p.Workspace(),
+		"efforts": p.Efforts(), "effort state": p.EffortState(),
 	}
 	want := map[string]string{
 		"config": d + "/config.yaml", "runtime": d + "/config.runtime.yaml", "pi": d + "/pi", "env": d + "/.env",
 		"zshrc": d + "/zshrc", "vimrc": d + "/vimrc", "git": d + "/.gitconfig", "scripts": d + "/scripts",
 		"share": d + "/share", "treehouse": d + "/treehouse", "workspace": d + "/workspace",
+		"efforts": d + "/efforts", "effort state": d + "/.effort",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v\nwant %v", got, want)

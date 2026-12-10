@@ -152,6 +152,8 @@ tau            # with -i / on a terminal: the interactive interface
 | `~/scripts/` | ✅ Yes | Shell scripts (host `~/.tau/scripts`) |
 | `~/share/` | ✅ Yes | File dropbox to the host (host `~/.tau/share`) — the way to hand files back |
 | `~/.treehouse/` | ✅ Yes | Treehouse worktree pools (host `~/.tau/treehouse`) |
+| `~/efforts/` | ✅ Yes | Effort logs (host `~/.tau/efforts`) |
+| `~/.effort/` | ✅ Yes, read-only | The effort each session works on (host `~/.tau/.effort`); only `tau` writes it |
 | `/tmp/`, `/home/pi` (rest) | ❌ No | Lost on restart |
 
 All host-side state lives under `~/.tau/` on the user's machine (`~/.tau/pi`,
@@ -159,8 +161,50 @@ All host-side state lives under `~/.tau/` on the user's machine (`~/.tau/pi`,
 container-side `~/.tau/` above is a different path (a tmpfs for creds) — don't
 conflate them.
 
-To hand a file back to the user's machine, write it into `~/share`. It's the only
-file channel out of the sandbox.
+To hand a file back to the user's machine, write it into `~/share`. The other way out
+is an effort log, through `effort_log`.
+
+## Efforts
+
+An effort's log is `~/.tau/efforts/<YYYY-MM-DD>-<name>.jsonl` on the host and
+`~/efforts/` in the container, per profile. The date is the day the effort started.
+The name is lowercase words joined by hyphens. Each line is one JSON object:
+
+| Field | Holds |
+|---|---|
+| `ts` | RFC 3339 time |
+| `session` | the tmux session that wrote it, the name `--to` takes |
+| `session_id` | the Pi session id; a name can be used again, an id cannot |
+| `phase` | the workstream, a lowercase word or hyphenated words; `start` is reserved |
+| `decision` | what was chosen or done, at most 160 characters |
+| `evidence` | the artifact that shows it: commit, PR, `file:line`, test, run, path |
+| `result` | the outcome, at most 80 characters |
+
+Nothing edits the log, so a line's number never changes. `tau efforts show` numbers
+the lines, and feedback names lines by those numbers.
+
+What enforces the rules:
+
+- **Who chooses the effort.** `tau` writes `~/.tau/.effort/<session>`, holding the
+  log's file name. The container mounts that directory read-only. `tau new --effort`,
+  `tau efforts activate` and the terminal UI write it. `tau kill` and a new session of
+  the same name clear it.
+- **Subagents.** `subagent-sessions` starts a subagent with `TAU_EFFORT_FROM` set to the
+  session whose effort applies, so a subagent follows that session's effort.
+- **Writing.** The `efforts` extension's `effort_log` tool checks each entry against
+  the limits above and stamps `ts`, `session` and `session_id`. When the last lines
+  came from another Pi session, it writes a `start` line first, naming the times of
+  those lines. A `tool_call` guard blocks `write`, `edit` and `bash` commands that
+  would change a log.
+- **Showing.** `tau efforts show` and the terminal UI strip escape sequences and
+  control characters from what an agent wrote before they draw it.
+
+The system prompt gives the agent its effort and the log's path. The `tau-efforts`
+skill says when to log. The Pi footer shows the effort as the `effort` status, and a
+custom footer reads that status from `footerData`. `tau efforts feedback`, and `f` in
+the terminal UI, type one message into a session, or start a new session with the
+message as its first prompt. The message names the lines and the log. Tau does not
+write it to the log.
 
 ## Git, GitHub, and Shipping Work
 

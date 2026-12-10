@@ -17,6 +17,9 @@ var (
 	User = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
 	// Package is a package name, which becomes a marker file name.
 	Package = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+	// Effort is an effort's name, which ends its log's file name after the
+	// date: lowercase words joined by hyphens.
+	Effort = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
 // UID maps n to a stable uid in [base, base+span), so the same name owns the

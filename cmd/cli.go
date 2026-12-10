@@ -17,6 +17,7 @@ import (
 	"github.com/ossyrian/tau/internal/render"
 	"github.com/ossyrian/tau/internal/tau"
 	"github.com/ossyrian/tau/internal/theme"
+	"github.com/ossyrian/tau/internal/tui"
 	"github.com/spf13/cobra"
 )
 
@@ -37,6 +38,9 @@ type App struct {
 	TUI func(*tau.Profile) error
 	// Resolve shows the drift-resolution screen for a config.
 	Resolve func(*config.Config) error
+	// ChooseEffort asks which effort a new session works on when the name
+	// given matches none: one of matches, or a new effort.
+	ChooseEffort func(query string, matches []string) (tui.EffortChoice, error)
 
 	tau *tau.Tau
 	p   *tau.Profile
@@ -110,6 +114,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 		a.workspacesCmd(),
 		a.profilesCmd(),
 		a.proxiesCmd(),
+		a.effortsCmd(),
 		parent("sessions", "manage sessions", a.sessionCommands()...),
 		&cobra.Command{Use: "shell", Short: "open a shell in the container", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
 			return a.p.Sessions.Shell()
@@ -297,6 +302,7 @@ func (n *nameFlag) Set(v string) error {
 // parent, so each call makes a fresh set.
 func (a *App) sessionCommands() []*cobra.Command {
 	var name nameFlag
+	var effortName string
 	newCmd := &cobra.Command{Use: "new [NAME]", Short: "start a new session", Args: cobra.MaximumNArgs(1), RunE: func(_ *cobra.Command, args []string) error {
 		if len(args) == 1 && name.value != "" {
 			return errors.New("give the name once, either as an argument or with --name")
@@ -305,14 +311,22 @@ func (a *App) sessionCommands() []*cobra.Command {
 		if len(args) == 1 {
 			n = args[0]
 		}
-		n, err := a.p.Sessions.Create(n)
+		workOn, err := a.effortFor(effortName)
+		if err != nil {
+			return err
+		}
+		n, err = a.p.NewSession(n, workOn)
 		if err != nil {
 			return err
 		}
 		a.out().Done("started session", n, "")
+		if workOn != "" {
+			a.note("%s works on the effort %s", n, workOn)
+		}
 		return a.p.Sessions.AttachNew(n)
 	}}
 	newCmd.Flags().Var(&name, "name", "name the session `NAME`")
+	newCmd.Flags().StringVar(&effortName, "effort", "", "have the session work on the effort `NAME`")
 
 	return []*cobra.Command{
 		newCmd,
@@ -336,7 +350,7 @@ func (a *App) sessionCommands() []*cobra.Command {
 			return a.p.Sessions.Attach(args[0])
 		}},
 		{Use: "kill NAME", Short: "end a session", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
-			n, err := a.p.Sessions.Kill(args[0])
+			n, err := a.p.KillSession(args[0])
 			if err != nil {
 				return err
 			}

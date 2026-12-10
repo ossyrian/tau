@@ -12,7 +12,7 @@ const TAU_RUNTIME_BLOCK = `
 
 # tau runtime
 
-You run inside **tau**, a Docker sandbox on the user's machine, as a non-root user of a **profile** (\`$USER\`, \`$HOME\`). The container is recreated on restart. Only \`~/.pi/agent/\`, \`/workspace/\`, \`~/scripts/\`, \`~/share/\` and \`~/.treehouse/\` survive. The \`tau-*\` skills describe this sandbox: read the one that matches the task before you act.
+You run inside **tau**, a Docker sandbox on the user's machine, as a non-root user of a **profile** (\`$USER\`, \`$HOME\`). The container is recreated on restart. Only \`~/.pi/agent/\`, \`/workspace/\`, \`~/scripts/\`, \`~/share/\`, \`~/efforts/\` and \`~/.treehouse/\` survive. The \`tau-*\` skills describe this sandbox: read the one that matches the task before you act.
 `;
 
 export default function (pi: ExtensionAPI) {

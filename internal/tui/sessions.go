@@ -45,6 +45,8 @@ type sessions struct {
 	*master
 	infos   []session.Info
 	preview map[string][]string
+	// efforts names the effort each session works on, by tau.SessionKey.
+	efforts map[string]string
 	err     error
 	loaded  bool
 	naming  bool
@@ -66,7 +68,7 @@ type sessions struct {
 }
 
 func newSessions(prof *tau.Profile, sup *supervisor) *sessions {
-	m := newMaster(true, "PROFILE", "NAME", "TYPE", "STATE", "CREATED", "LAST ACTIVE")
+	m := newMaster(true, "PROFILE", "NAME", "TYPE", "STATE", "EFFORT", "CREATED", "LAST ACTIVE")
 	m.split = splitThirds
 	m.det.follow = true
 	return &sessions{
@@ -168,7 +170,7 @@ func (s *sessions) selected() (session.Info, bool) {
 
 func (s *sessions) setData(m snapshotMsg) {
 	s.err, s.loaded = m.err, true
-	s.infos, s.preview = m.infos, m.screens
+	s.infos, s.preview, s.efforts = m.infos, m.screens, m.efforts
 	s.refill()
 }
 
@@ -179,7 +181,7 @@ func (s *sessions) refill() {
 	for i, in := range s.infos {
 		rows[i] = pickerRow{
 			Key:    tau.SessionKey(in),
-			Cells:  []string{in.Profile, in.Name, in.Kind, stateText(s.sup, tau.SessionKey(in), now), short(now.Sub(in.Created)) + " ago", short(now.Sub(in.Active)) + " ago"},
+			Cells:  []string{in.Profile, in.Name, in.Kind, stateText(s.sup, tau.SessionKey(in), now), s.efforts[tau.SessionKey(in)], short(now.Sub(in.Created)) + " ago", short(now.Sub(in.Active)) + " ago"},
 			Search: in.Profile + " " + in.Name, // by name and by profile
 		}
 	}
@@ -245,25 +247,21 @@ func (s *sessions) queue(in session.Input) tea.Cmd {
 
 // readScreen reads a session's screen.
 func (s *sessions) readScreen(in session.Info, typed bool) screenMsg {
-	m, err := s.managerOf(in.Profile)
+	p, err := s.profileOf(in.Profile)
 	if err != nil {
 		return screenMsg{key: tau.SessionKey(in), err: err, typed: typed}
 	}
-	lines, err := m.Screen(in.Name, previewLines)
+	lines, err := p.Sessions.Screen(in.Name, previewLines)
 	return screenMsg{tau.SessionKey(in), lines, err, typed}
 }
 
-// managerOf returns the session manager of the named profile; "" is the
-// profile the interface was opened on.
-func (s *sessions) managerOf(profile string) (*session.Manager, error) {
+// profileOf returns the named profile; "" is the profile the interface was
+// opened on.
+func (s *sessions) profileOf(profile string) (*tau.Profile, error) {
 	if profile == "" || profile == s.prof.Name {
-		return s.prof.Sessions, nil
+		return s.prof, nil
 	}
-	p, err := s.prof.Tau.Profile(profile)
-	if err != nil {
-		return nil, err
-	}
-	return p.Sessions, nil
+	return s.prof.Tau.Profile(profile)
 }
 
 // sendOutbox types everything queued into its session, then reads the screen back.
@@ -271,9 +269,9 @@ func (s *sessions) sendOutbox() tea.Cmd {
 	to, batch := s.to, s.outbox
 	s.outbox, s.sending = nil, true
 	return func() tea.Msg {
-		m, err := s.managerOf(to.Profile)
+		p, err := s.profileOf(to.Profile)
 		if err == nil {
-			err = m.Send(to.Name, batch...)
+			err = p.Sessions.Send(to.Name, batch...)
 		}
 		if err != nil {
 			return screenMsg{key: tau.SessionKey(to), err: err, typed: true}
@@ -336,11 +334,11 @@ func (s *sessions) browse(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return confirm(fmt.Sprintf("Kill session %q?", in.Name), func() tea.Cmd {
 			return run("killing "+in.Name, func() (string, error) {
-				m, err := s.managerOf(in.Profile)
+				p, err := s.profileOf(in.Profile)
 				if err != nil {
 					return "", err
 				}
-				name, err := m.Kill(in.Name)
+				name, err := p.KillSession(in.Name)
 				return "killed " + name, err
 			})
 		})
@@ -359,7 +357,7 @@ func (s *sessions) nameInput(msg tea.KeyPressMsg) tea.Cmd {
 		s.naming = false
 		s.input.Blur()
 		return func() tea.Msg {
-			created, err := s.prof.Sessions.Create(name)
+			created, err := s.prof.NewSession(name, "")
 			if err != nil {
 				return doneMsg{err: err}
 			}
@@ -377,15 +375,15 @@ func (s *sessions) attach(profile, name string) tea.Cmd {
 
 // attachMsg hands the terminal to the named session.
 func (s *sessions) attachMsg(profile, name string) tea.Msg {
-	m, err := s.managerOf(profile)
+	p, err := s.profileOf(profile)
 	if err != nil {
 		return doneMsg{err: err}
 	}
-	args, err := m.AttachArgs(name)
+	args, err := p.Sessions.AttachArgs(name)
 	if err != nil {
 		return doneMsg{err: err}
 	}
-	return execMsg{exec.Command("docker", args...), m.Clip}
+	return execMsg{exec.Command("docker", args...), p.Sessions.Clip}
 }
 
 func (s *sessions) View(w, h int) string {

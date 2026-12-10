@@ -9,6 +9,7 @@ Usage:
 Available Commands:
   attach      attach to a session
   build       build the container image
+  efforts     manage efforts and their logs
   help        Help about any command
   kill        end a session
   list        list sessions
@@ -532,7 +533,7 @@ started
 --- docker
 docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
 docker "container" "inspect" "tau"
-docker "run" "-d" "--name" "tau" "--security-opt" "no-new-privileges" "-e" "TAU_PORTS=8400-8409" "-p" "127.0.0.1:8400-8409:8400-8409" "-v" "$ROOT/home/.tau/treehouse:/home/pi/.treehouse" "-v" "$ROOT/home/.tau/scripts:/home/pi/scripts" "-v" "$ROOT/home/.tau/share:/home/pi/share" "-v" "$ROOT/home/.tau/pi:/home/pi/.pi" "-v" "$ROOT/home/.tau/workspace:/srv/shared/workspace" "-v" "$ROOT/home/.agents/skills/prune:/home/pi/.pi/agent/skills/prune" "-v" "$ROOT/home/more-skills/extra:/home/pi/.pi/agent/skills/extra" "-v" "$ROOT/home/dev/live:/srv/shared/workspace/live" "-v" "$ROOT/home/.tau/profiles/work/treehouse:/home/p-work/.treehouse" "-v" "$ROOT/home/.tau/profiles/work/scripts:/home/p-work/scripts" "-v" "$ROOT/home/.tau/profiles/work/share:/home/p-work/share" "-v" "$ROOT/home/.tau/profiles/work/pi:/home/p-work/.pi" "-v" "$ROOT/home/rules:/opt/tau/rules:ro" "tau:latest"
+docker "run" "-d" "--name" "tau" "--security-opt" "no-new-privileges" "-e" "TAU_PORTS=8400-8409" "-p" "127.0.0.1:8400-8409:8400-8409" "-v" "$ROOT/home/.tau/treehouse:/home/pi/.treehouse" "-v" "$ROOT/home/.tau/scripts:/home/pi/scripts" "-v" "$ROOT/home/.tau/share:/home/pi/share" "-v" "$ROOT/home/.tau/pi:/home/pi/.pi" "-v" "$ROOT/home/.tau/efforts:/home/pi/efforts" "-v" "$ROOT/home/.tau/.effort:/home/pi/.effort:ro" "-v" "$ROOT/home/.tau/workspace:/srv/shared/workspace" "-v" "$ROOT/home/.agents/skills/prune:/home/pi/.pi/agent/skills/prune" "-v" "$ROOT/home/more-skills/extra:/home/pi/.pi/agent/skills/extra" "-v" "$ROOT/home/dev/live:/srv/shared/workspace/live" "-v" "$ROOT/home/.tau/profiles/work/treehouse:/home/p-work/.treehouse" "-v" "$ROOT/home/.tau/profiles/work/scripts:/home/p-work/scripts" "-v" "$ROOT/home/.tau/profiles/work/share:/home/p-work/share" "-v" "$ROOT/home/.tau/profiles/work/pi:/home/p-work/.pi" "-v" "$ROOT/home/.tau/profiles/work/efforts:/home/p-work/efforts" "-v" "$ROOT/home/.tau/profiles/work/.effort:/home/p-work/.effort:ro" "-v" "$ROOT/home/rules:/opt/tau/rules:ro" "tau:latest"
 docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
 <<<
 set -e
@@ -1048,7 +1049,7 @@ restarted
 docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
 docker "container" "inspect" "tau"
 docker "rm" "-f" "tau"
-docker "run" "-d" "--name" "tau" "--security-opt" "no-new-privileges" "-e" "TAU_PORTS=8400-8409" "-p" "127.0.0.1:8400-8409:8400-8409" "-v" "$ROOT/home/.tau/treehouse:/home/pi/.treehouse" "-v" "$ROOT/home/.tau/scripts:/home/pi/scripts" "-v" "$ROOT/home/.tau/share:/home/pi/share" "-v" "$ROOT/home/.tau/pi:/home/pi/.pi" "-v" "$ROOT/home/.tau/workspace:/srv/shared/workspace" "-v" "$ROOT/home/.agents/skills/prune:/home/pi/.pi/agent/skills/prune" "-v" "$ROOT/home/more-skills/extra:/home/pi/.pi/agent/skills/extra" "-v" "$ROOT/home/dev/live:/srv/shared/workspace/live" "-v" "$ROOT/home/.tau/profiles/work/treehouse:/home/p-work/.treehouse" "-v" "$ROOT/home/.tau/profiles/work/scripts:/home/p-work/scripts" "-v" "$ROOT/home/.tau/profiles/work/share:/home/p-work/share" "-v" "$ROOT/home/.tau/profiles/work/pi:/home/p-work/.pi" "-v" "$ROOT/home/rules:/opt/tau/rules:ro" "tau:latest"
+docker "run" "-d" "--name" "tau" "--security-opt" "no-new-privileges" "-e" "TAU_PORTS=8400-8409" "-p" "127.0.0.1:8400-8409:8400-8409" "-v" "$ROOT/home/.tau/treehouse:/home/pi/.treehouse" "-v" "$ROOT/home/.tau/scripts:/home/pi/scripts" "-v" "$ROOT/home/.tau/share:/home/pi/share" "-v" "$ROOT/home/.tau/pi:/home/pi/.pi" "-v" "$ROOT/home/.tau/efforts:/home/pi/efforts" "-v" "$ROOT/home/.tau/.effort:/home/pi/.effort:ro" "-v" "$ROOT/home/.tau/workspace:/srv/shared/workspace" "-v" "$ROOT/home/.agents/skills/prune:/home/pi/.pi/agent/skills/prune" "-v" "$ROOT/home/more-skills/extra:/home/pi/.pi/agent/skills/extra" "-v" "$ROOT/home/dev/live:/srv/shared/workspace/live" "-v" "$ROOT/home/.tau/profiles/work/treehouse:/home/p-work/.treehouse" "-v" "$ROOT/home/.tau/profiles/work/scripts:/home/p-work/scripts" "-v" "$ROOT/home/.tau/profiles/work/share:/home/p-work/share" "-v" "$ROOT/home/.tau/profiles/work/pi:/home/p-work/.pi" "-v" "$ROOT/home/.tau/profiles/work/efforts:/home/p-work/efforts" "-v" "$ROOT/home/.tau/profiles/work/.effort:/home/p-work/.effort:ro" "-v" "$ROOT/home/rules:/opt/tau/rules:ro" "tau:latest"
 docker "exec" "-i" "-u" "root" "tau" "sh" "-s"
 <<<
 set -e
@@ -1278,6 +1279,7 @@ Error: the interactive interface needs a terminal
 # voice
 
 .tau/ -rwxr-xr-x
+.tau/.effort/ -rwxr-xr-x
 .tau/.env -rw-------
 API_TOKEN=abcdefgh
 
@@ -1346,6 +1348,7 @@ proxies:
 workspaces:
   live: {}
 
+.tau/efforts/ -rwxr-xr-x
 .tau/pi/ -rwxr-xr-x
 .tau/pi/agent/ -rwxr-xr-x
 .tau/pi/agent/settings.json -rw-r--r--
@@ -1355,6 +1358,7 @@ workspaces:
 .tau/pi/agent/treehouse/ -rwxr-xr-x
 .tau/profiles/ -rwxr-xr-x
 .tau/profiles/work/ -rwxr-xr-x
+.tau/profiles/work/.effort/ -rwxr-xr-x
 .tau/profiles/work/config.yaml -rw-r--r--
 workspaces:
   mode: shared
@@ -1362,6 +1366,7 @@ proxies:
   active:
     - gh
 
+.tau/profiles/work/efforts/ -rwxr-xr-x
 .tau/profiles/work/pi/ -rwxr-xr-x
 .tau/profiles/work/pi/agent/ -rwxr-xr-x
 .tau/profiles/work/pi/agent/settings.json -rw-r--r--

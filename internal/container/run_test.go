@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,6 +70,8 @@ func TestRunArgsMountEveryProfileUnderItsOwnHome(t *testing.T) {
 		{"-v", w.Share() + ":/home/p-work/share"},
 		{"-v", w.Treehouse() + ":/home/p-work/.treehouse"},
 		{"-v", w.Workspace() + ":/home/p-work/workspace"},
+		{"-v", w.Efforts() + ":/home/p-work/efforts"},
+		{"-v", w.EffortState() + ":/home/p-work/.effort:ro"},
 	} {
 		if !has(a, seq...) {
 			t.Errorf("missing %v", seq)
@@ -130,14 +133,24 @@ func TestRunArgsOptionalFilesOnlyWhenPresent(t *testing.T) {
 	}
 }
 
-func TestRunArgsOnlyGitconfigIsReadOnly(t *testing.T) {
+// TestRunArgsMountReadOnlyOnlyWhatTheAgentMustNotChange: the git identity,
+// and the effort each session works on, which only the user chooses.
+func TestRunArgsMountReadOnlyOnlyWhatTheAgentMustNotChange(t *testing.T) {
 	s := baseSpec(t)
-	write(t, s.Profiles[0].Profile.GitConfig(), "x")
-	write(t, s.Profiles[0].Profile.Zshrc(), "x")
-	for i, v := range RunArgs(s, &strings.Builder{}) {
-		if strings.HasSuffix(v, ":ro") && !strings.Contains(v, ".gitconfig") {
-			t.Errorf("arg %d: unexpected read-only mount %s", i, v)
+	p := s.Profiles[0].Profile
+	write(t, p.GitConfig(), "x")
+	write(t, p.Zshrc(), "x")
+	var ro []string
+	for _, v := range RunArgs(s, &strings.Builder{}) {
+		if strings.HasSuffix(v, ":ro") {
+			ro = append(ro, v)
 		}
+	}
+	want := []string{p.GitConfig() + ":/home/pi/.gitconfig:ro", p.EffortState() + ":/home/pi/.effort:ro"}
+	slices.Sort(ro)
+	slices.Sort(want)
+	if !slices.Equal(ro, want) {
+		t.Errorf("read-only mounts %v, want %v", ro, want)
 	}
 }
 

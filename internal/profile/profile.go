@@ -54,6 +54,13 @@ func (p Profile) Share() string       { return filepath.Join(p.Dir, "share") }
 func (p Profile) Treehouse() string   { return filepath.Join(p.Dir, "treehouse") }
 func (p Profile) Workspace() string   { return filepath.Join(p.Dir, "workspace") }
 
+// Efforts holds the effort logs. The container mounts it read/write.
+func (p Profile) Efforts() string { return filepath.Join(p.Dir, "efforts") }
+
+// EffortState names the active effort. The container mounts it read-only, so
+// only the user, through tau, chooses the effort.
+func (p Profile) EffortState() string { return filepath.Join(p.Dir, ".effort") }
+
 // Set is the profiles under one tau home.
 type Set struct{ Root string }
 

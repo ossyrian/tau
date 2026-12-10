@@ -23,6 +23,7 @@ import { Type } from "typebox";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { STATE_DIR, ensureStateDir, genId } from "./state.ts";
+import { effortSource, tmuxSession } from "../efforts/core.ts";
 import { type BeaconEvent, cap, readBeaconEvents, removeBeacon, spill } from "./beacon-store.ts";
 import {
 	type SubagentRecord,
@@ -259,6 +260,9 @@ async function createSession(opts: CreateOptions, ctx: ExtensionContext): Promis
 	// Pass credentials Pi resolved for this model into the subagent's tmux env. They take
 	// precedence over the inherited profile environment.
 	const credentialArgs = Object.entries(resolvedModel.environment).flatMap(([name, value]) => ["-e", `${name}=${value}`]);
+	// The subagent works on this session's effort, and follows it when the user changes it.
+	const effortFrom = effortSource(process.env, tmuxSession());
+	const effortArgs = effortFrom ? ["-e", `TAU_EFFORT_FROM=${effortFrom}`] : [];
 	const paneId = tmux([
 		"new-session",
 		"-d",
@@ -269,6 +273,7 @@ async function createSession(opts: CreateOptions, ctx: ExtensionContext): Promis
 		"-e",
 		`PI_SUBAGENT_STATE_DIR=${STATE_DIR}`,
 		...credentialArgs,
+		...effortArgs,
 		"-c",
 		cwd,
 		"-n",

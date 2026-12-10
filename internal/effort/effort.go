@@ -1,0 +1,366 @@
+// Package effort keeps the logs of efforts. An effort is a concerted push to
+// do one thing, across sessions and repos. Its log, one JSON object per line
+// in <date>-<name>.jsonl, is the single source of truth for it: agents append
+// the decisions they make, and nothing edits a line once it is written.
+//
+// The user, and only the user, chooses which session works on which effort:
+// tau writes one file per session to a state directory that the container
+// mounts read-only. A subagent works on the effort of the session that
+// spawned it.
+package effort
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/agnivade/levenshtein"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/ossyrian/tau/internal/name"
+	"github.com/sahilm/fuzzy"
+)
+
+const (
+	dateLayout = "2006-01-02"
+	logExt     = ".jsonl"
+)
+
+// Store is one profile's efforts.
+type Store struct {
+	// Dir holds the logs. The container mounts it read/write.
+	Dir string
+	// StateDir holds a file per session that works on an effort, named after
+	// the session and holding the log's file name. The container mounts it
+	// read-only.
+	StateDir string
+	Now      func() time.Time
+}
+
+// Effort is one log in the store.
+type Effort struct {
+	Name    string
+	Created string // the date in the file name, YYYY-MM-DD
+	File    string // the log's file name
+	Path    string
+	Entries int
+	Last    time.Time // the time of the last entry; zero when there is none
+	// Sessions are the sessions working on the effort, in order.
+	Sessions []string
+}
+
+// Entry is one line of a log. It records a decision and the artifact that
+// shows it, never the reasoning: a reason that matters belongs in code, a
+// test or a commit, which the evidence points to.
+type Entry struct {
+	TS time.Time `json:"ts"`
+	// Session is the tmux session that wrote the entry, the name the user
+	// gives tau to reach it. SessionID is the Pi session's id: a session name
+	// can be used again, an id cannot, so together they say which agent run
+	// made each decision.
+	Session   string `json:"session"`
+	SessionID string `json:"session_id"`
+	Phase     string `json:"phase"`
+	Decision  string `json:"decision"`
+	Evidence  string `json:"evidence"`
+	Result    string `json:"result"`
+	// Line is the entry's line number in the log, from 1. The log only grows,
+	// so a line number names an entry for good.
+	Line int `json:"-"`
+}
+
+// Log is an effort with its entries. Bad lists the line numbers, from 1, of
+// the lines that are not entries.
+type Log struct {
+	Effort
+	Entries []Entry
+	Bad     []int
+}
+
+// parseFile reads a log's file name: "2026-12-10-new-service.jsonl".
+func parseFile(file string) (created, effort string, ok bool) {
+	base, isLog := strings.CutSuffix(file, logExt)
+	if !isLog || len(base) <= len(dateLayout)+1 || base[len(dateLayout)] != '-' {
+		return "", "", false
+	}
+	created, effort = base[:len(dateLayout)], base[len(dateLayout)+1:]
+	if _, err := time.Parse(dateLayout, created); err != nil || !name.Effort.MatchString(effort) {
+		return "", "", false
+	}
+	return created, effort, true
+}
+
+// List returns every effort, the newest first.
+func (s *Store) List() ([]Effort, error) {
+	dirEntries, err := os.ReadDir(s.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	assigned, err := s.assignments()
+	if err != nil {
+		return nil, err
+	}
+	var out []Effort
+	for _, de := range dirEntries {
+		created, n, ok := parseFile(de.Name())
+		if !ok || !de.Type().IsRegular() {
+			continue
+		}
+		e := Effort{Name: n, Created: created, File: de.Name(), Path: filepath.Join(s.Dir, de.Name()), Sessions: assigned[de.Name()]}
+		log, err := read(e)
+		if err != nil {
+			return nil, err
+		}
+		e.Entries = len(log.Entries)
+		if len(log.Entries) > 0 {
+			e.Last = log.Entries[len(log.Entries)-1].TS
+		}
+		out = append(out, e)
+	}
+	slices.SortFunc(out, func(a, b Effort) int { return strings.Compare(b.File, a.File) })
+	return out, nil
+}
+
+// Get returns the named effort.
+func (s *Store) Get(effort string) (Effort, error) {
+	list, err := s.List()
+	if err != nil {
+		return Effort{}, err
+	}
+	if i := slices.IndexFunc(list, func(e Effort) bool { return e.Name == effort }); i >= 0 {
+		return list[i], nil
+	}
+	return Effort{}, fmt.Errorf("no effort %q; tau efforts new %s creates it", effort, effort)
+}
+
+// New creates an empty log for an effort that started today.
+func (s *Store) New(effort string) (Effort, error) {
+	if !name.Effort.MatchString(effort) {
+		return Effort{}, fmt.Errorf("invalid effort name %q: use lowercase letters and digits, words joined by single hyphens", effort)
+	}
+	if e, err := s.Get(effort); err == nil {
+		return Effort{}, fmt.Errorf("effort %q exists: %s", effort, e.File)
+	}
+	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
+		return Effort{}, err
+	}
+	created := s.Now().Format(dateLayout)
+	file := created + "-" + effort + logExt
+	path := filepath.Join(s.Dir, file)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return Effort{}, err
+	}
+	return Effort{Name: effort, Created: created, File: file, Path: path}, f.Close()
+}
+
+// assignments maps each log's file name to the sessions working on it.
+func (s *Store) assignments() (map[string][]string, error) {
+	dirEntries, err := os.ReadDir(s.StateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, de := range dirEntries {
+		if !de.Type().IsRegular() || !name.File.MatchString(de.Name()) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(s.StateDir, de.Name()))
+		if err != nil {
+			return nil, err
+		}
+		file := strings.TrimSpace(string(data))
+		out[file] = append(out[file], de.Name())
+	}
+	return out, nil
+}
+
+func checkSession(session string) error {
+	if !name.File.MatchString(session) {
+		return fmt.Errorf("invalid session name %q", session)
+	}
+	return nil
+}
+
+// Of returns the effort that session works on. A session whose effort's log
+// is gone works on none.
+func (s *Store) Of(session string) (Effort, bool, error) {
+	if err := checkSession(session); err != nil {
+		return Effort{}, false, err
+	}
+	list, err := s.List()
+	if err != nil {
+		return Effort{}, false, err
+	}
+	i := slices.IndexFunc(list, func(e Effort) bool { return slices.Contains(e.Sessions, session) })
+	if i < 0 {
+		return Effort{}, false, nil
+	}
+	return list[i], true, nil
+}
+
+// Activate makes session work on the named effort. It writes the session's
+// state file by renaming a new file over it, so a reader in the container
+// never sees half a name.
+func (s *Store) Activate(effort, session string) (Effort, error) {
+	if err := checkSession(session); err != nil {
+		return Effort{}, err
+	}
+	e, err := s.Get(effort)
+	if err != nil {
+		return Effort{}, err
+	}
+	if err := os.MkdirAll(s.StateDir, 0o755); err != nil {
+		return Effort{}, err
+	}
+	tmp, err := os.CreateTemp(s.StateDir, ".session-*")
+	if err != nil {
+		return Effort{}, err
+	}
+	_, werr := tmp.WriteString(e.File + "\n")
+	cerr := tmp.Close()
+	if err := errors.Join(werr, cerr, os.Chmod(tmp.Name(), 0o644)); err != nil {
+		os.Remove(tmp.Name())
+		return Effort{}, err
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(s.StateDir, session)); err != nil {
+		os.Remove(tmp.Name())
+		return Effort{}, err
+	}
+	e.Sessions = append(slices.DeleteFunc(e.Sessions, func(x string) bool { return x == session }), session)
+	slices.Sort(e.Sessions)
+	return e, nil
+}
+
+// Deactivate leaves session working on no effort. It reports the effort it
+// worked on.
+func (s *Store) Deactivate(session string) (Effort, bool, error) {
+	was, ok, err := s.Of(session)
+	if err != nil {
+		return Effort{}, false, err
+	}
+	if err := os.Remove(filepath.Join(s.StateDir, session)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Effort{}, false, err
+	}
+	return was, ok, nil
+}
+
+// Matches are the names of the efforts like query, the best first: those that
+// hold its letters in order, then those a typo or two away.
+func (s *Store) Matches(query string) ([]string, error) {
+	list, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(list))
+	for i, e := range list {
+		names[i] = e.Name
+	}
+	var out []string
+	for _, m := range fuzzy.Find(query, names) {
+		out = append(out, m.Str)
+	}
+	var typos []string
+	for _, n := range names {
+		if !slices.Contains(out, n) && levenshtein.ComputeDistance(query, n) <= max(1, len(query)/4) {
+			typos = append(typos, n)
+		}
+	}
+	slices.SortStableFunc(typos, func(a, b string) int {
+		return levenshtein.ComputeDistance(query, a) - levenshtein.ComputeDistance(query, b)
+	})
+	return append(out, typos...), nil
+}
+
+// Read returns the named effort's log.
+func (s *Store) Read(effort string) (Log, error) {
+	e, err := s.Get(effort)
+	if err != nil {
+		return Log{}, err
+	}
+	return read(e)
+}
+
+func read(e Effort) (Log, error) {
+	data, err := os.ReadFile(e.Path)
+	if err != nil {
+		return Log{}, err
+	}
+	log := Log{Effort: e}
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for n := 1; sc.Scan(); n++ {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		entry := Entry{Line: n}
+		if err := json.Unmarshal(line, &entry); err != nil {
+			log.Bad = append(log.Bad, n)
+			continue
+		}
+		log.Entries = append(log.Entries, entry)
+	}
+	return log, sc.Err()
+}
+
+// Columns are the titles of Cells, in order.
+var Columns = []string{"#", "TIME", "SESSION", "PHASE", "DECISION", "EVIDENCE", "RESULT"}
+
+// Cells are an entry's columns as text that is safe to draw in a terminal: an
+// agent wrote it, so escape sequences, control characters and line breaks are
+// removed. The time is in loc.
+func (e Entry) Cells(loc *time.Location) []string {
+	return []string{
+		strconv.Itoa(e.Line), e.TS.In(loc).Format("01-02 15:04"), clean(e.Session),
+		clean(e.Phase), clean(e.Decision), clean(e.Evidence), clean(e.Result),
+	}
+}
+
+// ContainerDir is where the container mounts a profile's logs, from the
+// profile user's home.
+const ContainerDir = "~/efforts"
+
+// Feedback is the message that gives an agent the user's one-time note on
+// some lines of a log. It names the lines and the log rather than copying
+// them: the log is the source of truth, and the agent reads it there.
+func Feedback(e Effort, lines []int, note string) string {
+	nums := make([]string, len(lines))
+	for i, n := range lines {
+		nums[i] = strconv.Itoa(n)
+	}
+	noun := "line"
+	if len(lines) > 1 {
+		noun = "lines"
+	}
+	return fmt.Sprintf("Feedback on effort %s, %s %s of %s/%s: %s",
+		e.Name, noun, strings.Join(nums, ", "), ContainerDir, e.File, clean(note))
+}
+
+// clean keeps a cell to one line of printable text.
+func clean(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, ansi.Strip(s))
+	return strings.Join(strings.Fields(s), " ")
+}

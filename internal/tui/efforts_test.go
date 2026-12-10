@@ -1,0 +1,158 @@
+package tui
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// addEffort makes the effort svc with three entries, on lines 1 to 3. The
+// third holds an escape sequence, as an agent's text may.
+func (f *fixture) addEffort() string {
+	f.t.Helper()
+	e, err := f.prof.Efforts.New("svc")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	lines := `{"ts":"2026-12-10T09:00:00Z","session":"main","session_id":"a1","phase":"infra","decision":"one region","evidence":"infra/main.tf:4","result":"applied"}` + "\n" +
+		`{"ts":"2026-12-10T09:30:00Z","session":"main","session_id":"a1","phase":"code","decision":"new repo","evidence":"github.com/o/svc","result":"open"}` + "\n" +
+		`{"ts":"2026-12-10T10:00:00Z","session":"sa-1","session_id":"b2","phase":"code","decision":"red \u001b[31malert\u001b[0m","evidence":"ci/run/9","result":"green"}` + "\n"
+	if err := os.WriteFile(e.Path, []byte(lines), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+	return e.Path
+}
+
+// typeText types each character of text.
+func typeText(t *testing.T, m *Root, text string) {
+	t.Helper()
+	for _, r := range text {
+		k := string(r)
+		if r == ' ' {
+			k = "space"
+		}
+		send(t, m, k)
+	}
+}
+
+func TestShortTimesNeverReadNegative(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		-38 * time.Minute: "0s", 0: "0s", 12 * time.Second: "12s", 5 * time.Minute: "5m", 90 * time.Minute: "1h 30m",
+	} {
+		if got := short(d); got != want {
+			t.Errorf("short(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestTheEffortsSectionShowsEachEffortAndItsLogAsATable(t *testing.T) {
+	f := newFixture(t)
+	f.addEffort()
+	m := newRoot(t, f)
+	open(t, m, "efforts")
+	out := screen(m)
+	for _, want := range []string{"svc", "-svc.jsonl", "SESSION", "DECISION", "one region", "new repo", "sa-1", "red alert"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("screen lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(m.View().Content, "\x1b[31malert") {
+		t.Error("an agent's escape sequence reached the screen")
+	}
+}
+
+func TestMarkedLinesGetFeedbackSentToTheChosenSession(t *testing.T) {
+	f := newFixture(t)
+	path := f.addEffort()
+	before, _ := os.ReadFile(path)
+	f.addSession("", "main")
+	m := newRoot(t, f)
+	open(t, m, "efforts")
+	send(t, m, "tab", "x", "j", "j", "x", "f")
+	if !strings.Contains(screen(m), "feedback on svc, lines 1, 3") {
+		t.Fatalf("no feedback input for lines 1 and 3:\n%s", screen(m))
+	}
+	typeText(t, m, "wrong region")
+	send(t, m, "enter")
+	if !strings.Contains(screen(m), "+ new session") || !strings.Contains(screen(m), "○ main") {
+		t.Fatalf("no session chooser:\n%s", screen(m))
+	}
+	send(t, m, "j", "enter")
+	sent := f.sent()
+	if len(sent) != 2 || !strings.Contains(sent[0], "Feedback on effort svc, lines 1, 3 of ~/efforts/") || !strings.Contains(sent[0], "wrong region") || !strings.Contains(sent[1], "Enter") {
+		t.Errorf("sent %v", sent)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Error("the feedback was written to the log")
+	}
+}
+
+func TestFeedbackWithNoMarkGoesOnTheLineUnderTheCursorToANewSession(t *testing.T) {
+	f := newFixture(t)
+	f.addEffort()
+	m := newRoot(t, f)
+	open(t, m, "efforts")
+	send(t, m, "tab", "j", "f")
+	typeText(t, m, "no")
+	send(t, m, "enter", "enter")
+	var created string
+	for _, c := range f.docker.Calls {
+		if slices.Contains(c, "new-session") {
+			created = c[len(c)-1]
+		}
+	}
+	if !strings.Contains(created, "Feedback on effort svc, line 2 of") {
+		t.Errorf("new session runs %q", created)
+	}
+}
+
+func TestNStartsAnEffortAndAAndUAssignItToASession(t *testing.T) {
+	f := newFixture(t)
+	f.addSession("", "main")
+	m := newRoot(t, f)
+	open(t, m, "efforts")
+	send(t, m, "n")
+	typeText(t, m, "docs")
+	send(t, m, "enter")
+	if _, err := f.prof.Efforts.Get("docs"); err != nil {
+		t.Fatal(err)
+	}
+	send(t, m, "a", "enter")
+	if e, ok, _ := f.prof.Efforts.Of("main"); !ok || e.Name != "docs" {
+		t.Fatalf("main works on %+v %v", e, ok)
+	}
+	if !strings.Contains(screen(m), "docs") || !strings.Contains(screen(m), "main") {
+		t.Errorf("the list does not show main on docs:\n%s", screen(m))
+	}
+	send(t, m, "u", "enter")
+	if _, ok, _ := f.prof.Efforts.Of("main"); ok {
+		t.Error("u left main on docs")
+	}
+}
+
+func TestMovingToAnotherEffortClearsTheMarks(t *testing.T) {
+	f := newFixture(t)
+	f.addEffort()
+	if _, err := f.prof.Efforts.New("docs"); err != nil {
+		t.Fatal(err)
+	}
+	m := newRoot(t, f)
+	open(t, m, "efforts")
+	sec, ok := m.sections[m.active].(*effortsSection)
+	if !ok {
+		t.Fatal("not the efforts section")
+	}
+	if sec.shown != "svc" {
+		t.Fatalf("the log of %q is shown first, want svc", sec.shown)
+	}
+	send(t, m, "tab", "x")
+	if len(sec.marked) != 1 {
+		t.Fatalf("marked %v", sec.marked)
+	}
+	send(t, m, "tab", "tab", "j")
+	if len(sec.marked) != 0 {
+		t.Errorf("marks survived the move: %v", sec.marked)
+	}
+}

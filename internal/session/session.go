@@ -114,7 +114,11 @@ func (m *Manager) needRunning() error {
 
 // Create starts a detached session running PiCmd and returns its name. An
 // empty name picks a random one. It does not attach.
-func (m *Manager) Create(name string) (string, error) {
+func (m *Manager) Create(name string) (string, error) { return m.CreateWith(name, "") }
+
+// CreateWith is Create with prompt as Pi's first message. An empty prompt
+// starts Pi with none.
+func (m *Manager) CreateWith(name, prompt string) (string, error) {
 	if err := m.needRunning(); err != nil {
 		return "", err
 	}
@@ -138,13 +142,16 @@ func (m *Manager) Create(name string) (string, error) {
 		args = append(args, "-c", m.Workspace, "-e", "TAU_WORKSPACE="+m.Workspace)
 	}
 	cmd := m.PiCmd
+	if prompt != "" {
+		cmd += " -- " + shell.Quote(prompt)
+	}
 	if m.Home != "" {
 		// tmux takes PATH from the process that started its server, here
 		// the image's PATH with /home/pi in it, whatever -e says. So the
 		// command sets PATH itself.
 		// umask 002: the git proxy runs as another user in the workspace's
 		// group and must be able to write what the agent wrote.
-		cmd = "umask 002 && exec env PATH=" + shell.Quote(Path(m.Home)) + " " + m.PiCmd
+		cmd = "umask 002 && exec env PATH=" + shell.Quote(Path(m.Home)) + " " + cmd
 	}
 	if _, err := m.tmux(append(args, cmd)...); err != nil {
 		return "", err

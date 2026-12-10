@@ -1,0 +1,169 @@
+package cmd
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ossyrian/tau/internal/effort"
+	"github.com/ossyrian/tau/internal/render"
+	"github.com/spf13/cobra"
+)
+
+func (a *App) effortsCmd() *cobra.Command {
+	newCmd := &cobra.Command{Use: "new NAME", Short: "start an effort with an empty log; prints the log's path", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+		e, err := a.p.Efforts.New(args[0])
+		if err != nil {
+			return err
+		}
+		a.note("started the effort %s; tau new --effort %s starts a session on it", e.Name, e.Name)
+		fmt.Fprintln(a.Stdout, e.Path)
+		return nil
+	}}
+
+	ls := &cobra.Command{Use: "list", Short: "list efforts", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
+		list, err := a.p.Efforts.List()
+		if err != nil {
+			return err
+		}
+		rows := make([][]string, len(list))
+		for i, e := range list {
+			var last string
+			if !e.Last.IsZero() {
+				last = render.Ago(time.Now(), e.Last)
+			}
+			rows[i] = []string{e.Name, e.Created, strconv.Itoa(e.Entries), last, strings.Join(e.Sessions, ", ")}
+		}
+		a.profileTable([]render.Column{{Title: "NAME"}, {Title: "CREATED"}, {Title: "ENTRIES"}, {Title: "LAST ENTRY"}, {Title: "SESSIONS"}}, rows)
+		return nil
+	}}
+
+	show := &cobra.Command{Use: "show NAME", Short: "show an effort's log as a table", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+		log, err := a.p.Efforts.Read(args[0])
+		if err != nil {
+			return err
+		}
+		cols := make([]render.Column, len(effort.Columns))
+		for i, c := range effort.Columns {
+			cols[i] = render.Column{Title: c}
+		}
+		rows := make([][]string, len(log.Entries))
+		for i, e := range log.Entries {
+			rows[i] = e.Cells(time.Local)
+		}
+		a.out().Table(cols, rows)
+		for _, n := range log.Bad {
+			a.note("line %d of %s is not an entry", n, log.File)
+		}
+		return nil
+	}}
+
+	activate := &cobra.Command{Use: "activate EFFORT SESSION", Short: "have a session and its subagents work on an effort", Args: cobra.ExactArgs(2), RunE: func(_ *cobra.Command, args []string) error {
+		e, err := a.p.Efforts.Activate(args[0], args[1])
+		if err != nil {
+			return err
+		}
+		a.out().Done("activated", e.Name, "for "+args[1])
+		return nil
+	}}
+
+	deactivate := &cobra.Command{Use: "deactivate SESSION", Short: "have a session work on no effort", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+		was, ok, err := a.p.Efforts.Deactivate(args[0])
+		if err != nil {
+			return err
+		}
+		if !ok {
+			a.note("%s works on no effort", args[0])
+			return nil
+		}
+		a.out().Done("deactivated", was.Name, "for "+args[0])
+		return nil
+	}}
+
+	pathCmd := &cobra.Command{Use: "path NAME", Short: "print an effort's log path on this machine", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+		e, err := a.p.Efforts.Get(args[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(a.Stdout, e.Path)
+		return nil
+	}}
+
+	var lines, to string
+	feedback := &cobra.Command{
+		Use: "feedback EFFORT NOTE...", Short: "send a session one-time feedback on lines of an effort's log",
+		Long: "Send a session one-time feedback on lines of an effort's log. The feedback steers the agent and is not written to the log. Without --to, a new session starts with it.",
+		Args: cobra.MinimumNArgs(2),
+		RunE: func(_ *cobra.Command, args []string) error {
+			nums, err := parseLines(lines)
+			if err != nil {
+				return err
+			}
+			got, err := a.p.SendFeedback(args[0], nums, strings.Join(args[1:], " "), to)
+			if err != nil {
+				return err
+			}
+			a.out().Done("sent feedback to", got, "")
+			return nil
+		},
+	}
+	feedback.Flags().StringVar(&lines, "lines", "", "the log's line numbers `N,M`, as in the # column of tau efforts show")
+	feedback.Flags().StringVar(&to, "to", "", "the session `NAME` (default: a new session)")
+
+	return parent("efforts", "manage efforts and their logs", newCmd, ls, show, activate, deactivate, pathCmd, feedback)
+}
+
+// parseLines reads "3,5" as line numbers.
+func parseLines(s string) ([]int, error) {
+	var out []int
+	for f := range strings.SplitSeq(s, ",") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		n, err := strconv.Atoi(f)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("--lines: %q is not a line number", f)
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+// effortFor resolves the effort a new session works on. A name that matches
+// no effort brings up the choice of the efforts like it, or a new one, when a
+// person is at the terminal; otherwise it is an error that names them.
+func (a *App) effortFor(query string) (string, error) {
+	if query == "" {
+		return "", nil
+	}
+	if _, err := a.p.Efforts.Get(query); err == nil {
+		return query, nil
+	}
+	matches, err := a.p.Efforts.Matches(query)
+	if err != nil {
+		return "", err
+	}
+	if !a.Interactive || a.ChooseEffort == nil {
+		if len(matches) > 0 {
+			return "", fmt.Errorf("no effort %q; did you mean %s? tau efforts new %s creates it", query, strings.Join(matches, ", "), query)
+		}
+		return "", fmt.Errorf("no effort %q; tau efforts new %s creates it", query, query)
+	}
+	choice, err := a.ChooseEffort(query, matches)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case choice.Name == "":
+		return "", errors.New("no effort chosen: no session started")
+	case choice.New:
+		if _, err := a.p.Efforts.New(choice.Name); err != nil {
+			return "", err
+		}
+		a.note("started the effort %s", choice.Name)
+	}
+	return choice.Name, nil
+}

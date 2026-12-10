@@ -27,6 +27,17 @@ func Execute() {
 			_, err := tea.NewProgram(tui.NewRoot(p), tea.WithFilter(tui.NewFilter().Filter)).Run()
 			return err
 		},
+		ChooseEffort: func(query string, matches []string) (tui.EffortChoice, error) {
+			final, err := tea.NewProgram(tui.NewEffortPicker(query, matches)).Run()
+			if err != nil {
+				return tui.EffortChoice{}, err
+			}
+			picked, ok := final.(tui.EffortPicker)
+			if !ok {
+				return tui.EffortChoice{}, fmt.Errorf("effort picker returned %T", final)
+			}
+			return picked.Choice(), nil
+		},
 		Resolve: func(c *config.Config) error {
 			final, err := tea.NewProgram(tui.NewResolve(c)).Run()
 			if err == nil {

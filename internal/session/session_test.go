@@ -307,6 +307,18 @@ func TestCreateMakesTheSessionWithoutAttaching(t *testing.T) {
 	}
 }
 
+func TestCreateWithGivesPiItsFirstPromptAsOneQuotedArgument(t *testing.T) {
+	f := &fake{running: true, hasErr: errors.New("no")}
+	m, _ := newMgr(f)
+	if _, err := m.CreateWith("fix", "-rows 3 'and' $HOME; rm x"); err != nil {
+		t.Fatal(err)
+	}
+	want := "pi -- '-rows 3 '\\''and'\\'' $HOME; rm x'"
+	if !f.did(f.tmux("new-session", "-d", "-s", "fix", want)) {
+		t.Errorf("calls %q", f.calls)
+	}
+}
+
 func TestCreateValidatesAndPicksARandomName(t *testing.T) {
 	m, _ := newMgr(&fake{running: true, hasErr: errors.New("no")})
 	if name, err := m.Create(""); err != nil || name != "abcd1234" {

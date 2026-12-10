@@ -24,6 +24,8 @@ type (
 	snapshotMsg struct {
 		infos   []session.Info
 		screens map[string][]string // by tau.SessionKey
+		// efforts names the effort each session works on, by tau.SessionKey.
+		efforts map[string]string
 		err     error
 		at      time.Time
 	}

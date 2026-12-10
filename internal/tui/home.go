@@ -24,7 +24,9 @@ type home struct {
 	sup    *supervisor
 	status tau.Status
 	infos  []session.Info
-	now    func() time.Time
+	// efforts names the effort each session works on, by tau.SessionKey.
+	efforts map[string]string
+	now     func() time.Time
 }
 
 func newHome(prof *tau.Profile, sup *supervisor) *home {
@@ -45,7 +47,7 @@ func (h *home) Update(msg tea.Msg) tea.Cmd {
 	case statusMsg:
 		h.status = tau.Status(msg)
 	case snapshotMsg:
-		h.infos = msg.infos
+		h.infos, h.efforts = msg.infos, msg.efforts
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "s":
@@ -74,8 +76,10 @@ func uptime(d time.Duration) string {
 	return fmt.Sprintf("%dm", int(d.Minutes()))
 }
 
-// short reads "12s", "5m", "1h 30m": how long, in the fewest characters.
+// short reads "12s", "5m", "1h 30m": how long, in the fewest characters. A
+// time in the future, from a clock that runs ahead, reads "0s".
 func short(d time.Duration) string {
+	d = max(d, 0)
 	if d < time.Minute {
 		return fmt.Sprintf("%ds", int(d.Seconds()))
 	}
@@ -107,13 +111,17 @@ func (h *home) sessionGroups() []group {
 		if in.Profile != h.prof.Name {
 			name = key
 		}
+		var onEffort string
+		if e := h.efforts[key]; e != "" {
+			onEffort = " · effort " + e
+		}
 		switch h.sup.state(key) {
 		case waiting:
-			groups[0].facts = append(groups[0].facts, fact{theme.Warn, "◆", name, "waiting for you, " + short(now.Sub(h.sup.since(key))) + " · w answers"})
+			groups[0].facts = append(groups[0].facts, fact{theme.Warn, "◆", name, "waiting for you, " + short(now.Sub(h.sup.since(key))) + onEffort + " · w answers"})
 		case working:
-			groups[1].facts = append(groups[1].facts, fact{theme.OK, "●", name, "working · " + in.Kind})
+			groups[1].facts = append(groups[1].facts, fact{theme.OK, "●", name, "working · " + in.Kind + onEffort})
 		default:
-			groups[2].facts = append(groups[2].facts, fact{theme.Dim, "○", name, "idle · " + in.Kind})
+			groups[2].facts = append(groups[2].facts, fact{theme.Dim, "○", name, "idle · " + in.Kind + onEffort})
 		}
 	}
 	return slices.DeleteFunc(groups, func(g group) bool { return len(g.facts) == 0 })

@@ -67,6 +67,8 @@ func memberArgs(m Member, homeOf string, warn io.Writer) []string {
 		"-v", p.Scripts() + ":" + home + "/scripts",
 		"-v", p.Share() + ":" + home + "/share",
 		"-v", p.PiDir() + ":" + home + "/.pi",
+		"-v", p.Efforts() + ":" + home + "/efforts",
+		"-v", p.EffortState() + ":" + home + "/.effort:ro",
 	}
 	if m.Workspace != "" {
 		a = append(a, "-v", m.Workspace+":"+m.WorkspaceDest)
@@ -97,7 +99,7 @@ func Prepare(s Spec, repo string, tracked func(dir string) ([]string, error)) er
 	for _, m := range s.Profiles {
 		p := m.Profile
 		dirs := []string{
-			p.Scripts(), p.Share(), p.Treehouse(),
+			p.Scripts(), p.Share(), p.Treehouse(), p.Efforts(), p.EffortState(),
 			filepath.Join(p.PiDir(), "agent", "skills"),
 			filepath.Join(p.PiDir(), "agent", "treehouse"),
 		}
