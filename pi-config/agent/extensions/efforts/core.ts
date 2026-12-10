@@ -1,8 +1,8 @@
 /**
  * The rules of effort logs, as code. An effort's log is one JSON object per
  * line in ~/efforts/<date>-<name>.jsonl. The user assigns a session to an
- * effort with tau. tau writes {"log", "created"} to ~/.effort/<session>,
- * which the container mounts read-only. created is when tmux made the session:
+ * effort with tau or /effort, which write {"log", "created"} to
+ * ~/.effort/<session>. created is when tmux made the session:
  * tmux keeps it through a rename and gives a new session of the same name a
  * new one, so name@created names one session for good.
  *
@@ -151,6 +151,29 @@ export function checkEntry(entry: EntryInput): string | undefined {
 		const value = entry[field as keyof typeof LIMITS];
 		if (value.length > max) {
 			return `${field} is ${value.length} characters, and the limit is ${max}. Log the decision only. Put the reason in code, a test or a commit, and point evidence at it.`;
+		}
+	}
+	return checkEvidence(entry.evidence);
+}
+
+export const QUALIFIED =
+	"Evidence must resolve for a session that is not this one, in any repo. Qualify each artifact: a commit as repo@sha, a PR as owner/repo#N, a file as repo:path:line, a run or anything else as its URL, a line of this log as line N.";
+
+/** Refuses an artifact that only resolves inside this session. */
+function checkEvidence(evidence: string): string | undefined {
+	for (const token of evidence.split(/[\s,;()]+/)) {
+		if (token === "" || token.includes("://")) continue;
+		if (/^[0-9a-f]{7,40}$/i.test(token) && /\d/.test(token)) {
+			return `${token} is a commit with no repo; write it as repo@sha. ${QUALIFIED}`;
+		}
+		if (/^#\d+$/.test(token)) return `${token} is a PR with no repo; write it as owner/repo#N. ${QUALIFIED}`;
+		if (/^(\/|~|\$HOME|\$\{HOME\})/.test(token)) {
+			return `${token} is a path on this machine. Another session cannot open it once the worktree or container is removed. Name the file as repo:path:line, or name the commit. ${QUALIFIED}`;
+		}
+		const beforeRepoColon = token.split(":")[0];
+		const host = token.split("/")[0].includes(".");
+		if (beforeRepoColon.includes("/") && !host && !/[@#]/.test(token)) {
+			return `${token} is a path with no repo; write it as repo:path:line. ${QUALIFIED}`;
 		}
 	}
 	return undefined;

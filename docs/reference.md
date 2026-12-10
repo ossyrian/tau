@@ -177,7 +177,7 @@ The name is lowercase words joined by hyphens. Each line is one JSON object:
 | `session_id` | the Pi session id; a name can be used again, an id cannot |
 | `phase` | the workstream, a lowercase word or hyphenated words; `start` is reserved |
 | `decision` | what was chosen or done, at most 160 characters |
-| `evidence` | the artifact that shows it: commit, PR, `file:line`, test, run, path |
+| `evidence` | the artifact that shows it, qualified: `repo@sha`, `owner/repo#N`, `repo:path:line`, a URL, or `line N` of the log |
 | `result` | the outcome, at most 80 characters |
 
 Nothing edits the log, so a line's number never changes. `tau efforts show` numbers
@@ -211,11 +211,13 @@ What enforces the rules:
 - **Reminder.** When 20 model calls pass with no log line, and the session wrote,
   edited or ran a command that is not a read since its last line, the extension tells
   the agent to log any decision the log lacks, meaning something a later session needs
-  to know. A routine step is not one, even the last one. When nothing qualifies, the agent carries on without logging.
+  to know. A routine step is not one, even the last one. When nothing qualifies, the
+  agent carries on without logging.
 - **Writing.** The `efforts` extension's `effort_log` tool checks each entry against
-  the limits above and stamps `ts`, `session` and `session_id`. When the last lines
-  came from another Pi session, it writes a `start` line first, naming the times of
-  those lines. A `tool_call` guard blocks `write`, `edit` and `bash` commands that
+  the limits above. It refuses evidence that resolves only inside the session: a SHA
+  or `#N` with no repo, a path on the machine, or a relative path with no repo. It
+  stamps `ts`, `session` and `session_id`. When the last lines came from another Pi
+  session, it writes a `start` line first, naming the times of those lines. A `tool_call` guard blocks `write`, `edit` and `bash` commands that
   would change a log.
 - **Showing.** `tau efforts show` and the terminal UI strip escape sequences and
   control characters from what an agent wrote before they draw it.

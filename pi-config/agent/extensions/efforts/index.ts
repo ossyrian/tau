@@ -177,7 +177,10 @@ export default function (pi: ExtensionAPI) {
 		parameters: Type.Object({
 			phase: Type.String({ description: "The workstream, one lowercase word or hyphenated words: infra, api-design." }),
 			decision: Type.String({ description: "What was chosen or done, one line, at most 160 characters." }),
-			evidence: Type.String({ description: "The artifact that shows it: a commit SHA, PR, file:line, test, run or path. Never prose." }),
+			evidence: Type.String({
+				description:
+					"The artifact that shows it, qualified so another session in another repo can open it: repo@sha, owner/repo#N, repo:path:line, a URL, or line N of this log. Never a bare SHA or #N, a path on this machine, or prose.",
+			}),
 			result: Type.String({ description: "The outcome, at most 80 characters: tests green, reverted, open." }),
 		}),
 		async execute(_id: string, params: EntryInput, _signal: unknown, _onUpdate: unknown, ctx: ExtensionContext) {

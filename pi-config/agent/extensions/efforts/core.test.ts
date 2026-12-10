@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { assignedLog, chainFor, checkEntry, effortName, findLog, guardBash, guardPath, LogReminder, parseIdentity, resolveLog, rowsFor, writeChoice } from "./core.ts";
 
 const HOME = "/home/pi";
-const entry = { phase: "infra", decision: "one region", evidence: "infra/main.tf:4", result: "applied" };
+const entry = { phase: "infra", decision: "one region", evidence: "svc:infra/main.tf:4", result: "applied" };
 const at = new Date("2026-12-10T09:00:00Z");
 
 describe("chainFor", () => {
@@ -102,6 +102,18 @@ describe("checkEntry", () => {
 		{ name: "a line break", change: { result: "ok\nmore" }, error: /one line/ },
 		{ name: "a phase that is not a word", change: { phase: "Infra Work" }, error: /phase/ },
 		{ name: "the reserved start phase", change: { phase: "start" }, error: /start/ },
+		{ name: "a commit with its repo", change: { evidence: "fabric@ce4efb1cd7" }, error: undefined },
+		{ name: "a PR with its repo", change: { evidence: "humanitylabs/fabric#3810" }, error: undefined },
+		{ name: "a URL", change: { evidence: "https://github.com/o/svc/actions/runs/9" }, error: undefined },
+		{ name: "a host path", change: { evidence: "github.com/o/svc" }, error: undefined },
+		{ name: "a line of the log it supersedes", change: { evidence: "supersedes line 4" }, error: undefined },
+		{ name: "several qualified artifacts", change: { evidence: "fabric@01389422fc, fabric:tools/ctx.py:40" }, error: undefined },
+		{ name: "a bare commit", change: { evidence: "ce4efb1cd7" }, error: /ce4efb1cd7.*repo@sha/ },
+		{ name: "a bare commit among others", change: { evidence: "fabric#3810 01389422fc" }, error: /01389422fc/ },
+		{ name: "a bare PR", change: { evidence: "PR #3810" }, error: /#3810.*owner\/repo#N/ },
+		{ name: "a worktree path", change: { evidence: "/srv/shared/workspace/fabric/.treehouse/fabric-b2bb4e/4/fabric" }, error: /path on this machine/ },
+		{ name: "a home path", change: { evidence: "~/notes/plan.md" }, error: /path on this machine/ },
+		{ name: "a path with no repo", change: { evidence: "infra/main.tf:4" }, error: /infra\/main.tf:4.*repo:path/ },
 	];
 	for (const { name, change, error } of rows) {
 		it(`${error ? "refuses" : "takes"} ${name}`, () => {
