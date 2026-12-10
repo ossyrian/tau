@@ -111,3 +111,10 @@ func varsPane(title string, w, h int, e *varEditor) string {
 	e.pick.SetSize(iw, ih)
 	return column(pane(pt, w, top, true, pb), pane(title, w, h-top, false, e.pick.View()))
 }
+
+// splitThirds divides h rows between a list pane on top and a detail pane
+// below: one third and two thirds, each at least 5 rows.
+func splitThirds(h int) (top, bottom int) {
+	top = min(max(h/3, 5), max(h-5, 5))
+	return top, max(h-top, 3)
+}

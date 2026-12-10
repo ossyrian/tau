@@ -56,10 +56,14 @@ func (f fakeSess) Preview(int) (map[string][]string, error) {
 	}
 	return out, f.err
 }
-func (f fakeSess) Create(string) (string, error)         { return "", nil }
-func (f fakeSess) Kill(n string) (string, error)         { return f.profile + "/" + n, f.err }
-func (f fakeSess) AttachArgs(n string) ([]string, error) { return []string{f.profile, n}, f.err }
-func (f fakeSess) Clipboard() relay.Clipboard            { return fakeClip(f.profile) }
+func (f fakeSess) Screen(n string, _ int) ([]string, error) {
+	return []string{"screen of " + f.profile + "/" + n}, f.err
+}
+func (f fakeSess) Send(name string, in ...session.Input) error { return f.err }
+func (f fakeSess) Create(string) (string, error)               { return "", nil }
+func (f fakeSess) Kill(n string) (string, error)               { return f.profile + "/" + n, f.err }
+func (f fakeSess) AttachArgs(n string) ([]string, error)       { return []string{f.profile, n}, f.err }
+func (f fakeSess) Clipboard() relay.Clipboard                  { return fakeClip(f.profile) }
 
 // fakeClip is a clipboard that is only its profile's name.
 type fakeClip string
@@ -568,5 +572,19 @@ func TestContainerRunningSaysWhetherAMountChangeNeedsARestart(t *testing.T) {
 	}
 	if (&Core{Life: fakeContainer{err: errors.New("no docker"), calls: &calls}}).ContainerRunning() {
 		t.Error("an unknown state counted as running")
+	}
+}
+
+func TestScreenAndSendInputUseTheSessionsOwnProfile(t *testing.T) {
+	c := twoProfileSessions(fakeSess{profile: "default"}, fakeSess{profile: "work"})
+	got, err := c.Screen("work", "main", 5)
+	if err != nil || got[0] != "screen of work/main" {
+		t.Errorf("screen: %v %v", got, err)
+	}
+	if _, err := c.Screen("nobody", "main", 5); err == nil {
+		t.Error("an unknown profile was accepted")
+	}
+	if err := c.SendInput("nobody", "main"); err == nil {
+		t.Error("an unknown profile was accepted")
 	}
 }

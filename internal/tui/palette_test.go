@@ -45,6 +45,9 @@ func themed(t *testing.T, what, out string) {
 	}
 }
 
+// The sessions screen pane is the one exception to the palette rule: it shows
+// the colours a session drew, as they are. The test feeds it plain text, so it
+// checks tau's own borders, list and help line.
 func TestEveryScreenFollowsTheTerminalPalette(t *testing.T) {
 	f := newFake(t)
 	f.vars = nil

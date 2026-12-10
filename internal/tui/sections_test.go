@@ -389,7 +389,7 @@ func TestEnvStillMasksRevealsAndEdits(t *testing.T) {
 func TestHomeOffersStartStopRestart(t *testing.T) {
 	f := newFake(t)
 	m := newRoot(t, f)
-	send(t, m, "s")
+	send(t, m, "l", "s") // the menu has the focus at first; l opens the section
 	if !hasCall(f, "start") {
 		t.Errorf("calls %v", f.did())
 	}

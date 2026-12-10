@@ -19,6 +19,11 @@ import (
 // tickInterval is how often the status and the active section refresh.
 var tickInterval = 3 * time.Second
 
+// frameInterval is how often the active section may redraw something live,
+// such as a session's screen. It is much shorter than tickInterval, so it must
+// only do cheap work.
+var frameInterval = 250 * time.Millisecond
+
 // statusHeight is the status pane: three lines inside a border.
 const statusHeight = 5
 
@@ -46,10 +51,11 @@ type Root struct {
 // NewRoot builds the interface on top of api.
 func NewRoot(api API) Root {
 	m := Root{
-		api:  api,
-		nav:  newNav(),
-		spin: newSpinner(),
-		help: newHelp(80),
+		api:   api,
+		focus: -1, // start on the menu, so j and k pick a section at once
+		nav:   newNav(),
+		spin:  newSpinner(),
+		help:  newHelp(80),
 		sections: []section{
 			newHome(api), newSessions(api), newSkills(api), newPackages(api),
 			newEnv(api), newProxies(api), newWorkspaces(api),
@@ -68,8 +74,12 @@ func tick() tea.Cmd {
 	return tea.Tick(tickInterval, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
+func frame() tea.Cmd {
+	return tea.Tick(frameInterval, func(time.Time) tea.Msg { return frameMsg{} })
+}
+
 func (m Root) Init() tea.Cmd {
-	return tea.Batch(m.refresh(), m.sections[m.active].Enter(), tick())
+	return tea.Batch(m.refresh(), m.sections[m.active].Enter(), tick(), frame())
 }
 
 // forwardAll sends msg to every section and gathers their commands.
@@ -153,6 +163,9 @@ func (m Root) update(msg tea.Msg) (Root, tea.Cmd) {
 	case tickMsg:
 		return m, tea.Batch(m.refresh(), tick(), m.sections[m.active].Update(msg))
 
+	case frameMsg:
+		return m, tea.Batch(frame(), m.sections[m.active].Update(msg))
+
 	case runMsg:
 		if m.busy != "" {
 			m.notice, m.noticeErr = "busy: "+m.busy+" is still running", true
@@ -209,6 +222,9 @@ func (m Root) update(msg tea.Msg) (Root, tea.Cmd) {
 
 func (m Root) key(msg tea.KeyPressMsg) (Root, tea.Cmd) {
 	k := msg.String()
+	if cur := m.sections[m.active]; isTyping(cur) {
+		return m, cur.Update(msg) // insert mode owns every key, ctrl+c included
+	}
 	if k == "ctrl+c" {
 		return m, tea.Quit
 	}
@@ -375,6 +391,9 @@ func (m Root) helpLine() string {
 		return theme.Err.Render(m.notice)
 	case m.notice != "":
 		return theme.OK.Render(m.notice)
+	}
+	if cur := m.sections[m.active]; isTyping(cur) {
+		return m.help.ShortHelpView(cur.Keys())
 	}
 	var keys []bkey.Binding
 	if m.focus < 0 {

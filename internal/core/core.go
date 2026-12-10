@@ -34,6 +34,8 @@ type (
 	Sessions interface {
 		Sessions() ([]session.Info, error)
 		Preview(n int) (map[string][]string, error)
+		Screen(name string, n int) ([]string, error)
+		Send(name string, in ...session.Input) error
 		Create(name string) (string, error)
 		Kill(name string) (string, error)
 		AttachArgs(name string) ([]string, error)
@@ -273,6 +275,25 @@ func (c *Core) Preview(n int) (map[string][]string, error) {
 	}
 	return out, nil
 }
+
+// Screen returns the last n lines of one session's screen, with colours.
+func (c *Core) Screen(profile, name string, n int) ([]string, error) {
+	o, err := c.of(profile)
+	if err != nil {
+		return nil, err
+	}
+	return o.Sess.Screen(name, n)
+}
+
+// SendInput types into a session, in order.
+func (c *Core) SendInput(profile, name string, in ...session.Input) error {
+	o, err := c.of(profile)
+	if err != nil {
+		return err
+	}
+	return o.Sess.Send(name, in...)
+}
+
 func (c *Core) CreateSession(name string) (string, error) { return c.Sess.Create(name) }
 
 // KillSession ends the session called name in the given profile.

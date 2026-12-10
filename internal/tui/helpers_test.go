@@ -66,7 +66,8 @@ func runCmd(cmd tea.Cmd) tea.Msg {
 }
 
 func isTimer(msg tea.Msg) bool {
-	if _, ok := msg.(tickMsg); ok {
+	switch msg.(type) {
+	case tickMsg, frameMsg:
 		return true
 	}
 	return strings.HasPrefix(typeNameOf(msg), "spinner.")

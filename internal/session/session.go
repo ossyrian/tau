@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/ossyrian/tau/internal/relay"
 	"github.com/ossyrian/tau/internal/shell"
 )
@@ -261,11 +262,11 @@ func (m *Manager) Sessions() ([]Info, error) {
 	return infos, nil
 }
 
-// previewScript prints "@@@name" and then the text of the session's pane, for
-// each name in its arguments. Names are arguments, never part of the script.
+// previewScript prints "@@@name" and then the text of the session's pane, with
+// its colours as escape sequences (-e), for each name in its arguments. Names are arguments, never part of the script.
 const previewScript = `for s in "$@"; do
   printf '@@@%s\n' "$s"
-  tmux -L tau -f /etc/tau/tmux.conf capture-pane -p -t "=$s:" 2>/dev/null
+  tmux -L tau -f /etc/tau/tmux.conf capture-pane -p -e -t "=$s:" 2>/dev/null
 done`
 
 // Preview returns the last n non-blank lines on each session's screen, in one
@@ -290,19 +291,9 @@ func (m *Manager) Preview(n int) (map[string][]string, error) {
 	var name string
 	var lines []string
 	flush := func() {
-		if name == "" {
-			return
+		if name != "" {
+			out[name] = tail(lines, n)
 		}
-		for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
-			lines = lines[:len(lines)-1]
-		}
-		if len(lines) > n {
-			lines = lines[len(lines)-n:]
-		}
-		for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
-			lines = lines[1:]
-		}
-		out[name] = lines
 	}
 	for _, l := range strings.Split(text, "\n") {
 		if rest, ok := strings.CutPrefix(l, "@@@"); ok {
@@ -310,10 +301,76 @@ func (m *Manager) Preview(n int) (map[string][]string, error) {
 			name, lines = rest, nil
 			continue
 		}
-		lines = append(lines, strings.TrimRight(l, " \t\r"))
+		lines = append(lines, l)
 	}
 	flush()
 	return out, nil
+}
+
+// blank is true for a line with nothing visible: only spaces and escapes.
+func blank(l string) bool { return strings.TrimSpace(ansi.Strip(l)) == "" }
+
+// tail is the last n lines of a screen, without trailing spaces and without
+// blank lines at either end.
+func tail(lines []string, n int) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = strings.TrimRight(l, " \t\r")
+	}
+	for len(out) > 0 && blank(out[len(out)-1]) {
+		out = out[:len(out)-1]
+	}
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	for len(out) > 0 && blank(out[0]) {
+		out = out[1:]
+	}
+	return out
+}
+
+// Screen returns the last n non-blank lines on one session's screen, with its
+// colours as escape sequences.
+func (m *Manager) Screen(name string, n int) ([]string, error) {
+	text, err := m.tmux("capture-pane", "-p", "-e", "-t", "="+name+":")
+	if err != nil {
+		return nil, err
+	}
+	return tail(strings.Split(text, "\n"), n), nil
+}
+
+// Input is one thing typed into a session: literal Text, or a Key named as
+// tmux names it (Enter, BSpace, Up, C-c, M-x).
+type Input struct{ Text, Key string }
+
+// tmuxArg protects an argument's trailing ";" from tmux, which reads an
+// argument that ends in ";" as the end of a command, and "\;" as a literal ";".
+func tmuxArg(a string) string {
+	if rest, ok := strings.CutSuffix(a, ";"); ok {
+		return rest + `\;`
+	}
+	return a
+}
+
+// Send types the inputs into the named session, in order, with one tmux call.
+func (m *Manager) Send(name string, in ...Input) error {
+	var sub []string
+	for i, x := range in {
+		if i > 0 {
+			sub = append(sub, ";") // tmux's command separator
+		}
+		sub = append(sub, "send-keys", "-t", "="+name+":")
+		if x.Key != "" {
+			sub = append(sub, tmuxArg(x.Key))
+			continue
+		}
+		sub = append(sub, "-l", "--", tmuxArg(x.Text))
+	}
+	if len(sub) == 0 {
+		return nil
+	}
+	_, err := m.tmux(sub...)
+	return err
 }
 
 // resolve returns the session named q: an exact match, else a unique prefix.

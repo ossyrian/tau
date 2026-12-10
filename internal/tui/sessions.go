@@ -17,14 +17,34 @@ import (
 // previewLines is how many lines of each session's screen to fetch.
 const previewLines = 40
 
+// The keys that start and end insert mode. Ctrl+I is Tab to a terminal
+// that does not report modifiers apart (see tea.KeyboardEnhancements).
+const (
+	enterInsertKey = "ctrl+i"
+	leaveInsertKey = "ctrl+n"
+)
+
+// echoDelay is how long to wait after typing before reading the screen back,
+// so the session has drawn what was typed.
+var echoDelay = 100 * time.Millisecond
+
 type sessionsLoadedMsg struct {
 	infos   []session.Info
 	preview map[string][]string
 	err     error
 }
 
-// sessions lists every profile's sessions; the pane below shows the screen of
-// the selected one.
+// screenMsg is a fresh screen for one session. typed is true when it follows
+// a batch of input rather than a timed refresh.
+type screenMsg struct {
+	key   string
+	lines []string
+	err   error
+	typed bool
+}
+
+// sessions lists every profile's sessions. The pane beside the list shows the
+// screen of the selected one, in colour, and takes typing while it has the focus.
 type sessions struct {
 	api     API
 	m       *master
@@ -35,12 +55,27 @@ type sessions struct {
 	naming  bool
 	input   textinput.Model
 	now     func() time.Time
+
+	// insert is true while keys go to the selected session. It is off whenever
+	// the screen pane loses the focus.
+	insert bool
+
+	// Keys typed into a session wait here while a batch is being sent, so
+	// they reach the session in order.
+	outbox  []session.Input
+	to      session.Info // the session the outbox is for
+	sending bool
+	// refreshing is true while a timed refresh of the screen is on its way,
+	// so slow docker calls do not pile up.
+	refreshing bool
 }
 
 func newSessions(api API) section {
+	m := newMaster(true, "PROFILE", "NAME", "TYPE", "CREATED", "LAST ACTIVE")
+	m.split = splitThirds
+	m.det.follow = true
 	return &sessions{
-		api: api, now: time.Now,
-		m:     newMaster(true, "PROFILE", "NAME", "TYPE", "CREATED", "LAST ACTIVE"),
+		api: api, now: time.Now, m: m,
 		input: newInput("session name (empty for a random one)", 40),
 	}
 }
@@ -49,14 +84,33 @@ func (s *sessions) Name() string     { return "sessions" }
 func (s *sessions) Capturing() bool  { return s.naming || s.m.Capturing() }
 func (s *sessions) Panes() int       { return s.m.Panes() }
 func (s *sessions) PaneAt(y int) int { return s.m.PaneAt(y) }
-func (s *sessions) Focus(pane int)   { s.m.Focus(pane) }
+
+func (s *sessions) Focus(pane int) {
+	s.m.Focus(pane)
+	if !s.m.detailFocused() {
+		s.insert = false
+	}
+}
+
+// Typing is true in insert mode: every key goes to the session.
+func (s *sessions) Typing() bool {
+	_, ok := s.selected()
+	return s.insert && ok && !s.naming && s.m.detailFocused()
+}
+
 func (s *sessions) Keys() []bkey.Binding {
+	if s.Typing() {
+		return []bkey.Binding{binding("ctrl+n", "ctrl+n", "normal mode"), binding("any", "any key", "typed in the session")}
+	}
 	if s.naming {
 		return []bkey.Binding{binding("enter", "enter", "create"), binding("esc", "esc", "cancel")}
 	}
 	keys := s.m.Keys()
 	if s.m.Capturing() {
 		return keys
+	}
+	if s.m.detailFocused() {
+		return append([]bkey.Binding{binding("ctrl+i", "ctrl+i", "insert mode")}, keys...)
 	}
 	return append([]bkey.Binding{binding("enter", "enter", "attach"), binding("n", "n", "new"), binding("d", "d", "kill")}, keys...)
 }
@@ -108,18 +162,110 @@ func (s *sessions) Update(msg tea.Msg) tea.Cmd {
 	case sessionsLoadedMsg:
 		s.setData(msg)
 		return nil
+	case screenMsg:
+		return s.showScreen(msg)
+	case frameMsg:
+		return s.refreshScreen()
+	case tea.PasteMsg:
+		if s.Typing() {
+			return s.queue(session.Input{Text: msg.Content})
+		}
+		return nil
 	case reloadMsg, tickMsg:
 		return s.load()
 	case tea.MouseMsg:
 		return s.m.Update(msg)
 	case tea.KeyPressMsg:
 		if s.naming {
-			return s.typing(msg)
+			return s.nameInput(msg)
+		}
+		if s.Typing() && msg.String() == leaveInsertKey {
+			s.insert = false
+			return nil
+		}
+		if s.Typing() {
+			input, ok := sessionInput(tea.Key(msg))
+			if !ok {
+				return nil
+			}
+			return s.queue(input)
 		}
 		if s.m.Capturing() {
 			return s.m.Update(msg)
 		}
+		if msg.String() == enterInsertKey && s.m.detailFocused() {
+			_, s.insert = s.selected()
+			return nil
+		}
 		return s.browse(msg)
+	}
+	return nil
+}
+
+// queue adds input for the selected session and starts sending if no batch is
+// on its way. Input queued after the selection moved still goes to the session
+// it was typed into.
+func (s *sessions) queue(in session.Input) tea.Cmd {
+	if len(s.outbox) == 0 {
+		s.to, _ = s.selected()
+	}
+	s.outbox = append(s.outbox, in)
+	if s.sending {
+		return nil
+	}
+	return s.sendOutbox()
+}
+
+// readScreen reads a session's screen.
+func (s *sessions) readScreen(in session.Info, typed bool) screenMsg {
+	lines, err := s.api.Screen(in.Profile, in.Name, previewLines)
+	return screenMsg{core.SessionKey(in), lines, err, typed}
+}
+
+// sendOutbox types everything queued into its session, then reads the screen back.
+func (s *sessions) sendOutbox() tea.Cmd {
+	to, batch := s.to, s.outbox
+	s.outbox, s.sending = nil, true
+	return func() tea.Msg {
+		if err := s.api.SendInput(to.Profile, to.Name, batch...); err != nil {
+			return screenMsg{key: core.SessionKey(to), err: err, typed: true}
+		}
+		time.Sleep(echoDelay)
+		return s.readScreen(to, true)
+	}
+}
+
+// refreshScreen re-reads the selected session's screen, unless a read or a
+// batch of typing is already on its way.
+func (s *sessions) refreshScreen() tea.Cmd {
+	in, ok := s.selected()
+	if !ok || s.refreshing || s.sending {
+		return nil
+	}
+	s.refreshing = true
+	return func() tea.Msg { return s.readScreen(in, false) }
+}
+
+// showScreen shows a screen and, after typing, sends whatever was typed meanwhile.
+func (s *sessions) showScreen(msg screenMsg) tea.Cmd {
+	if msg.typed {
+		s.sending = false
+	} else {
+		s.refreshing = false
+	}
+	if msg.err != nil {
+		if !msg.typed {
+			return nil // the next list load reports a lost container
+		}
+		s.outbox = nil
+		return func() tea.Msg { return doneMsg{err: msg.err} }
+	}
+	if s.preview == nil {
+		s.preview = map[string][]string{}
+	}
+	s.preview[msg.key] = msg.lines
+	if len(s.outbox) > 0 && !s.sending {
+		return s.sendOutbox()
 	}
 	return nil
 }
@@ -150,7 +296,7 @@ func (s *sessions) browse(msg tea.KeyPressMsg) tea.Cmd {
 	return s.m.Update(msg)
 }
 
-func (s *sessions) typing(msg tea.KeyPressMsg) tea.Cmd {
+func (s *sessions) nameInput(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc":
 		s.naming = false

@@ -13,6 +13,9 @@ import (
 type detail struct {
 	vp      viewport.Model
 	content string // what the viewport shows now; reset only when it changes
+	// follow keeps a reader who is at the bottom at the bottom as the text
+	// changes, as for a terminal screen. Otherwise the text starts at the top.
+	follow bool
 }
 
 func newDetail() *detail {
@@ -37,15 +40,21 @@ func (d *detail) SetSize(w, h int) {
 	d.vp.SetHeight(h)
 }
 
-// Set shows text. The scroll position resets only when the text differs from
-// what is already shown, so a refresh does not throw the reader back to the top.
+// Set shows text. The scroll position changes only when the text differs from
+// what is already shown, so a refresh does not throw the reader around.
 func (d *detail) Set(text string) {
 	if text == d.content {
 		return
 	}
 	d.content = text
+	atBottom := d.vp.AtBottom()
 	d.vp.SetContent(text)
-	d.vp.GotoTop()
+	switch {
+	case !d.follow:
+		d.vp.GotoTop()
+	case atBottom:
+		d.vp.GotoBottom()
+	}
 }
 
 // Update scrolls on a key.

@@ -13,10 +13,12 @@ type master struct {
 	pick *picker
 	det  *detail // nil for a section with a single pane
 	h    int     // the height View last drew, to tell which pane a row belongs to
+	// split divides a height between the list and the detail; splitHeight by default.
+	split func(h int) (top, bottom int)
 }
 
 func newMaster(withDetail bool, cols ...string) *master {
-	m := &master{pick: newPicker(cols...)}
+	m := &master{pick: newPicker(cols...), split: splitHeight}
 	if withDetail {
 		m.det = newDetail()
 	}
@@ -38,7 +40,7 @@ func (m *master) Panes() int {
 // PaneAt is the pane drawn y rows down: the list above the split, the detail below.
 func (m *master) PaneAt(y int) int {
 	if m.Panes() == 2 {
-		if top, _ := splitHeight(m.h); y >= top {
+		if top, _ := m.split(m.h); y >= top {
 			return 1
 		}
 	}
@@ -103,7 +105,7 @@ func (m *master) View(w, h int, listTitle, detTitle, body string) string {
 		m.pick.SetSize(iw, ih)
 		return pane(listTitle, w, h, m.on(0), m.pick.View())
 	}
-	top, bottom := splitHeight(h)
+	top, bottom := m.split(h)
 	iw, ih := inner(w, top)
 	m.pick.SetSize(iw, ih)
 	dw, dh := inner(w, bottom)

@@ -15,6 +15,7 @@ type fake struct {
 	sessions string // tmux list-sessions output; "" means none
 	hasErr   error  // result of has-session
 	preview  string // output of the capture-pane script
+	screen   string // output of a single capture-pane
 	calls    [][]string
 	attached [][]string
 	failOn   string // tmux subcommand that fails
@@ -40,6 +41,8 @@ func (f *fake) Output(args ...string) (string, error) {
 		return "", errors.New("tmux " + sub + " failed")
 	}
 	switch sub {
+	case "capture-pane":
+		return f.screen, nil
 	case "list-sessions":
 		if f.sessions == "" {
 			return "", errors.New("no server running")
@@ -627,5 +630,66 @@ func TestAManagerReportsItsClipboard(t *testing.T) {
 	m.Clip = c
 	if m.Clipboard() != c {
 		t.Error("the manager hides its clipboard")
+	}
+}
+
+func TestPreviewKeepsTheColoursOfTheScreen(t *testing.T) {
+	f := &fake{running: true, sessions: "main|1|2\n", preview: "@@@main\n\x1b[31mred\x1b[0m   \n\x1b[0m\n"}
+	m, _ := newMgr(f)
+	got, _ := m.Preview(5)
+	if !reflect.DeepEqual(got["main"], []string{"\x1b[31mred\x1b[0m"}) {
+		t.Errorf("got %q", got["main"])
+	}
+	var asked bool
+	for _, c := range f.calls {
+		asked = asked || strings.Contains(strings.Join(c, " "), "capture-pane -p -e")
+	}
+	if !asked {
+		t.Error("capture-pane was not asked for escape sequences (-e)")
+	}
+}
+
+func TestScreenReadsOneSessionWithItsColours(t *testing.T) {
+	f := &fake{running: true, screen: "\x1b[1mhello\x1b[0m\n\n\n"}
+	m, _ := newMgr(f)
+	got, err := m.Screen("main", 5)
+	if err != nil || !reflect.DeepEqual(got, []string{"\x1b[1mhello\x1b[0m"}) {
+		t.Errorf("got %q %v", got, err)
+	}
+	if !f.did(f.tmux("capture-pane", "-p", "-e", "-t", "=main:")) {
+		t.Errorf("calls %v", f.calls)
+	}
+}
+
+func TestSendTypesEveryInputWithOneTmuxCall(t *testing.T) {
+	f := &fake{running: true}
+	m, _ := newMgr(f)
+	err := m.Send("main", Input{Text: "ls -l"}, Input{Key: "Enter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := f.tmux("send-keys", "-t", "=main:", "-l", "--", "ls -l", ";", "send-keys", "-t", "=main:", "Enter")
+	if !f.did(want) {
+		t.Errorf("calls %v", f.calls)
+	}
+}
+
+func TestSendTypesTextLiterallyEvenWhenTmuxWouldReadIt(t *testing.T) {
+	f := &fake{running: true}
+	m, _ := newMgr(f)
+	m.Send("main", Input{Text: "-x;"}, Input{Text: ";"}, Input{Key: "M-;"})
+	want := f.tmux("send-keys", "-t", "=main:", "-l", "--", `-x\;`, ";",
+		"send-keys", "-t", "=main:", "-l", "--", `\;`, ";",
+		"send-keys", "-t", "=main:", `M-\;`)
+	if !f.did(want) {
+		t.Errorf("calls %v", f.calls)
+	}
+}
+
+func TestSendWithNothingToSendRunsNothing(t *testing.T) {
+	f := &fake{running: true}
+	m, _ := newMgr(f)
+	if err := m.Send("main"); err != nil || len(f.calls) != 0 {
+		t.Errorf("%v %v", err, f.calls)
 	}
 }

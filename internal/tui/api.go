@@ -24,6 +24,10 @@ type API interface {
 
 	Sessions() ([]session.Info, error)
 	Preview(n int) (map[string][]string, error)
+	// Screen is one session's screen, with colours as escape sequences.
+	Screen(profile, name string, n int) ([]string, error)
+	// SendInput types into a session, in order.
+	SendInput(profile, name string, in ...session.Input) error
 	CreateSession(name string) (string, error)
 	KillSession(profile, name string) (string, error)
 	AttachArgs(profile, name string) ([]string, error)

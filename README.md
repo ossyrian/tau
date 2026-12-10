@@ -72,6 +72,14 @@ Sections with a list have two panes: the list above, and details below.
 
 The mouse works too. Click a menu item to open it, and a row to select it; click
 the selected row again for `enter`. The wheel scrolls the pane under the pointer.
+In sessions, the list takes a third of the height and the selected session's screen
+two thirds, in the colours the session draws, refreshed four times a second. The
+screen pane starts in normal mode, where the keys above navigate. `ctrl+i` there
+starts insert mode: every key you type, and any text you paste, goes to the session
+(`enter`, arrows, `tab`, `ctrl+c` and the rest). `ctrl+n` returns to normal mode.
+Insert mode also ends when the focus leaves the pane. A terminal that cannot tell
+`ctrl+i` from `tab` will not start insert mode. `enter` in the list still attaches.
+
 Each section lists its own keys on the bottom line. Common ones: `x` or `space`
 toggles a skill, `t` or `space` toggles a proxy, `e` opens a skill in `$EDITOR`
 (or edits a variable), `d` kills a session or deletes, `n` is new.

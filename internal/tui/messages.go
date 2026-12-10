@@ -15,6 +15,8 @@ type (
 	statusMsg core.Status
 	// tickMsg fires on a timer; the active section may refresh itself.
 	tickMsg struct{}
+	// frameMsg fires often; the active section may refresh something live.
+	frameMsg struct{}
 	// runMsg asks the root to run fn in the background and show its notice.
 	runMsg struct {
 		label string

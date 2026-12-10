@@ -31,3 +31,14 @@ type section interface {
 	// does not take q, tab or digits.
 	Capturing() bool
 }
+
+// typist is a section with an insert mode, in which it takes every key
+// (typing into a session) and the root takes none, ctrl+c included.
+type typist interface {
+	Typing() bool
+}
+
+func isTyping(s section) bool {
+	t, ok := s.(typist)
+	return ok && t.Typing()
+}

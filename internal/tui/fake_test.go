@@ -29,6 +29,7 @@ type fakeAPI struct {
 	status   core.Status
 	sessions []session.Info
 	preview  map[string][]string
+	screens  map[string][]string // what Screen returns, by profile/name
 	skills   []skills.Skill
 	paths    []skills.PathInfo
 	vars     []envfile.Var
@@ -64,6 +65,17 @@ func (f *fakeAPI) Restart() (container.Outcome, error) { return container.Restar
 func (f *fakeAPI) Sessions() ([]session.Info, error) { return f.sessions, f.err }
 func (f *fakeAPI) Preview(int) (map[string][]string, error) {
 	return f.preview, f.err
+}
+func (f *fakeAPI) Screen(p, n string, _ int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.screens[p+"/"+n], f.err
+}
+func (f *fakeAPI) SendInput(p, n string, in ...session.Input) error {
+	for _, x := range in {
+		f.rec(fmt.Sprintf("send:%s/%s:%q/%q", p, n, x.Text, x.Key))
+	}
+	return f.err
 }
 func (f *fakeAPI) CreateSession(n string) (string, error) {
 	return n, f.rec("create:" + n)

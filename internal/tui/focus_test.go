@@ -156,3 +156,18 @@ func TestKillingASessionMovedOffKSoJCanMoveDown(t *testing.T) {
 		t.Error("d did not ask to kill the session")
 	}
 }
+
+func TestTheMenuHasTheFocusAtStartSoNavigationNeedsNoTab(t *testing.T) {
+	m := newRoot(t, newFake(t))
+	if m.focus != -1 {
+		t.Fatalf("focus %d at start, want the menu (-1)", m.focus)
+	}
+	send(t, m, "j")
+	if got := m.sections[m.active].Name(); got != "sessions" {
+		t.Errorf("j did not pick the next section: on %q", got)
+	}
+	send(t, m, "up")
+	if got := m.sections[m.active].Name(); got != "home" {
+		t.Errorf("up did not pick the previous section: on %q", got)
+	}
+}
