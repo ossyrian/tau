@@ -200,8 +200,14 @@ func (t *Tau) Restart() (container.Outcome, error) {
 	return after(container.Restarted, t.create())
 }
 
-// Stop removes the container.
-func (t *Tau) Stop() (container.Outcome, error) { return t.Container.Stop() }
+// Stop removes the container, and with it every session's effort.
+func (t *Tau) Stop() (container.Outcome, error) {
+	o, err := t.Container.Stop()
+	if err != nil {
+		return o, err
+	}
+	return o, t.clearEfforts()
+}
 
 // create resolves every profile's mounts first, so a broken config never
 // removes a working container, then makes the container and starts the
@@ -232,6 +238,9 @@ func (t *Tau) create() error {
 	}
 	if err := t.Container.Create(members, config.ExpandHome(rules, t.Home)); err != nil {
 		return err
+	}
+	if err := t.clearEfforts(); err != nil {
+		return fmt.Errorf("efforts: %w", err)
 	}
 	if err := t.startProxies(); err != nil {
 		return fmt.Errorf("container started, but the proxy servers did not: %w (tau proxies reload retries)", err)

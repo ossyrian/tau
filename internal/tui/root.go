@@ -137,8 +137,11 @@ func (m *Root) poll() tea.Cmd {
 				err = errNotRunning
 			}
 		}
-		efforts, effortErr := prof.Tau.SessionEfforts()
-		return snapshotMsg{infos, screens, efforts, errors.Join(err, effortErr), time.Now()}
+		if err != nil {
+			return snapshotMsg{err: err, at: time.Now()}
+		}
+		efforts, err := prof.Tau.SessionEfforts(infos)
+		return snapshotMsg{infos, screens, efforts, err, time.Now()}
 	}
 }
 

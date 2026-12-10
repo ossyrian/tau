@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strconv"
@@ -30,11 +31,11 @@ func (a *App) effortsCmd() *cobra.Command {
 		}
 		rows := make([][]string, len(list))
 		for i, e := range list {
-			var last string
+			last := render.None
 			if !e.Last.IsZero() {
 				last = render.Ago(time.Now(), e.Last)
 			}
-			rows[i] = []string{e.Name, e.Created, strconv.Itoa(e.Entries), last, strings.Join(e.Sessions, ", ")}
+			rows[i] = []string{e.Name, e.Created, strconv.Itoa(e.Entries), last, cmp.Or(strings.Join(e.Sessions, ", "), render.None)}
 		}
 		a.profileTable([]render.Column{{Title: "NAME"}, {Title: "CREATED"}, {Title: "ENTRIES"}, {Title: "LAST ENTRY"}, {Title: "SESSIONS"}}, rows)
 		return nil
@@ -61,7 +62,7 @@ func (a *App) effortsCmd() *cobra.Command {
 	}}
 
 	activate := &cobra.Command{Use: "activate EFFORT SESSION", Short: "have a session and its subagents work on an effort", Args: cobra.ExactArgs(2), RunE: func(_ *cobra.Command, args []string) error {
-		e, err := a.p.Efforts.Activate(args[0], args[1])
+		e, err := a.p.ActivateEffort(args[0], args[1])
 		if err != nil {
 			return err
 		}

@@ -2,9 +2,15 @@
  * Efforts: keep the log of the effort the user assigned to this session.
  *
  * The user, never the agent, assigns a session to an effort (`tau new
- * --effort`, `tau efforts activate`). When one applies, the system prompt
- * names it and its log, the footer shows it, and effort_log appends to the
- * log. The guard keeps the log append-only. The tau-efforts skill says when
+ * --effort`, `tau efforts activate`). A session started from this one, such
+ * as a subagent, works on the same effort: this extension puts this session
+ * at the front of TAU_EFFORT_FROM in Pi's own environment, every command Pi
+ * runs inherits it, and tmux copies it into any session one of them starts.
+ *
+ * When an effort applies, the system prompt names it and its log, the footer
+ * shows it, effort_log appends to the log, and a reminder follows a long
+ * stretch of work with no log line. The guard keeps the log append-only and
+ * TAU_EFFORT_FROM out of the agent's hands. The tau-efforts skill says when
  * to log.
  */
 
@@ -13,16 +19,35 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { isToolCallEventType, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { assignedLog, checkEntry, effortName, effortsDir, effortSource, type EntryInput, guardBash, guardPath, rowsFor, stateDir, tmuxSession } from "./core.ts";
+import {
+	chainFor,
+	checkEntry,
+	ensureTmuxCarriesChain,
+	effortName,
+	effortsDir,
+	type EntryInput,
+	guardBash,
+	guardPath,
+	LogReminder,
+	REMIND_EVERY,
+	resolveLog,
+	rowsFor,
+	stateDir,
+	tmuxIdentity,
+} from "./core.ts";
 
 const HOME = os.homedir();
 const STATUS_KEY = "effort";
 const STATUS_POLL_MS = 2000;
 
+const own = tmuxIdentity();
+const chain = chainFor(own, process.env.TAU_EFFORT_FROM);
+process.env.TAU_EFFORT_FROM = chain;
+ensureTmuxCarriesChain();
+
 /** The log of the effort that applies to this session, read fresh: the user may change it at any time. */
 function currentLog(): string | undefined {
-	const source = effortSource(process.env, tmuxSession());
-	return source ? assignedLog(stateDir(HOME), source) : undefined;
+	return chain ? resolveLog(stateDir(HOME), chain) : undefined;
 }
 
 function reply(text: string, isError = false) {
@@ -35,6 +60,7 @@ const NO_EFFORT =
 export default function (pi: ExtensionAPI) {
 	let shown: string | undefined;
 	let timer: ReturnType<typeof setInterval> | undefined;
+	const reminder = new LogReminder();
 
 	const showStatus = (ctx: ExtensionContext) => {
 		const file = currentLog();
@@ -68,6 +94,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("tool_call", async (event) => {
+		reminder.tool(event.toolName, event.input);
 		if (isToolCallEventType("bash", event)) {
 			const reason = guardBash(event.input.command, HOME);
 			if (reason) return { block: true, reason };
@@ -77,6 +104,19 @@ export default function (pi: ExtensionAPI) {
 			const reason = target ? guardPath(target, HOME) : undefined;
 			if (reason) return { block: true, reason };
 		}
+	});
+
+	pi.on("turn_end", async () => {
+		const file = currentLog();
+		if (!reminder.turnEnded() || !file) return;
+		pi.sendMessage(
+			{
+				customType: "effort-reminder",
+				content: `${REMIND_EVERY} model calls have passed since the last line in the log of the effort ${effortName(file)}, and this session changed something since. If it made a decision worth a line, log it with effort_log.`,
+				display: true,
+			},
+			{ deliverAs: "steer" },
+		);
 	});
 
 	pi.registerTool({
@@ -104,7 +144,7 @@ export default function (pi: ExtensionAPI) {
 			} catch (e) {
 				return reply(`Cannot read ${logPath}: ${(e as Error).message}`, true);
 			}
-			const session = tmuxSession() ?? "unknown";
+			const session = tmuxIdentity()?.name ?? own?.name ?? "unknown";
 			const rows = rowsFor(log, params, { session, sessionId: ctx.sessionManager.getSessionId(), now: new Date() });
 			const prefix = log === "" || log.endsWith("\n") ? "" : "\n";
 			fs.appendFileSync(logPath, prefix + rows.join("\n") + "\n");

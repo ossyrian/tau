@@ -10,26 +10,55 @@ import (
 	"github.com/ossyrian/tau/internal/session"
 )
 
-// SessionEfforts maps the SessionKey of each session that works on an effort,
-// in every profile, to the effort's name.
-func (t *Tau) SessionEfforts() (map[string]string, error) {
-	all, err := t.All()
-	if err != nil {
-		return nil, err
-	}
+// SessionEfforts maps the SessionKey of each of infos that works on an
+// effort to the effort's name: the one the user assigned to it, else the one
+// it takes from the session it was started from. infos come from Snapshot,
+// which reads each session's chain.
+func (t *Tau) SessionEfforts(infos []session.Info) (map[string]string, error) {
 	out := map[string]string{}
-	for _, p := range all {
-		list, err := p.Efforts.List()
+	for _, in := range infos {
+		p, err := t.Profile(in.Profile)
 		if err != nil {
 			return nil, err
 		}
-		for _, e := range list {
-			for _, s := range e.Sessions {
-				out[SessionKey(session.Info{Profile: p.Name, Name: s})] = e.Name
-			}
+		e, ok, err := p.Efforts.For(in.Name, in.Created, in.EffortFrom)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out[SessionKey(in)] = e.Name
 		}
 	}
 	return out, nil
+}
+
+// clearEfforts ends every profile's assignments, when the container goes and
+// takes every session with it.
+func (t *Tau) clearEfforts() error {
+	all, err := t.All()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, p := range all {
+		errs = append(errs, p.Efforts.Clear())
+	}
+	return errors.Join(errs...)
+}
+
+// ActivateEffort makes the running session named session work on the named
+// effort. The assignment holds for that session only: a session renamed to
+// its name, or started later under it, does not get it.
+func (p *Profile) ActivateEffort(effortName, sessionName string) (effort.Effort, error) {
+	infos, err := p.Sessions.Sessions()
+	if err != nil {
+		return effort.Effort{}, err
+	}
+	i := slices.IndexFunc(infos, func(in session.Info) bool { return in.Name == sessionName })
+	if i < 0 {
+		return effort.Effort{}, fmt.Errorf("no session %q in profile %s", sessionName, p.Name)
+	}
+	return p.Efforts.Activate(effortName, sessionName, infos[i].Created)
 }
 
 // NewSession starts a session that works on effortName, or on no effort when
@@ -48,7 +77,7 @@ func (p *Profile) NewSession(name, effortName string) (string, error) {
 	if effortName == "" {
 		_, _, err = p.Efforts.Deactivate(created)
 	} else {
-		_, err = p.Efforts.Activate(effortName, created)
+		_, err = p.ActivateEffort(effortName, created)
 	}
 	return created, err
 }

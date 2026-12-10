@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,6 +25,23 @@ func newEffort(t *testing.T, h *harness) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// assignedLog is the log the default profile's session works on, from its
+// state file, or "".
+func assignedLog(t *testing.T, h *harness, session string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(h.home, ".effort", session))
+	if err != nil {
+		return ""
+	}
+	var a struct {
+		Log string `json:"log"`
+	}
+	if err := json.Unmarshal(data, &a); err != nil {
+		t.Fatalf("state file %s: %v", data, err)
+	}
+	return a.Log
 }
 
 func TestEffortsNewPrintsTheLogsPathAndListShowsIt(t *testing.T) {
@@ -66,8 +84,8 @@ func TestNewWithAnEffortStartsASessionThatWorksOnIt(t *testing.T) {
 	if code := h.app.Run([]string{"new", "main", "--effort", "svc"}); code != 0 {
 		t.Fatal(h.err)
 	}
-	if data, _ := os.ReadFile(filepath.Join(h.home, ".effort", "main")); !strings.HasSuffix(strings.TrimSpace(string(data)), "-svc.jsonl") {
-		t.Errorf("main works on %q", data)
+	if got := assignedLog(t, h, "main"); !strings.HasSuffix(got, "-svc.jsonl") {
+		t.Errorf("main works on %q", got)
 	}
 	if h.attaches() != 1 {
 		t.Errorf("attached %d times", h.attaches())
@@ -99,11 +117,11 @@ func TestNewWithAnUnknownEffortOffersCloseOnesOrANewOne(t *testing.T) {
 		if !slices.Equal(asked, []string{"svx", "svc"}) {
 			t.Errorf("%s: asked %v", c.name, asked)
 		}
-		data, _ := os.ReadFile(filepath.Join(h.home, ".effort", "main"))
+		data := assignedLog(t, h, "main")
 		switch {
 		case c.worksOn == "" && (code == 0 || len(h.docker.State.Sessions["pi"]) != 0):
 			t.Errorf("%s: exit %d, sessions %v", c.name, code, h.docker.State.Sessions)
-		case c.worksOn != "" && !strings.HasSuffix(strings.TrimSpace(string(data)), "-"+c.worksOn+".jsonl"):
+		case c.worksOn != "" && !strings.HasSuffix(data, "-"+c.worksOn+".jsonl"):
 			t.Errorf("%s: exit %d, main works on %q: %s", c.name, code, data, h.err)
 		}
 	}
@@ -140,6 +158,25 @@ func TestOnlyTheUserActivatesAndDeactivatesASessionsEffort(t *testing.T) {
 	}
 	if _, err := os.Stat(state); err == nil {
 		t.Error("deactivate left the state file")
+	}
+}
+
+func TestSessionListShowsEachSessionsEffort(t *testing.T) {
+	h := newHarness(t, "", "")
+	withSessions(h)
+	h.docker.AddSession("pi", "spare")
+	newEffort(t, h)
+	h.app.Run([]string{"efforts", "activate", "svc", "main"})
+	h.out.Reset()
+	if code := h.app.Run([]string{"list"}); code != 0 {
+		t.Fatal(h.err)
+	}
+	if !strings.Contains(strings.SplitN(h.out.String(), "\n", 2)[0], "EFFORT") {
+		t.Errorf("no EFFORT column:\n%s", h.out)
+	}
+	assertHasWords(t, rowOf(t, h.out.String(), "main"), "svc")
+	if slices.Contains(rowOf(t, h.out.String(), "spare"), "svc") {
+		t.Errorf("spare shows main's effort:\n%s", h.out)
 	}
 }
 

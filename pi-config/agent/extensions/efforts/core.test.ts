@@ -3,27 +3,71 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { assignedLog, checkEntry, effortName, effortSource, guardBash, guardPath, rowsFor } from "./core.ts";
+import { assignedLog, chainFor, checkEntry, effortName, guardBash, guardPath, LogReminder, parseIdentity, resolveLog, rowsFor } from "./core.ts";
 
 const HOME = "/home/pi";
 const entry = { phase: "infra", decision: "one region", evidence: "infra/main.tf:4", result: "applied" };
 const at = new Date("2026-12-10T09:00:00Z");
 
-describe("effortSource", () => {
-	it("is the session itself", () => assert.equal(effortSource({}, "main"), "main"));
-	it("is the spawner's session for a subagent", () => assert.equal(effortSource({ TAU_EFFORT_FROM: "main" }, "sa-1"), "main"));
-	it("is nothing outside tmux", () => assert.equal(effortSource({}, undefined), undefined));
+describe("chainFor", () => {
+	const main = { name: "main", created: 100 };
+	it("is the session alone at the top", () => assert.equal(chainFor(main, undefined), "main@100"));
+	it("puts a subagent before the chain it inherited", () => assert.equal(chainFor({ name: "sa-1", created: 200 }, "main@100"), "sa-1@200,main@100"));
+	it("drops malformed links and repeats", () => assert.equal(chainFor(main, "main@100,x,../y@1,@3,sa@z"), "main@100"));
+	it("is empty outside tmux with nothing inherited", () => assert.equal(chainFor(undefined, undefined), ""));
+	it("keeps sixteen links at most", () => {
+		const long = Array.from({ length: 40 }, (_, i) => `s${i}@${i}`).join(",");
+		assert.equal(chainFor(main, long).split(",").length, 16);
+	});
+	it("reads an identity", () => assert.deepEqual(parseIdentity("sa-1@200"), { name: "sa-1", created: 200 }));
 });
 
-describe("assignedLog", () => {
+describe("assignedLog and resolveLog", () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "effort-"));
-	fs.writeFileSync(path.join(dir, "main"), "2026-12-10-new-service.jsonl\n");
-	fs.writeFileSync(path.join(dir, "odd"), "../../etc/passwd\n");
-	it("reads the session's log", () => assert.equal(assignedLog(dir, "main"), "2026-12-10-new-service.jsonl"));
-	it("is nothing for a session with no effort", () => assert.equal(assignedLog(dir, "other"), undefined));
-	it("refuses a state file that is not a log's name", () => assert.equal(assignedLog(dir, "odd"), undefined));
-	it("refuses a session name that climbs out", () => assert.equal(assignedLog(dir, "../main"), undefined));
+	const state = (log: string, created: number) => JSON.stringify({ log, created });
+	fs.writeFileSync(path.join(dir, "main"), state("2026-12-10-new-service.jsonl", 100));
+	fs.writeFileSync(path.join(dir, "sa-9"), state("2026-12-10-docs.jsonl", 900));
+	fs.writeFileSync(path.join(dir, "odd"), state("../../etc/passwd", 5));
+	fs.writeFileSync(path.join(dir, "text"), "2026-12-10-new-service.jsonl\n");
+	it("reads the session's log", () => assert.equal(assignedLog(dir, { name: "main", created: 100 }), "2026-12-10-new-service.jsonl"));
+	it("refuses a later session of the same name, or one renamed to it", () => assert.equal(assignedLog(dir, { name: "main", created: 101 }), undefined));
+	it("is nothing for a session with no effort", () => assert.equal(assignedLog(dir, { name: "other", created: 1 }), undefined));
+	it("refuses a state file that names no log", () => assert.equal(assignedLog(dir, { name: "odd", created: 5 }), undefined));
+	it("refuses a state file that is not JSON", () => assert.equal(assignedLog(dir, { name: "text", created: 0 }), undefined));
+	it("gives a subagent its spawner's effort", () => assert.equal(resolveLog(dir, "sa-1@200,main@100"), "2026-12-10-new-service.jsonl"));
+	it("prefers the nearest assignment", () => assert.equal(resolveLog(dir, "sa-9@900,main@100"), "2026-12-10-docs.jsonl"));
+	it("gives nothing when the spawner is gone", () => assert.equal(resolveLog(dir, "sa-1@200,main@99"), undefined));
 	it("names the effort", () => assert.equal(effortName("2026-12-10-new-service.jsonl"), "new-service"));
+});
+
+describe("LogReminder", () => {
+	const turns = (r: LogReminder, n: number) => Array.from({ length: n }, () => r.turnEnded()).filter(Boolean).length;
+	it("reminds after twenty model calls with a change and no log line", () => {
+		const r = new LogReminder();
+		r.tool("edit", { path: "a.go" });
+		assert.equal(turns(r, 19), 0);
+		assert.equal(r.turnEnded(), true);
+	});
+	it("does not remind when nothing changed", () => {
+		const r = new LogReminder();
+		r.tool("bash", { command: "git log --oneline" });
+		r.tool("read", { path: "a.go" });
+		assert.equal(turns(r, 60), 0);
+	});
+	it("starts over at a log line", () => {
+		const r = new LogReminder();
+		r.tool("bash", { command: "make test" });
+		turns(r, 15);
+		r.tool("effort_log", {});
+		r.tool("write", { path: "b.go" });
+		assert.equal(turns(r, 19), 0);
+		assert.equal(r.turnEnded(), true);
+	});
+	it("reminds once per stretch", () => {
+		const r = new LogReminder();
+		r.tool("write", { path: "b.go" });
+		assert.equal(turns(r, 100), 1);
+	});
 });
 
 describe("checkEntry", () => {
@@ -83,12 +127,14 @@ describe("guards", () => {
 		{ command: "rm $HOME/efforts/2026-12-10-svc.jsonl", blocked: true },
 		{ command: "cd ~/efforts && mv a.jsonl b.jsonl", blocked: true },
 		{ command: "echo hi > /tmp/x", blocked: false },
+		{ command: "TAU_EFFORT_FROM=main@1 tmux new-session -d", blocked: true },
+		{ command: "env -u TAU_EFFORT_FROM pi", blocked: true },
 	];
 	for (const { command, blocked } of bash) {
 		it(`${blocked ? "blocks" : "allows"} ${command}`, () => {
 			const reason = guardBash(command, HOME);
 			assert.equal(reason !== undefined, blocked);
-			if (blocked) assert.match(reason ?? "", /effort_log/);
+			if (blocked) assert.match(reason ?? "", /effort_log|Only the user/);
 		});
 	}
 	it("blocks writing or editing a log", () => assert.match(guardPath("~/efforts/x.jsonl", HOME) ?? "", /append-only/));

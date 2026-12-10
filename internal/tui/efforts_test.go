@@ -25,6 +25,20 @@ func (f *fixture) addEffort() string {
 	return e.Path
 }
 
+// worksOn is the effort the session with key works on, as tau shows it.
+func (f *fixture) worksOn(key string) string {
+	f.t.Helper()
+	infos, _, err := f.tau.Snapshot(1)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	efforts, err := f.tau.SessionEfforts(infos)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return efforts[key]
+}
+
 // typeText types each character of text.
 func typeText(t *testing.T, m *Root, text string) {
 	t.Helper()
@@ -120,15 +134,39 @@ func TestNStartsAnEffortAndAAndUAssignItToASession(t *testing.T) {
 		t.Fatal(err)
 	}
 	send(t, m, "a", "enter")
-	if e, ok, _ := f.prof.Efforts.Of("main"); !ok || e.Name != "docs" {
-		t.Fatalf("main works on %+v %v", e, ok)
+	if got := f.worksOn("default/main"); got != "docs" {
+		t.Fatalf("main works on %q", got)
 	}
 	if !strings.Contains(screen(m), "docs") || !strings.Contains(screen(m), "main") {
 		t.Errorf("the list does not show main on docs:\n%s", screen(m))
 	}
 	send(t, m, "u", "enter")
-	if _, ok, _ := f.prof.Efforts.Of("main"); ok {
-		t.Error("u left main on docs")
+	if got := f.worksOn("default/main"); got != "" {
+		t.Errorf("u left main on %q", got)
+	}
+}
+
+func TestTheSessionsListShowsEachSessionsEffort(t *testing.T) {
+	f := newFixture(t)
+	f.addEffort()
+	f.addSession("", "main")
+	f.addSession("", "spare")
+	if _, err := f.prof.ActivateEffort("svc", "main"); err != nil {
+		t.Fatal(err)
+	}
+	m := newRoot(t, f)
+	open(t, m, "sessions")
+	var header, mainRow string
+	for _, l := range strings.Split(screen(m), "\n") {
+		switch {
+		case strings.Contains(l, "EFFORT"):
+			header = l
+		case strings.Contains(l, "default  main "):
+			mainRow = l
+		}
+	}
+	if header == "" || !strings.Contains(mainRow, "svc") {
+		t.Errorf("header %q\nmain %q\n%s", header, mainRow, screen(m))
 	}
 }
 

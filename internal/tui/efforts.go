@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/ossyrian/tau/internal/effort"
+	"github.com/ossyrian/tau/internal/render"
 	"github.com/ossyrian/tau/internal/tau"
 )
 
@@ -173,11 +175,12 @@ func (s *effortsSection) setData(m effortsLoadedMsg) {
 	s.efforts, s.logs = m.list, m.logs
 	rows := make([]pickerRow, len(s.efforts))
 	for i, e := range s.efforts {
-		var last string
+		last := render.None
 		if !e.Last.IsZero() {
 			last = short(time.Since(e.Last)) + " ago"
 		}
-		rows[i] = pickerRow{Key: e.Name, Cells: []string{s.prof.Name, e.Name, e.Created, strconv.Itoa(e.Entries), last, strings.Join(e.Sessions, ", ")}, Search: e.Name}
+		sessions := cmp.Or(strings.Join(e.Sessions, ", "), render.None)
+		rows[i] = pickerRow{Key: e.Name, Cells: []string{s.prof.Name, e.Name, e.Created, strconv.Itoa(e.Entries), last, sessions}, Search: e.Name}
 	}
 	s.list.SetRows(rows)
 	s.syncLog()
@@ -424,7 +427,7 @@ func (s *effortsSection) act(e effort.Effort, session string) tea.Cmd {
 	switch s.purpose {
 	case forActivate:
 		return run("activating "+e.Name, func() (string, error) {
-			_, err := prof.Efforts.Activate(e.Name, session)
+			_, err := prof.ActivateEffort(e.Name, session)
 			return session + " works on " + e.Name, err
 		})
 	case forDeactivate:

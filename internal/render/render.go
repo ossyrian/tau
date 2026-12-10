@@ -28,6 +28,10 @@ type Out struct {
 
 func (o *Out) color() bool { return o.Pretty && !o.NoColor }
 
+// None marks a table cell that has no value, so an empty cell never reads as
+// a missing column.
+const None = "—"
+
 // Column is one column of a table.
 type Column struct {
 	Title string

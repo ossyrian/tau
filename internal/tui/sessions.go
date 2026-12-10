@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"os/exec"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	bkey "charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/ossyrian/tau/internal/render"
 	"github.com/ossyrian/tau/internal/session"
 	"github.com/ossyrian/tau/internal/tau"
 )
@@ -181,7 +183,7 @@ func (s *sessions) refill() {
 	for i, in := range s.infos {
 		rows[i] = pickerRow{
 			Key:    tau.SessionKey(in),
-			Cells:  []string{in.Profile, in.Name, in.Kind, stateText(s.sup, tau.SessionKey(in), now), s.efforts[tau.SessionKey(in)], short(now.Sub(in.Created)) + " ago", short(now.Sub(in.Active)) + " ago"},
+			Cells:  []string{in.Profile, in.Name, in.Kind, stateText(s.sup, tau.SessionKey(in), now), cmp.Or(s.efforts[tau.SessionKey(in)], render.None), short(now.Sub(in.Created)) + " ago", short(now.Sub(in.Active)) + " ago"},
 			Search: in.Profile + " " + in.Name, // by name and by profile
 		}
 	}

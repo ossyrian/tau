@@ -76,14 +76,16 @@ tau efforts show new-service         # the log as a table; # is the line number
 tau efforts feedback new-service --lines 4,7 --to main "use the org template"
 ```
 
-Only you choose which session works on which effort. An agent cannot. A subagent works
-on the effort of the session that spawned it. The session's Pi footer shows its
-effort. Agents append to the log with the `effort_log` tool. The tool refuses when no
+Only you choose which session works on which effort. An agent cannot. A session
+started from one that works on an effort, such as a subagent, works on it too, however
+it was started. The session's Pi footer shows its effort, and `tau list` and the
+terminal UI show each session's effort, or `—` for none. Agents append to the log with the `effort_log` tool. The tool refuses when no
 effort applies, and agents cannot edit or delete a line. `--effort` with a name that
 matches no effort offers the efforts like it, or a new one. Feedback goes to one
 session, or to a new session when you leave out `--to`. Tau does not write feedback to
 the log. Killing a session ends its effort, and a new session of the same name starts
-on none.
+on none. Recreating or stopping the container ends every session's effort. After 20
+model calls with changes and no log line, the agent gets a reminder to log.
 
 ## The terminal UI
 

@@ -3,9 +3,13 @@ package tau
 import (
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ossyrian/tau/internal/container"
+	"github.com/ossyrian/tau/internal/dockertest"
 	"github.com/ossyrian/tau/internal/effort"
 )
 
@@ -46,21 +50,35 @@ func TestANewSessionWorksOnItsEffortAndAKilledOneOnNone(t *testing.T) {
 	if _, err := p.NewSession("main", "svc"); err != nil {
 		t.Fatal(err)
 	}
-	if e, ok, _ := p.Efforts.Of("main"); !ok || e.Name != "svc" {
-		t.Errorf("main works on %+v %v", e, ok)
+	if got := worksOn(t, f, "default/main"); got != "svc" {
+		t.Errorf("main works on %q", got)
 	}
 	if _, err := p.NewSession("main", ""); err == nil {
 		t.Fatal("a second main started")
 	}
-	if _, ok, _ := p.Efforts.Of("main"); !ok {
+	if got := worksOn(t, f, "default/main"); got != "svc" {
 		t.Error("a failed start took the running session's effort")
 	}
 	if _, err := p.KillSession("main"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, _ := p.Efforts.Of("main"); ok {
-		t.Error("a killed session still works on its effort")
+	if _, ok, _ := p.Efforts.Deactivate("main"); ok {
+		t.Error("a killed session left its state file")
 	}
+}
+
+// worksOn is the effort the session with key works on, as tau shows it.
+func worksOn(t *testing.T, f *fixture, key string) string {
+	t.Helper()
+	infos, _, err := f.tau.Snapshot(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	efforts, err := f.tau.SessionEfforts(infos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return efforts[key]
 }
 
 // TestANewSessionNeverInheritsAGoneSessionsEffort plays a session named main
@@ -70,29 +88,73 @@ func TestANewSessionNeverInheritsAGoneSessionsEffort(t *testing.T) {
 	f.docker.Start()
 	p := f.profile("")
 	effortWithLog(t, p)
-	if _, err := p.Efforts.Activate("svc", "main"); err != nil {
+	if _, err := p.Efforts.Activate("svc", "main", time.Unix(1, 0)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.NewSession("main", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, _ := p.Efforts.Of("main"); ok {
-		t.Error("the new main inherited the old main's effort")
+	if got := worksOn(t, f, "default/main"); got != "" {
+		t.Errorf("the new main inherited the old main's effort %q", got)
 	}
 }
 
-func TestSessionEffortsCoverEveryProfile(t *testing.T) {
+func TestActivatingAnEffortNeedsARunningSession(t *testing.T) {
 	f := newFixture(t, "")
+	f.docker.Start()
+	p := f.profile("")
+	effortWithLog(t, p)
+	if _, err := p.ActivateEffort("svc", "ghost"); err == nil {
+		t.Error("activated an effort for a session that does not exist")
+	}
+	f.docker.AddSession("pi", "main")
+	if _, err := p.ActivateEffort("svc", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if got := worksOn(t, f, "default/main"); got != "svc" {
+		t.Errorf("main works on %q", got)
+	}
+}
+
+func TestSessionEffortsCoverEveryProfileAndFollowSubagentChains(t *testing.T) {
+	f := newFixture(t, "")
+	f.docker.Start()
 	def, work := f.profile(""), f.newProfile("work", "")
 	effortWithLog(t, def)
 	if _, err := work.Efforts.New("docs"); err != nil {
 		t.Fatal(err)
 	}
-	def.Efforts.Activate("svc", "main")
-	work.Efforts.Activate("docs", "main")
-	got, err := f.tau.SessionEfforts()
-	if err != nil || got["default/main"] != "svc" || got["work/main"] != "docs" || len(got) != 2 {
-		t.Errorf("got %v %v", got, err)
+	f.docker.AddSession("pi", "main")
+	f.docker.AddSession(work.User, "main")
+	def.ActivateEffort("svc", "main")
+	work.ActivateEffort("docs", "main")
+	main := f.docker.State.Sessions["pi"][0]
+	f.docker.State.Sessions["pi"] = append(f.docker.State.Sessions["pi"],
+		dockertest.Session{Name: "sa-1", Created: main.Created + 5, EffortFrom: "main@" + strconv.FormatInt(main.Created, 10)},
+		dockertest.Session{Name: "sa-fake", Created: main.Created + 6, EffortFrom: "main@1"},
+	)
+	for key, want := range map[string]string{"default/main": "svc", "work/main": "docs", "default/sa-1": "svc", "default/sa-fake": ""} {
+		if got := worksOn(t, f, key); got != want {
+			t.Errorf("%s works on %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestRecreatingOrStoppingTheContainerEndsEveryAssignment(t *testing.T) {
+	for _, act := range []func(*Tau) (container.Outcome, error){(*Tau).Restart, (*Tau).Stop} {
+		f := newFixture(t, "")
+		if _, err := f.tau.Start(); err != nil {
+			t.Fatal(err)
+		}
+		p := f.profile("")
+		effortWithLog(t, p)
+		p.Efforts.Activate("svc", "main", time.Unix(1, 0))
+		if _, err := act(f.tau); err != nil {
+			t.Fatal(err)
+		}
+		if list, _ := p.Efforts.List(); len(list[0].Sessions) != 0 {
+			t.Errorf("assignments survived: %v", list[0].Sessions)
+		}
 	}
 }
 

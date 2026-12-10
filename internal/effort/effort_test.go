@@ -98,28 +98,33 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+var (
+	mainAt  = time.Unix(1700000000, 0)
+	laterAt = time.Unix(1700000500, 0)
+)
+
 func TestActivateAssignsAnEffortToOneSessionUntilDeactivate(t *testing.T) {
 	s := newStore(t)
-	if _, ok, err := s.Of("main"); ok || err != nil {
+	if _, ok, err := s.Of("main", mainAt); ok || err != nil {
 		t.Fatalf("an effort before any: %v %v", ok, err)
 	}
-	if _, err := s.Activate("ghost", "main"); err == nil {
+	if _, err := s.Activate("ghost", "main", mainAt); err == nil {
 		t.Error("activated an effort that does not exist")
 	}
 	e, _ := s.New("svc")
-	if _, err := s.Activate("svc", "main"); err != nil {
+	if _, err := s.Activate("svc", "main", mainAt); err != nil {
 		t.Fatal(err)
 	}
-	got, ok, err := s.Of("main")
+	got, ok, err := s.Of("main", mainAt)
 	if err != nil || !ok || got.Name != "svc" {
 		t.Fatalf("main: %+v %v %v", got, ok, err)
 	}
-	if _, ok, _ := s.Of("other"); ok {
+	if _, ok, _ := s.Of("other", mainAt); ok {
 		t.Error("another session got the effort too")
 	}
 	data, _ := os.ReadFile(filepath.Join(s.StateDir, "main"))
-	if strings.TrimSpace(string(data)) != e.File {
-		t.Errorf("the session's state file holds %q, want the log's file name", data)
+	if want := `{"log":"` + e.File + `","created":1700000000}`; strings.TrimSpace(string(data)) != want {
+		t.Errorf("the session's state file holds %s, want %s", data, want)
 	}
 	list, _ := s.List()
 	if !slices.Equal(list[0].Sessions, []string{"main"}) {
@@ -129,7 +134,7 @@ func TestActivateAssignsAnEffortToOneSessionUntilDeactivate(t *testing.T) {
 	if err != nil || !ok || was.Name != "svc" {
 		t.Errorf("deactivate %+v %v %v", was, ok, err)
 	}
-	if _, ok, _ := s.Of("main"); ok {
+	if _, ok, _ := s.Of("main", mainAt); ok {
 		t.Error("still active")
 	}
 	if _, ok, err := s.Deactivate("main"); ok || err != nil {
@@ -137,11 +142,65 @@ func TestActivateAssignsAnEffortToOneSessionUntilDeactivate(t *testing.T) {
 	}
 }
 
+func TestAnAssignmentHoldsOnlyForTheSessionItWasMadeFor(t *testing.T) {
+	s := newStore(t)
+	s.New("svc")
+	s.Activate("svc", "main", mainAt)
+	if _, ok, _ := s.Of("main", laterAt); ok {
+		t.Error("a later session named main, or another session renamed to main, took the effort")
+	}
+}
+
+func TestASessionTakesTheNearestEffortInItsChain(t *testing.T) {
+	s := newStore(t)
+	s.New("svc")
+	s.New("docs")
+	s.Activate("svc", "main", mainAt)
+	cases := []struct {
+		name, session string
+		created       time.Time
+		chain, want   string
+	}{
+		{"its own", "main", mainAt, "", "svc"},
+		{"its spawner's", "sa-1", laterAt, "main@1700000000", "svc"},
+		{"two spawners up", "sa-2", laterAt, "sa-1@1700000500,main@1700000000", "svc"},
+		{"a spawner that is gone", "sa-1", laterAt, "main@1699999999", ""},
+		{"nothing in a broken chain", "sa-1", laterAt, "main,@1,../x@1,main@x", ""},
+		{"none", "lone", laterAt, "", ""},
+	}
+	for _, c := range cases {
+		got, ok, err := s.For(c.session, c.created, c.chain)
+		if err != nil || ok != (c.want != "") || got.Name != c.want {
+			t.Errorf("%s: %q %v %v, want %q", c.name, got.Name, ok, err, c.want)
+		}
+	}
+	s.Activate("docs", "sa-1", laterAt)
+	if got, _, _ := s.For("sa-1", laterAt, "main@1700000000"); got.Name != "docs" {
+		t.Errorf("the user's own choice for sa-1 lost to its spawner's: %q", got.Name)
+	}
+}
+
+func TestClearEndsEveryAssignment(t *testing.T) {
+	s := newStore(t)
+	s.New("svc")
+	s.Activate("svc", "main", mainAt)
+	s.Activate("svc", "other", laterAt)
+	if err := s.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := s.List(); len(list[0].Sessions) != 0 {
+		t.Errorf("sessions after Clear: %v", list[0].Sessions)
+	}
+	if err := (&Store{StateDir: filepath.Join(t.TempDir(), "none")}).Clear(); err != nil {
+		t.Errorf("clearing a state directory that does not exist: %v", err)
+	}
+}
+
 func TestASessionNameCannotClimbOutOfTheStateDirectory(t *testing.T) {
 	s := newStore(t)
 	s.New("svc")
 	for _, bad := range []string{"", "../x", "a/b", ".hidden"} {
-		if _, err := s.Activate("svc", bad); err == nil {
+		if _, err := s.Activate("svc", bad, mainAt); err == nil {
 			t.Errorf("session %q accepted", bad)
 		}
 	}
@@ -150,9 +209,9 @@ func TestASessionNameCannotClimbOutOfTheStateDirectory(t *testing.T) {
 func TestAnEffortWhoseLogIsGoneIsNoSessionsEffort(t *testing.T) {
 	s := newStore(t)
 	e, _ := s.New("svc")
-	s.Activate("svc", "main")
+	s.Activate("svc", "main", mainAt)
 	os.Remove(e.Path)
-	if _, ok, err := s.Of("main"); ok || err != nil {
+	if _, ok, err := s.Of("main", mainAt); ok || err != nil {
 		t.Errorf("main: %v %v", ok, err)
 	}
 }

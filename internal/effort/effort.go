@@ -165,7 +165,32 @@ func (s *Store) New(effort string) (Effort, error) {
 	return Effort{Name: effort, Created: created, File: file, Path: path}, f.Close()
 }
 
-// assignments maps each log's file name to the sessions working on it.
+// assignment is a session's state file: the log of the effort it works on,
+// and when tmux created the session. tmux keeps a session's creation time
+// through a rename, and a new session of the same name has a new one, so the
+// pair names one session for good.
+type assignment struct {
+	Log     string `json:"log"`
+	Created int64  `json:"created"`
+}
+
+// assigned reads session's state file.
+func (s *Store) assigned(session string) (assignment, bool, error) {
+	data, err := os.ReadFile(filepath.Join(s.StateDir, session))
+	if errors.Is(err, os.ErrNotExist) {
+		return assignment{}, false, nil
+	}
+	if err != nil {
+		return assignment{}, false, err
+	}
+	var a assignment
+	if err := json.Unmarshal(data, &a); err != nil {
+		return assignment{}, false, nil
+	}
+	return a, true, nil
+}
+
+// assignments maps each log's file name to the sessions assigned to it.
 func (s *Store) assignments() (map[string][]string, error) {
 	dirEntries, err := os.ReadDir(s.StateDir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -179,12 +204,13 @@ func (s *Store) assignments() (map[string][]string, error) {
 		if !de.Type().IsRegular() || !name.File.MatchString(de.Name()) {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(s.StateDir, de.Name()))
+		a, ok, err := s.assigned(de.Name())
 		if err != nil {
 			return nil, err
 		}
-		file := strings.TrimSpace(string(data))
-		out[file] = append(out[file], de.Name())
+		if ok {
+			out[a.Log] = append(out[a.Log], de.Name())
+		}
 	}
 	return out, nil
 }
@@ -196,27 +222,72 @@ func checkSession(session string) error {
 	return nil
 }
 
-// Of returns the effort that session works on. A session whose effort's log
-// is gone works on none.
-func (s *Store) Of(session string) (Effort, bool, error) {
+// Of returns the effort the user assigned to the session named session that
+// tmux created at created. A session whose effort's log is gone works on
+// none.
+func (s *Store) Of(session string, created time.Time) (Effort, bool, error) {
 	if err := checkSession(session); err != nil {
+		return Effort{}, false, err
+	}
+	a, ok, err := s.assigned(session)
+	if err != nil || !ok || a.Created != created.Unix() {
 		return Effort{}, false, err
 	}
 	list, err := s.List()
 	if err != nil {
 		return Effort{}, false, err
 	}
-	i := slices.IndexFunc(list, func(e Effort) bool { return slices.Contains(e.Sessions, session) })
+	i := slices.IndexFunc(list, func(e Effort) bool { return e.File == a.Log })
 	if i < 0 {
 		return Effort{}, false, nil
 	}
 	return list[i], true, nil
 }
 
-// Activate makes session work on the named effort. It writes the session's
-// state file by renaming a new file over it, so a reader in the container
-// never sees half a name.
-func (s *Store) Activate(effort, session string) (Effort, error) {
+// For returns the effort a session works on: the one the user assigned to
+// it, else the nearest one in chain. The chain is the session's
+// TAU_EFFORT_FROM, the sessions it was started from, nearest first, as
+// name@created. A link that is malformed or names a gone session holds no
+// effort.
+func (s *Store) For(session string, created time.Time, chain string) (Effort, bool, error) {
+	if e, ok, err := s.Of(session, created); ok || err != nil {
+		return e, ok, err
+	}
+	for link := range strings.SplitSeq(chain, ",") {
+		n, at, ok := strings.Cut(link, "@")
+		unix, err := strconv.ParseInt(at, 10, 64)
+		if !ok || err != nil || checkSession(n) != nil {
+			continue
+		}
+		if e, ok, err := s.Of(n, time.Unix(unix, 0)); ok || err != nil {
+			return e, ok, err
+		}
+	}
+	return Effort{}, false, nil
+}
+
+// Clear ends every assignment. Recreating the container ends every session.
+func (s *Store) Clear() error {
+	dirEntries, err := os.ReadDir(s.StateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, de := range dirEntries {
+		if de.Type().IsRegular() {
+			errs = append(errs, os.Remove(filepath.Join(s.StateDir, de.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Activate makes the session named session that tmux created at created work
+// on the named effort. It writes the session's state file by renaming a new
+// file over it, so a reader in the container never sees half of it.
+func (s *Store) Activate(effort, session string, created time.Time) (Effort, error) {
 	if err := checkSession(session); err != nil {
 		return Effort{}, err
 	}
@@ -227,11 +298,15 @@ func (s *Store) Activate(effort, session string) (Effort, error) {
 	if err := os.MkdirAll(s.StateDir, 0o755); err != nil {
 		return Effort{}, err
 	}
+	data, err := json.Marshal(assignment{Log: e.File, Created: created.Unix()})
+	if err != nil {
+		return Effort{}, err
+	}
 	tmp, err := os.CreateTemp(s.StateDir, ".session-*")
 	if err != nil {
 		return Effort{}, err
 	}
-	_, werr := tmp.WriteString(e.File + "\n")
+	_, werr := tmp.Write(append(data, '\n'))
 	cerr := tmp.Close()
 	if err := errors.Join(werr, cerr, os.Chmod(tmp.Name(), 0o644)); err != nil {
 		os.Remove(tmp.Name())
@@ -246,17 +321,28 @@ func (s *Store) Activate(effort, session string) (Effort, error) {
 	return e, nil
 }
 
-// Deactivate leaves session working on no effort. It reports the effort it
-// worked on.
+// Deactivate leaves session working on no effort of its own. It reports the
+// effort the user had assigned to it.
 func (s *Store) Deactivate(session string) (Effort, bool, error) {
-	was, ok, err := s.Of(session)
-	if err != nil {
+	if err := checkSession(session); err != nil {
+		return Effort{}, false, err
+	}
+	a, ok, err := s.assigned(session)
+	if err != nil || !ok {
 		return Effort{}, false, err
 	}
 	if err := os.Remove(filepath.Join(s.StateDir, session)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Effort{}, false, err
 	}
-	return was, ok, nil
+	list, err := s.List()
+	if err != nil {
+		return Effort{}, false, err
+	}
+	if i := slices.IndexFunc(list, func(e Effort) bool { return e.File == a.Log }); i >= 0 {
+		return list[i], true, nil
+	}
+	_, gone, _ := parseFile(a.Log)
+	return Effort{Name: gone, File: a.Log}, true, nil
 }
 
 // Matches are the names of the efforts like query, the best first: those that

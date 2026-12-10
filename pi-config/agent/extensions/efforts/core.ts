@@ -1,9 +1,16 @@
 /**
  * The rules of effort logs, as code. An effort's log is one JSON object per
  * line in ~/efforts/<date>-<name>.jsonl. The user assigns a session to an
- * effort with `tau efforts activate`; tau writes the log's file name to
- * ~/.effort/<session>, which the container mounts read-only. A subagent works
- * on the effort of the session that spawned it, named in TAU_EFFORT_FROM.
+ * effort with tau. tau writes {"log", "created"} to ~/.effort/<session>,
+ * which the container mounts read-only. created is when tmux made the session:
+ * tmux keeps it through a rename and gives a new session of the same name a
+ * new one, so name@created names one session for good.
+ *
+ * TAU_EFFORT_FROM is the chain of sessions a session was started from,
+ * nearest first, as name@created. Each Pi puts its own session at the front
+ * of the chain in its process environment, and makes tmux copy the variable
+ * into every session started from it (tmux's update-environment option). So
+ * a subagent works on its spawner's effort however it was spawned.
  *
  * Only node built-ins here, so the tests run on the host.
  */
@@ -21,32 +28,72 @@ export const START_PHASE = "start";
 export const effortsDir = (home: string) => path.join(home, "efforts");
 export const stateDir = (home: string) => path.join(home, ".effort");
 
-/** This pane's tmux session name, or undefined outside tmux. */
-export function tmuxSession(): string | undefined {
+export type Identity = { name: string; created: number };
+const CHAIN_MAX = 16;
+
+/** This pane's tmux session, or undefined outside tmux. */
+export function tmuxIdentity(): Identity | undefined {
 	if (!process.env.TMUX) return undefined;
 	try {
 		const target = process.env.TMUX_PANE ? ["-t", process.env.TMUX_PANE] : [];
-		return execFileSync("tmux", ["display-message", "-p", ...target, "#S"], { encoding: "utf8", timeout: 1000, stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined;
+		const out = execFileSync("tmux", ["display-message", "-p", ...target, "#S@#{session_created}"], { encoding: "utf8", timeout: 1000, stdio: ["ignore", "pipe", "ignore"] });
+		return parseIdentity(out.trim());
 	} catch {
 		return undefined;
 	}
 }
 
-/** The session whose effort applies: the spawner's for a subagent, else this session. */
-export function effortSource(env: Record<string, string | undefined>, tmuxSession: string | undefined): string | undefined {
-	return env.TAU_EFFORT_FROM || tmuxSession;
-}
-
-/** The log file the user assigned to session, or undefined. */
-export function assignedLog(dir: string, session: string): string | undefined {
-	if (!SESSION_NAME.test(session)) return undefined;
-	let file: string;
+/**
+ * Makes the tmux server copy TAU_EFFORT_FROM from whatever starts a session
+ * into the new session. The option lives on the server, so this works on any
+ * image; Pi sets it before its agent can start anything.
+ */
+export function ensureTmuxCarriesChain(): void {
+	if (!process.env.TMUX) return;
+	const run = (args: string[]) => execFileSync("tmux", args, { encoding: "utf8", timeout: 1000, stdio: ["ignore", "pipe", "ignore"] });
 	try {
-		file = fs.readFileSync(path.join(dir, session), "utf8").trim();
+		if (!run(["show-options", "-gv", "update-environment"]).split(/\s+/).includes("TAU_EFFORT_FROM")) {
+			run(["set-option", "-ga", "update-environment", "TAU_EFFORT_FROM"]);
+		}
+	} catch {
+		// outside tau's tmux there is nothing to carry the chain into
+	}
+}
+
+export function parseIdentity(link: string): Identity | undefined {
+	const m = /^([^@,]+)@(\d+)$/.exec(link);
+	if (!m || !SESSION_NAME.test(m[1])) return undefined;
+	return { name: m[1], created: Number(m[2]) };
+}
+
+const formatIdentity = (id: Identity) => `${id.name}@${id.created}`;
+
+/** The chain for this session: itself, then the chain it inherited. Malformed links are dropped. */
+export function chainFor(own: Identity | undefined, inherited: string | undefined): string {
+	const links = [own ? formatIdentity(own) : "", ...(inherited ?? "").split(",")].filter((l) => parseIdentity(l));
+	return [...new Set(links)].slice(0, CHAIN_MAX).join(",");
+}
+
+/** The log file the user assigned to the session id names, or undefined. */
+export function assignedLog(dir: string, id: Identity): string | undefined {
+	let state: { log?: unknown; created?: unknown };
+	try {
+		state = JSON.parse(fs.readFileSync(path.join(dir, id.name), "utf8"));
 	} catch {
 		return undefined;
 	}
-	return LOG_FILE.test(file) ? file : undefined;
+	if (typeof state.log !== "string" || !LOG_FILE.test(state.log) || state.created !== id.created) return undefined;
+	return state.log;
+}
+
+/** The log of the nearest session in chain that the user assigned an effort to, or undefined. */
+export function resolveLog(dir: string, chain: string): string | undefined {
+	for (const link of chain.split(",")) {
+		const id = parseIdentity(link);
+		const log = id && assignedLog(dir, id);
+		if (log) return log;
+	}
+	return undefined;
 }
 
 export function effortName(file: string): string {
@@ -122,11 +169,53 @@ function mentionsLogs(text: string, home: string): boolean {
 
 /** Why a bash command may not run, or undefined. Reading a log is fine; changing one is not. */
 export function guardBash(command: string, home: string): string | undefined {
+	if (command.includes("TAU_EFFORT_FROM")) {
+		return "TAU_EFFORT_FROM is set by tau and tmux: a session started from this one works on its effort. Only the user changes which effort a session works on.";
+	}
 	if (!mentionsLogs(command, home)) return undefined;
 	if (/(^|[^<0-9&])>{1,2}|\b(sed|perl)\s+(-\w*\s+)*-i|\b(rm|mv|cp|truncate|tee|dd|install|ln)\b/.test(command)) {
 		return `${APPEND_ONLY} Read a log with cat or jq; record a decision with effort_log.`;
 	}
 	return undefined;
+}
+
+/** How many model calls may pass without a log line before a reminder. */
+export const REMIND_EVERY = 20;
+
+const READ_ONLY = /^\s*(cat|less|head|tail|ls|tree|pwd|rg|grep|find|fd|wc|jq|stat|file|which|echo|git\s+(status|log|diff|show|branch|blame))\b/;
+
+/**
+ * Counts the model calls since the last log line and notes whether anything
+ * changed since: a write, an edit, or a bash command that is not a read.
+ */
+export class LogReminder {
+	private turns = 0;
+	private changed = false;
+	private readonly every: number;
+	constructor(every = REMIND_EVERY) {
+		this.every = every;
+	}
+
+	tool(name: string, input: unknown): void {
+		if (name === "effort_log") {
+			this.turns = 0;
+			this.changed = false;
+			return;
+		}
+		const command = (input as { command?: unknown } | undefined)?.command;
+		if (name === "write" || name === "edit" || (name === "bash" && !(typeof command === "string" && READ_ONLY.test(command)))) {
+			this.changed = true;
+		}
+	}
+
+	/** Counts a model call; true when it is time to remind. */
+	turnEnded(): boolean {
+		this.turns++;
+		if (this.turns < this.every || !this.changed) return false;
+		this.turns = 0;
+		this.changed = false;
+		return true;
+	}
 }
 
 /** Why the write or edit tool may not touch target, or undefined. */

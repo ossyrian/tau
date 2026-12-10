@@ -523,6 +523,7 @@ $  tau list
 Error: container not running — 'tau start' first
 --- exit 1
 --- docker
+docker "exec" "-u" "pi" "tau" "sh" "-c" "tmux -L tau -f /etc/tau/tmux.conf list-sessions -F '#{session_name}|#{session_created}|#{session_activity}' 2>/dev/null |\nwhile IFS= read -r row; do\n  from=$(tmux -L tau -f /etc/tau/tmux.conf show-environment -t \"=${row%%|*}\" TAU_EFFORT_FROM 2>/dev/null | sed -n 's/^TAU_EFFORT_FROM=//p')\n  printf '@@@%s|%s\\n' \"$row\" \"$from\"\n  tmux -L tau -f /etc/tau/tmux.conf capture-pane -p -e -t \"=${row%%|*}:\" 2>/dev/null\ndone"
 docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
 
 $  tau start
@@ -762,31 +763,27 @@ docker "exec" "-it" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.co
 
 $  tau list
 --- stdout
-PROFILE   NAME   TYPE      CREATED                  LAST ACTIVE
-default   s1     session   less than a minute ago   less than a minute ago
-default   s2     session   less than a minute ago   less than a minute ago
-work      w1     session   less than a minute ago   less than a minute ago
+PROFILE   NAME   TYPE      EFFORT   CREATED                  LAST ACTIVE
+default   s1     session   —        less than a minute ago   less than a minute ago
+default   s2     session   —        less than a minute ago   less than a minute ago
+work      w1     session   —        less than a minute ago   less than a minute ago
 --- stderr
 --- exit 0
 --- docker
-docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
-docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
-docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
-docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
+docker "exec" "-u" "pi" "tau" "sh" "-c" "tmux -L tau -f /etc/tau/tmux.conf list-sessions -F '#{session_name}|#{session_created}|#{session_activity}' 2>/dev/null |\nwhile IFS= read -r row; do\n  from=$(tmux -L tau -f /etc/tau/tmux.conf show-environment -t \"=${row%%|*}\" TAU_EFFORT_FROM 2>/dev/null | sed -n 's/^TAU_EFFORT_FROM=//p')\n  printf '@@@%s|%s\\n' \"$row\" \"$from\"\n  tmux -L tau -f /etc/tau/tmux.conf capture-pane -p -e -t \"=${row%%|*}:\" 2>/dev/null\ndone"
+docker "exec" "-u" "p-work" "tau" "sh" "-c" "tmux -L tau -f /etc/tau/tmux.conf list-sessions -F '#{session_name}|#{session_created}|#{session_activity}' 2>/dev/null |\nwhile IFS= read -r row; do\n  from=$(tmux -L tau -f /etc/tau/tmux.conf show-environment -t \"=${row%%|*}\" TAU_EFFORT_FROM 2>/dev/null | sed -n 's/^TAU_EFFORT_FROM=//p')\n  printf '@@@%s|%s\\n' \"$row\" \"$from\"\n  tmux -L tau -f /etc/tau/tmux.conf capture-pane -p -e -t \"=${row%%|*}:\" 2>/dev/null\ndone"
 
 $  tau sessions list
 --- stdout
-PROFILE   NAME   TYPE      CREATED                  LAST ACTIVE
-default   s1     session   less than a minute ago   less than a minute ago
-default   s2     session   less than a minute ago   less than a minute ago
-work      w1     session   less than a minute ago   less than a minute ago
+PROFILE   NAME   TYPE      EFFORT   CREATED                  LAST ACTIVE
+default   s1     session   —        less than a minute ago   less than a minute ago
+default   s2     session   —        less than a minute ago   less than a minute ago
+work      w1     session   —        less than a minute ago   less than a minute ago
 --- stderr
 --- exit 0
 --- docker
-docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
-docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
-docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
-docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "list-sessions" "-F" "#{session_name}|#{session_created}|#{session_activity}"
+docker "exec" "-u" "pi" "tau" "sh" "-c" "tmux -L tau -f /etc/tau/tmux.conf list-sessions -F '#{session_name}|#{session_created}|#{session_activity}' 2>/dev/null |\nwhile IFS= read -r row; do\n  from=$(tmux -L tau -f /etc/tau/tmux.conf show-environment -t \"=${row%%|*}\" TAU_EFFORT_FROM 2>/dev/null | sed -n 's/^TAU_EFFORT_FROM=//p')\n  printf '@@@%s|%s\\n' \"$row\" \"$from\"\n  tmux -L tau -f /etc/tau/tmux.conf capture-pane -p -e -t \"=${row%%|*}:\" 2>/dev/null\ndone"
+docker "exec" "-u" "p-work" "tau" "sh" "-c" "tmux -L tau -f /etc/tau/tmux.conf list-sessions -F '#{session_name}|#{session_created}|#{session_activity}' 2>/dev/null |\nwhile IFS= read -r row; do\n  from=$(tmux -L tau -f /etc/tau/tmux.conf show-environment -t \"=${row%%|*}\" TAU_EFFORT_FROM 2>/dev/null | sed -n 's/^TAU_EFFORT_FROM=//p')\n  printf '@@@%s|%s\\n' \"$row\" \"$from\"\n  tmux -L tau -f /etc/tau/tmux.conf capture-pane -p -e -t \"=${row%%|*}:\" 2>/dev/null\ndone"
 
 $  tau attach s
 --- stdout

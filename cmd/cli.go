@@ -331,18 +331,25 @@ func (a *App) sessionCommands() []*cobra.Command {
 	return []*cobra.Command{
 		newCmd,
 		{Use: "list", Short: "list sessions", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
-			infos, err := a.tau.Sessions()
+			infos, _, err := a.tau.Snapshot(0)
+			if err != nil {
+				if _, why := a.tau.Sessions(); why != nil {
+					return why
+				}
+				return err
+			}
+			efforts, err := a.tau.SessionEfforts(infos)
 			if err != nil {
 				return err
 			}
 			rows := make([][]string, len(infos))
 			for i, s := range infos {
-				rows[i] = []string{s.Profile, s.Name, s.Kind, render.Ago(time.Now(), s.Created), render.Ago(time.Now(), s.Active)}
+				rows[i] = []string{s.Profile, s.Name, s.Kind, cmp.Or(efforts[tau.SessionKey(s)], render.None), render.Ago(time.Now(), s.Created), render.Ago(time.Now(), s.Active)}
 			}
 			a.out().Table([]render.Column{
 				{Title: "PROFILE"},
 				{Title: "NAME", Style: func(string) lipgloss.Style { return theme.Info }},
-				{Title: "TYPE"}, {Title: "CREATED"}, {Title: "LAST ACTIVE"},
+				{Title: "TYPE"}, {Title: "EFFORT"}, {Title: "CREATED"}, {Title: "LAST ACTIVE"},
 			}, rows)
 			return nil
 		}},

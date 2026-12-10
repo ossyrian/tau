@@ -18,6 +18,9 @@ import (
 type Session struct {
 	Name    string
 	Created int64
+	// EffortFrom is the session's TAU_EFFORT_FROM, as tmux copied it from
+	// whatever created the session.
+	EffortFrom string
 }
 
 // State is what the fake docker knows.
@@ -111,7 +114,7 @@ func (d *Docker) AddSession(user, name string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.init()
-	d.State.Sessions[user] = append(d.State.Sessions[user], Session{name, d.now().Unix()})
+	d.State.Sessions[user] = append(d.State.Sessions[user], Session{Name: name, Created: d.now().Unix()})
 }
 
 func (d *Docker) now() time.Time {
@@ -211,7 +214,7 @@ func (d *Docker) exec(out io.Writer, args []string) error {
 	case "sh":
 		if len(argv) > 2 && strings.Contains(argv[2], "list-sessions") {
 			for _, s := range d.State.Sessions[user] {
-				fmt.Fprintf(out, "@@@%s|%d|%d\n%s\n", s.Name, s.Created, s.Created, d.screen(s.Name))
+				fmt.Fprintf(out, "@@@%s|%d|%d|%s\n%s\n", s.Name, s.Created, s.Created, s.EffortFrom, d.screen(s.Name))
 			}
 		}
 	case "tau-proxy":
@@ -235,7 +238,7 @@ func (d *Docker) tmux(out io.Writer, user string, argv []string) error {
 			return Error("can't find session")
 		}
 	case "new-session":
-		st.Sessions[user] = append(sessions, Session{argv[3], d.now().Unix()})
+		st.Sessions[user] = append(sessions, Session{Name: argv[3], Created: d.now().Unix()})
 	case "list-sessions":
 		if len(sessions) == 0 {
 			return Error("no server running")

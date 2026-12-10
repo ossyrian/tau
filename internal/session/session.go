@@ -220,6 +220,7 @@ func (m *Manager) shareEnv(vars []string) error {
 type row struct {
 	name              string
 	created, activity time.Time
+	effortFrom        string
 }
 
 const rowFormat = "#{session_name}|#{session_created}|#{session_activity}"
@@ -238,10 +239,11 @@ func (m *Manager) rows() ([]row, error) {
 	return rows, nil
 }
 
-// parseRow reads one line of rowFormat.
+// parseRow reads one line of rowFormat, and the snapshot's fourth field, the
+// session's TAU_EFFORT_FROM, when it is there.
 func (m *Manager) parseRow(line string) (row, bool) {
 	f := strings.Split(line, "|")
-	if len(f) != 3 {
+	if len(f) != 3 && len(f) != 4 {
 		return row{}, false
 	}
 	c, err1 := strconv.ParseInt(f[1], 10, 64)
@@ -249,7 +251,11 @@ func (m *Manager) parseRow(line string) (row, bool) {
 	if err1 != nil || err2 != nil {
 		return row{}, false
 	}
-	return row{f[0], time.Unix(c, 0).In(m.Loc), time.Unix(a, 0).In(m.Loc)}, true
+	r := row{name: f[0], created: time.Unix(c, 0).In(m.Loc), activity: time.Unix(a, 0).In(m.Loc)}
+	if len(f) == 4 {
+		r.effortFrom = f[3]
+	}
+	return r, true
 }
 
 func (m *Manager) info(r row) Info {
@@ -257,7 +263,7 @@ func (m *Manager) info(r row) Info {
 	if strings.HasPrefix(r.name, "sa-") {
 		kind = "subagent"
 	}
-	return Info{Name: r.name, Profile: m.Profile, Kind: kind, Created: r.created, Active: r.activity}
+	return Info{Name: r.name, Profile: m.Profile, Kind: kind, Created: r.created, Active: r.activity, EffortFrom: r.effortFrom}
 }
 
 // Info describes one session.
@@ -268,6 +274,9 @@ type Info struct {
 	// Kind is "subagent" for a name starting "sa-" (Pi's naming), else "session".
 	Kind            string
 	Created, Active time.Time
+	// EffortFrom is the session's TAU_EFFORT_FROM: the sessions it takes an
+	// effort from, nearest first, as name@created. Only Snapshot reads it.
+	EffortFrom string
 }
 
 // Sessions returns the sessions in tmux's order. No sessions is not an error.
@@ -283,12 +292,13 @@ func (m *Manager) Sessions() ([]Info, error) {
 	return infos, nil
 }
 
-// snapshotScript prints, for each session, "@@@" and its rowFormat line, then
-// the text of its pane with its colours as escape sequences (-e). No session
-// name is ever part of the script.
+// snapshotScript prints, for each session, "@@@", its rowFormat line and its
+// TAU_EFFORT_FROM, then the text of its pane with its colours as escape
+// sequences (-e). No session name is ever part of the script.
 const snapshotScript = `tmux -L tau -f /etc/tau/tmux.conf list-sessions -F '` + rowFormat + `' 2>/dev/null |
 while IFS= read -r row; do
-  printf '@@@%s\n' "$row"
+  from=$(tmux -L tau -f /etc/tau/tmux.conf show-environment -t "=${row%%|*}" TAU_EFFORT_FROM 2>/dev/null | sed -n 's/^TAU_EFFORT_FROM=//p')
+  printf '@@@%s|%s\n' "$row" "$from"
   tmux -L tau -f /etc/tau/tmux.conf capture-pane -p -e -t "=${row%%|*}:" 2>/dev/null
 done`
 

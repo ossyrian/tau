@@ -352,6 +352,24 @@ func TestSnapshotListsSessionsAndTheirScreensWithOneExec(t *testing.T) {
 	}
 }
 
+func TestSnapshotReadsTheChainASessionTakesItsEffortFrom(t *testing.T) {
+	f := &fake{running: true, preview: "@@@sa-1|5|6|sa-1@5,main@1\nworking\n@@@main|1|2|\nidle\n"}
+	m, _ := newMgr(f)
+	infos, screens, err := m.Snapshot(5)
+	if err != nil || len(infos) != 2 {
+		t.Fatalf("%v %v", infos, err)
+	}
+	if infos[0].EffortFrom != "sa-1@5,main@1" || infos[1].EffortFrom != "" {
+		t.Errorf("chains %q %q", infos[0].EffortFrom, infos[1].EffortFrom)
+	}
+	if screens["sa-1"][0] != "working" {
+		t.Errorf("screens %v", screens)
+	}
+	if !strings.Contains(strings.Join(f.calls[0], " "), "show-environment") {
+		t.Errorf("the script reads no session environment: %v", f.calls[0])
+	}
+}
+
 func TestSnapshotKeepsOnlyTheLastNLines(t *testing.T) {
 	f := &fake{running: true, preview: "@@@main|1|2\n1\n2\n3\n4\n"}
 	m, _ := newMgr(f)

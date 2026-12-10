@@ -186,11 +186,24 @@ the lines, and feedback names lines by those numbers.
 What enforces the rules:
 
 - **Who chooses the effort.** `tau` writes `~/.tau/.effort/<session>`, holding the
-  log's file name. The container mounts that directory read-only. `tau new --effort`,
-  `tau efforts activate` and the terminal UI write it. `tau kill` and a new session of
-  the same name clear it.
-- **Subagents.** `subagent-sessions` starts a subagent with `TAU_EFFORT_FROM` set to the
-  session whose effort applies, so a subagent follows that session's effort.
+  log's file name and the time tmux created the session. The container mounts that
+  directory read-only. `tau new --effort`, `tau efforts activate` and the terminal UI
+  write it. `tau kill` removes a session's file. Recreating or stopping the container
+  removes them all, since every session ends then.
+- **One session, for good.** An assignment holds only for a session with the recorded
+  name and creation time. tmux keeps a session's creation time through a rename and
+  gives a new session of the same name a new one. So a renamed session, or a later
+  session under a reused name, never gets an effort that was not assigned to it.
+- **Subagents.** A session started from another one works on its effort. Each Pi puts
+  its own session, as `name@created`, at the front of `TAU_EFFORT_FROM` in its process
+  environment, and sets tmux's `update-environment` option so tmux copies the variable
+  into every session that one of Pi's commands starts. A session's effort is the first
+  one in that chain that the user assigned. This holds however the subagent was
+  started, through `subagent-sessions` or a plain `tmux new-session`. The guard blocks
+  `bash` commands that name `TAU_EFFORT_FROM`.
+- **Reminder.** When 20 model calls pass with no log line, and the session wrote,
+  edited or ran a command that is not a read since its last line, the extension tells
+  the agent to log any decision worth a line.
 - **Writing.** The `efforts` extension's `effort_log` tool checks each entry against
   the limits above and stamps `ts`, `session` and `session_id`. When the last lines
   came from another Pi session, it writes a `start` line first, naming the times of
@@ -198,6 +211,11 @@ What enforces the rules:
   would change a log.
 - **Showing.** `tau efforts show` and the terminal UI strip escape sequences and
   control characters from what an agent wrote before they draw it.
+
+The sessions of one profile are one OS user. An agent that sets out to subvert another
+session of its profile, for example by typing into it with `tmux send-keys`, can make
+that session work for it. No check inside the container can stop that. The boundary
+the kernel enforces is the profile: give work that must stay apart its own profile.
 
 The system prompt gives the agent its effort and the log's path. The `tau-efforts`
 skill says when to log. The Pi footer shows the effort as the `effort` status, and a
