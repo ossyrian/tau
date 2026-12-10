@@ -23,8 +23,13 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	binDir = dir
+	coverDir := os.Getenv("TAU_E2E_COVERDIR")
 	for out, pkg := range map[string]string{"tau": ".", "docker": "./testdata/fakedocker"} {
-		build := exec.Command("go", "build", "-o", filepath.Join(dir, out), pkg)
+		args := []string{"build", "-o", filepath.Join(dir, out)}
+		if coverDir != "" && out == "tau" {
+			args = append(args, "-cover", "-coverpkg=github.com/ossyrian/tau/...")
+		}
+		build := exec.Command("go", append(args, pkg)...)
 		build.Stderr = os.Stderr
 		if err := build.Run(); err != nil {
 			panic(err)
@@ -151,6 +156,7 @@ func newFixture(t *testing.T) *fixture {
 			"TAU_REPO=" + repo,
 			"FAKE_DOCKER_LOG=" + log,
 			"FAKE_DOCKER_STATE=" + filepath.Join(root, "docker.json"),
+			"GOCOVERDIR=" + os.Getenv("TAU_E2E_COVERDIR"),
 		},
 	}
 }
