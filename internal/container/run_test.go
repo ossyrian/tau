@@ -42,7 +42,10 @@ func has(args []string, seq ...string) bool {
 	return false
 }
 
-func noTracked(string) ([]string, error) { return nil, nil }
+// shipping is a pi-config that ships files and has retired none.
+func shipping(files ...string) func(string) (Shipped, error) {
+	return func(string) (Shipped, error) { return Shipped{Files: files}, nil }
+}
 
 func TestRunArgsHoldNoCredentialsAndNoEnvFile(t *testing.T) {
 	s := baseSpec(t)
@@ -177,7 +180,7 @@ func TestRunArgsWithNoPortsPublishesNothing(t *testing.T) {
 func TestPrepareCreatesDirs(t *testing.T) {
 	s := baseSpec(t)
 	repo := t.TempDir()
-	if err := Prepare(s, repo, noTracked); err != nil {
+	if err := Prepare(s, repo, shipping()); err != nil {
 		t.Fatal(err)
 	}
 	d0 := s.Profiles[0].Profile
@@ -196,11 +199,11 @@ func TestPrepareSeedsTrackedPiConfigOverTheRuntimeCopy(t *testing.T) {
 	write(t, filepath.Join(repo, "pi-config/agent/sessions/private.jsonl"), "secret\n")
 	write(t, filepath.Join(s.Profiles[0].Profile.PiDir(), "agent/skills/tau/SKILL.md"), "old\n")
 	write(t, filepath.Join(s.Profiles[0].Profile.PiDir(), "agent/settings.json"), "{mine}\n")
-	tracked := func(dir string) ([]string, error) {
+	tracked := func(dir string) (Shipped, error) {
 		if dir != filepath.Join(repo, "pi-config") {
 			t.Errorf("asked for tracked files in %s", dir)
 		}
-		return []string{"agent/skills/tau/SKILL.md"}, nil
+		return Shipped{Files: []string{"agent/skills/tau/SKILL.md"}}, nil
 	}
 	if err := Prepare(s, repo, tracked); err != nil {
 		t.Fatal(err)
@@ -222,7 +225,7 @@ func TestPrepareRefusesTrackedPathsThatEscape(t *testing.T) {
 	write(t, filepath.Join(repo, "outside"), "x")
 	os.MkdirAll(filepath.Join(repo, "pi-config"), 0o755)
 	for _, bad := range []string{"../outside", "/etc/passwd", "a/../../outside"} {
-		err := Prepare(s, repo, func(string) ([]string, error) { return []string{bad}, nil })
+		err := Prepare(s, repo, shipping(bad))
 		if err == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -244,7 +247,7 @@ func TestPrepareSkipsWhenRepoAndRuntimeAreTheSameDir(t *testing.T) {
 	os.Symlink(filepath.Join(repo, "pi"), filepath.Join(srcRepo, "pi-config"))
 	repo = srcRepo
 	called := false
-	if err := Prepare(s, repo, func(string) ([]string, error) { called = true; return nil, nil }); err != nil || called {
+	if err := Prepare(s, repo, func(string) (Shipped, error) { called = true; return Shipped{}, nil }); err != nil || called {
 		t.Errorf("err %v called %v", err, called)
 	}
 }
@@ -254,7 +257,7 @@ func TestPrepareKeepsTheExecutableBitOfTrackedFiles(t *testing.T) {
 	p := filepath.Join(repo, "pi-config/agent/bin/tool")
 	write(t, p, "#!/bin/sh\n")
 	os.Chmod(p, 0o755)
-	if err := Prepare(s, repo, func(string) ([]string, error) { return []string{"agent/bin/tool"}, nil }); err != nil {
+	if err := Prepare(s, repo, shipping("agent/bin/tool")); err != nil {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(filepath.Join(s.Profiles[0].Profile.PiDir(), "agent/bin/tool"))
@@ -270,11 +273,107 @@ func TestPrepareFixesTheModeOfAnExistingFile(t *testing.T) {
 	write(t, filepath.Join(repo, "pi-config/agent/bin/tool"), "new\n")
 	os.Chmod(filepath.Join(repo, "pi-config/agent/bin/tool"), 0o755)
 	write(t, filepath.Join(s.Profiles[0].Profile.PiDir(), "agent/bin/tool"), "old\n") // written 0644
-	if err := Prepare(s, repo, func(string) ([]string, error) { return []string{"agent/bin/tool"}, nil }); err != nil {
+	if err := Prepare(s, repo, shipping("agent/bin/tool")); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := os.Stat(filepath.Join(s.Profiles[0].Profile.PiDir(), "agent/bin/tool")); st.Mode().Perm() != 0o755 {
 		t.Errorf("mode %v", st.Mode().Perm())
+	}
+}
+
+func TestPrepareRemovesAFileTauStoppedShippingOnlyWhenTauWroteIt(t *testing.T) {
+	s := baseSpec(t)
+	repo := t.TempDir()
+	os.MkdirAll(filepath.Join(repo, "pi-config"), 0o755)
+	agent := filepath.Join(s.Profiles[0].Profile.PiDir(), "agent")
+	write(t, filepath.Join(agent, "skills/old/SKILL.md"), "v1\n")
+	write(t, filepath.Join(agent, "skills/edited/SKILL.md"), "mine\n")
+	write(t, filepath.Join(agent, "skills/edited/notes.md"), "mine\n")
+	retired := map[string][]Digest{
+		"agent/skills/old/SKILL.md":    {DigestOf([]byte("v1\n")), DigestOf([]byte("v2\n"))},
+		"agent/skills/edited/SKILL.md": {DigestOf([]byte("v1\n"))},
+		"agent/skills/gone/SKILL.md":   {DigestOf([]byte("v1\n"))},
+	}
+	ship := func(string) (Shipped, error) { return Shipped{Retired: retired}, nil }
+	if err := Prepare(s, repo, ship); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(agent, "skills/old")); !os.IsNotExist(err) {
+		t.Errorf("a retired file tau wrote, or its empty directory, is still there: %v", err)
+	}
+	for _, kept := range []string{"skills/edited/SKILL.md", "skills/edited/notes.md"} {
+		if b, _ := os.ReadFile(filepath.Join(agent, kept)); string(b) != "mine\n" {
+			t.Errorf("%s, which the user changed or wrote, became %q", kept, b)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(agent, "skills")); err != nil {
+		t.Errorf("removing a retired file removed a directory that holds others: %v", err)
+	}
+}
+
+func TestPrepareRefusesRetiredPathsThatEscape(t *testing.T) {
+	s := baseSpec(t)
+	repo := t.TempDir()
+	os.MkdirAll(filepath.Join(repo, "pi-config"), 0o755)
+	ship := func(string) (Shipped, error) {
+		return Shipped{Retired: map[string][]Digest{"../outside": {DigestOf(nil)}}}, nil
+	}
+	if err := Prepare(s, repo, ship); err == nil || !strings.Contains(err.Error(), "outside pi-config") {
+		t.Errorf("err %v", err)
+	}
+}
+
+func TestGitShippedListsEveryVersionOfEachFileNoLongerTracked(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		c.Dir = repo
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	commit := func(files map[string]string) {
+		t.Helper()
+		for name, body := range files {
+			write(t, filepath.Join(repo, name), body)
+		}
+		git("add", "-A")
+		git("commit", "-q", "-m", "x")
+	}
+	git("init", "-q")
+	commit(map[string]string{"pi-config/a": "v1\n", "pi-config/b": "b\n", "pi-config/d": "d\n", "outside": "o\n"})
+	commit(map[string]string{"pi-config/a": "v2\n"})
+	os.Remove(filepath.Join(repo, "pi-config/a"))
+	os.Remove(filepath.Join(repo, "outside"))
+	os.Rename(filepath.Join(repo, "pi-config/b"), filepath.Join(repo, "pi-config/c"))
+	commit(nil)
+	got, err := gitShipped(filepath.Join(repo, "pi-config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Files, []string{"c", "d"}) {
+		t.Errorf("files %v", got.Files)
+	}
+	want := map[string][]Digest{"a": {DigestOf([]byte("v2\n")), DigestOf([]byte("v1\n"))}, "b": {DigestOf([]byte("b\n"))}}
+	if !reflect.DeepEqual(got.Retired, want) {
+		t.Errorf("retired %v, want %v", got.Retired, want)
+	}
+}
+
+func TestGitShippedRetiresNothingBeforeTheFirstCommit(t *testing.T) {
+	repo := t.TempDir()
+	write(t, filepath.Join(repo, "pi-config/a"), "a\n")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}} {
+		c := exec.Command("git", args...)
+		c.Dir = repo
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	got, err := gitShipped(filepath.Join(repo, "pi-config"))
+	if err != nil || !reflect.DeepEqual(got.Files, []string{"a"}) || len(got.Retired) != 0 {
+		t.Errorf("got %+v, %v", got, err)
 	}
 }
 

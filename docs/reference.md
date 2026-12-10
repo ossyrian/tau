@@ -336,7 +336,7 @@ If you use Pi outside tau, share tau skills by listing the directory under `skil
 
 ### Bundled Skills
 
-Tau ships the skills under `pi-config/agent/skills/` and copies them into `~/.pi/agent/skills/` on start. `~/.pi/agent/skills/` also holds skills the agent creates and any mounted from `skills.paths`.
+Tau ships the skills under `pi-config/agent/skills/` and copies them into `~/.pi/agent/skills/` on start. A file tau no longer ships is removed on start while it holds a version tau shipped; a file you changed stays. `~/.pi/agent/skills/` also holds skills the agent creates and any mounted from `skills.paths`.
 
 ## Scripts and Tools
 

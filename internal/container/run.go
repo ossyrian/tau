@@ -1,10 +1,13 @@
 package container
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/ossyrian/tau/internal/profile"
 	"github.com/ossyrian/tau/internal/skills"
@@ -91,11 +94,27 @@ func exists(path string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+// Shipped is what tau ships in a pi-config directory, by paths relative to it.
+type Shipped struct {
+	// Files are the files tau ships now.
+	Files []string
+	// Retired holds each file tau shipped once and ships no longer, with the
+	// digest of each version it shipped.
+	Retired map[string][]Digest
+}
+
+// Digest is the SHA-256 of a file's content.
+type Digest [sha256.Size]byte
+
+// DigestOf is the digest of data.
+func DigestOf(data []byte) Digest { return sha256.Sum256(data) }
+
 // Prepare creates the host directories every profile mounts and refreshes the tau-standard Pi
-// config of each profile. tracked lists the files under a directory that
-// belong to tau; only those are copied, and they overwrite the runtime copies.
-// Files the user owns are never touched.
-func Prepare(s Spec, repo string, tracked func(dir string) ([]string, error)) error {
+// config of each profile. ship says which files under a directory belong to
+// tau: those are copied over the runtime copies. A file tau no longer ships
+// is removed while it holds a version tau shipped. Files the user owns or
+// changed are never touched.
+func Prepare(s Spec, repo string, ship func(dir string) (Shipped, error)) error {
 	for _, m := range s.Profiles {
 		p := m.Profile
 		dirs := []string{
@@ -111,25 +130,30 @@ func Prepare(s Spec, repo string, tracked func(dir string) ([]string, error)) er
 				return err
 			}
 		}
-		if err := seedPiConfig(p.PiDir(), filepath.Join(repo, "pi-config"), tracked); err != nil {
+		if err := seedPiConfig(p.PiDir(), filepath.Join(repo, "pi-config"), ship); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func seedPiConfig(dst, src string, tracked func(string) ([]string, error)) error {
+func seedPiConfig(dst, src string, ship func(string) (Shipped, error)) error {
 	if st, err := os.Stat(src); err != nil || !st.IsDir() {
 		return nil
 	}
 	if mustAbs(src) == mustAbs(dst) {
 		return nil
 	}
-	files, err := tracked(src)
+	shipped, err := ship(src)
 	if err != nil {
 		return err
 	}
-	for _, rel := range files {
+	for rel, versions := range shipped.Retired {
+		if err := removeRetired(dst, rel, versions); err != nil {
+			return err
+		}
+	}
+	for _, rel := range shipped.Files {
 		if !filepath.IsLocal(rel) {
 			return fmt.Errorf("refusing tracked path outside pi-config: %q", rel)
 		}
@@ -153,6 +177,31 @@ func seedPiConfig(dst, src string, tracked func(string) ([]string, error)) error
 		if err := os.Chmod(out, st.Mode().Perm()); err != nil { // WriteFile keeps the mode of an existing file
 			return err
 		}
+	}
+	return nil
+}
+
+// removeRetired removes the file at rel under dst when it holds one of the
+// versions tau shipped, and then each directory it leaves empty.
+func removeRetired(dst, rel string, versions []Digest) error {
+	if !filepath.IsLocal(rel) {
+		return fmt.Errorf("refusing retired path outside pi-config: %q", rel)
+	}
+	path := filepath.Join(dst, filepath.Clean(rel))
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(versions, DigestOf(data)) {
+		return nil
+	}
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	for dir := filepath.Dir(path); dir != dst && os.Remove(dir) == nil; dir = filepath.Dir(dir) {
 	}
 	return nil
 }

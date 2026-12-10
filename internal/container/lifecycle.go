@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -69,7 +70,7 @@ func (l *Lifecycle) Create(profiles []Member, rules string) error {
 			return err
 		}
 	}
-	if err := Prepare(spec, l.Repo, gitTracked); err != nil {
+	if err := Prepare(spec, l.Repo, gitShipped); err != nil {
 		return err
 	}
 	if _, err := l.D.Output(RunArgs(spec, l.Stderr)...); err != nil {
@@ -87,6 +88,53 @@ func (l *Lifecycle) Stop() (Outcome, error) {
 		return "", err
 	}
 	return Stopped, nil
+}
+
+// gitShipped is what git says tau ships under dir: the files it tracks, and
+// every version of each file it tracked once and tracks no longer.
+func gitShipped(dir string) (Shipped, error) {
+	files, err := gitTracked(dir)
+	if err != nil {
+		return Shipped{}, err
+	}
+	head := exec.Command("git", "rev-parse", "--verify", "--quiet", "HEAD")
+	head.Dir = dir
+	if head.Run() != nil {
+		return Shipped{Files: files}, nil // no commit yet, so nothing was ever retired
+	}
+	// --raw lists each change to a file with the blob it had before and after.
+	log := exec.Command("git", "log", "--no-renames", "--format=", "--raw", "--no-abbrev", "--relative", "--", ".")
+	log.Dir = dir
+	out, err := log.Output()
+	if err != nil {
+		return Shipped{}, fmt.Errorf("git log in %s: %w", dir, err)
+	}
+	blobs := map[string][]string{}
+	for line := range strings.Lines(string(out)) {
+		meta, path, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) < 4 || slices.Contains(files, path) {
+			continue
+		}
+		for _, blob := range f[2:4] {
+			if strings.Trim(blob, "0") != "" && !slices.Contains(blobs[path], blob) {
+				blobs[path] = append(blobs[path], blob)
+			}
+		}
+	}
+	retired := make(map[string][]Digest, len(blobs))
+	for path, ids := range blobs {
+		for _, id := range ids {
+			show := exec.Command("git", "cat-file", "blob", id)
+			show.Dir = dir
+			data, err := show.Output()
+			if err != nil {
+				return Shipped{}, fmt.Errorf("git cat-file %s in %s: %w", id, dir, err)
+			}
+			retired[path] = append(retired[path], DigestOf(data))
+		}
+	}
+	return Shipped{Files: files, Retired: retired}, nil
 }
 
 // gitTracked lists the files git tracks under dir, relative to dir.
