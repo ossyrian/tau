@@ -137,6 +137,11 @@ The `git-guard` extension blocks git in `~/share`, PR merges, `--no-verify`, cha
 `core.hooksPath` and `pre-commit install`. It stops accidents, and an agent can work
 around it. Branch protection on GitHub enforces the limit.
 
+The `slack-guard` extension asks you before a `slack api` call that writes, such as
+`chat.postMessage`, `chat.delete` or `conversations.archive`, and shows you the whole
+command. A call that only reads runs. With no one at the session, the call is blocked.
+It also blocks `slack login`. Like `git-guard`, it matches commands by pattern.
+
 ## Rules
 
 Rules are your own code checks: ast-grep rules and Ruff and ty configs. Tau runs them in

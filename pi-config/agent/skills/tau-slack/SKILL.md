@@ -6,8 +6,7 @@ description: Read and send Slack messages as the user from the tau sandbox with 
 # tau-slack
 
 Pi has no MCP. `SLACK_USER_TOKEN` is set, so you act as the user. Use `slack api <method>`
-for everything. Do not run `slack login`, and ignore `slack --help` (it lists only
-app-building commands). Use `--json` for bodies and parse output with `jq`.
+for everything. Ignore `slack --help` (it lists only app-building commands). Use `--json` for bodies and parse output with `jq`.
 
 If a call returns `"ok": false`, read `error`. For `missing_scope`, tell the user which
 scope is missing. Do not look for another route.
@@ -31,15 +30,13 @@ slack api chat.update --json '{"channel":"C0123","ts":"1700000000.000100","markd
 ```
 
 1. Use IDs from `conversations.list` or `users.list`. Never guess one. If two match, ask.
-2. Show the user the exact text and target. Wait for a yes. A sent message cannot be unsent.
-3. Put the body in `markdown_text` as normal Markdown, and keep its formatting. Never send
+2. Put the body in `markdown_text` as normal Markdown, and keep its formatting. Never send
    `text` or `blocks` with it (`markdown_text_conflict`). Limit: 12,000 characters.
    Headings all render at one size. Images become links.
-4. Mentions work in `markdown_text`: `<@U123>`, `<#C123>`, `<!subteam^S123>`, `<!here>`. A
+3. Mentions work in `markdown_text`: `<@U123>`, `<#C123>`, `<!subteam^S123>`, `<!here>`. A
    bare `@name` does nothing.
-5. `chat.postMessage` returns `channel` and `ts`. Keep both to edit your own message later.
+4. `chat.postMessage` returns `channel` and `ts`. Keep both to edit your own message later.
    Reply in a thread with the parent's `ts` as `thread_ts`.
-6. Do not delete messages or change channels or settings unless the user asks by name.
 
 ## Drafts
 

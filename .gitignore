@@ -32,6 +32,7 @@ pi-config/agent/skills/*
 pi-config/agent/extensions/*
 !pi-config/agent/extensions/tau-awareness.ts
 !pi-config/agent/extensions/git-guard.ts
+!pi-config/agent/extensions/slack-guard
 !pi-config/agent/extensions/share-tools
 !pi-config/agent/extensions/glossary-awareness.ts
 !pi-config/agent/extensions/index-awareness.ts
