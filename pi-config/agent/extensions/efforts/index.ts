@@ -241,7 +241,7 @@ export default function (pi: ExtensionAPI) {
 		name: "effort_log",
 		label: "Log an effort decision",
 		description:
-			"Append one decision as a line in the log of the effort the user assigned to this session. Log a fork chosen, a unit finished with its check, a pivot or revert, and a blocker. " +
+			"Append one decision as a line in the log of the effort the user assigned to this session. Log a fork chosen, a unit finished with its check, a pivot or revert, and a blocker. In a loop, log one decision per iteration. " +
 			"Record the decision only. A reason belongs in code, a test or a commit, and evidence points at it. To correct a decision, log the one that replaces it with the old one's id in supersedes. " +
 			"The tool refuses when no effort applies.",
 		parameters: Type.Object({
@@ -278,7 +278,7 @@ export default function (pi: ExtensionAPI) {
 			} catch (e) {
 				return reply(`Cannot write ${logPath}: ${(e as Error).message}`, true);
 			}
-			return reply(`Logged to ${effortName(file)} as event ${JSON.parse(event).id}.`);
+			return reply(`Logged to ${effortName(file)} as event ${JSON.parse(event).id}. Before you hand back, check that it records a real decision and that its evidence shows what it says. If not, correct it.`);
 		},
 	});
 }

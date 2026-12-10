@@ -275,11 +275,11 @@ the kernel enforces is the profile: give work that must stay apart its own profi
 
 The system prompt names the agent's effort and the log's path, and tells it to read the
 log and record decisions with `effort_log`. The `effort_log` description and
-the reminder say when to log. The `tau-efforts` skill says how to log what the agent did about
-your feedback. The Pi footer shows the effort as the `effort` status, and a
+the reminder say when to log. The Pi footer shows the effort as the `effort` status, and a
 custom footer reads that status from `footerData`. `tau efforts feedback`, and `f` in
 the terminal UI, type one message into a session, or start a new session with the
-message as its first prompt. The message names the events and the log. Tau does not
+message as its first prompt. The message names the events and the log, and tells the
+agent to name the events in the evidence of the decision it logs about them. Tau does not
 write it to the log.
 
 ## Git, GitHub, and Shipping Work

@@ -26,7 +26,6 @@ pi-config/agent/skills/*
 !pi-config/agent/skills/tau-live-debug
 !pi-config/agent/skills/tau-lavish
 !pi-config/agent/skills/tau-slack
-!pi-config/agent/skills/tau-efforts
 
 # tau-standard extensions (user-added ones — status lines etc. — stay ignored)
 !pi-config/agent/extensions

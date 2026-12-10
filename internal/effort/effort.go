@@ -535,14 +535,20 @@ const ContainerDir = "~/efforts"
 // Feedback is the message that gives an agent the user's one-time note on
 // some events of a log. It names the events by their full ids, and the log,
 // rather than copying them: the log is the source of truth, and the agent
-// greps it for the ids.
+// greps it for the ids. It ends with how to log what the agent does about
+// it, in brackets, apart from the user's note. It is one line, since tmux
+// types it into the session and a line break would send it early.
 func Feedback(e Effort, ids []string, note string) string {
 	noun := "event"
 	if len(ids) > 1 {
 		noun = "events"
 	}
-	return fmt.Sprintf("Feedback on effort %s, %s %s of %s/%s: %s",
-		e.Name, noun, strings.Join(ids, ", "), ContainerDir, e.File, clean(note))
+	refs := make([]string, len(ids))
+	for i, id := range ids {
+		refs[i] = "event " + id
+	}
+	return fmt.Sprintf("Feedback on effort %s, %s %s of %s/%s: %s [When you act on it, log your decision with effort_log, with %s in evidence.]",
+		e.Name, noun, strings.Join(ids, ", "), ContainerDir, e.File, clean(note), strings.Join(refs, ", "))
 }
 
 // clean keeps a cell to one line of printable text.

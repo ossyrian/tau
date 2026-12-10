@@ -622,7 +622,8 @@ comment: |-
 func TestFeedbackNamesTheEventsAndTheLogTheAgentCanRead(t *testing.T) {
 	e := Effort{Name: "svc", File: "2026-12-10-svc.jsonl"}
 	got := Feedback(e, []string{"3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f", "b81d07c4-0b4d-4c1a-9e2f-7a6b5c4d3e2f"}, "wrong region:\nuse eu-west-1")
-	want := "Feedback on effort svc, events 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f, b81d07c4-0b4d-4c1a-9e2f-7a6b5c4d3e2f of ~/efforts/2026-12-10-svc.jsonl: wrong region: use eu-west-1"
+	want := "Feedback on effort svc, events 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f, b81d07c4-0b4d-4c1a-9e2f-7a6b5c4d3e2f of ~/efforts/2026-12-10-svc.jsonl: wrong region: use eu-west-1 " +
+		"[When you act on it, log your decision with effort_log, with event 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f, event b81d07c4-0b4d-4c1a-9e2f-7a6b5c4d3e2f in evidence.]"
 	if got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
