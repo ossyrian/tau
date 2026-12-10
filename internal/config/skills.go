@@ -26,15 +26,18 @@ type Skills struct {
 	Active []string
 }
 
+// skillsDoc is named because YAML errors print the type.
+type skillsDoc struct {
+	Skills *struct {
+		Paths  *[]string `yaml:"paths"`
+		Active []string  `yaml:"active"`
+	} `yaml:"skills"`
+}
+
 // LoadSkills reads the skills section of config.yaml in dir. A missing file,
 // section or "paths" key gives DefaultSkillPath.
 func LoadSkills(dir string) (Skills, error) {
-	var doc struct {
-		Skills *struct {
-			Paths  *[]string `yaml:"paths"`
-			Active []string  `yaml:"active"`
-		} `yaml:"skills"`
-	}
+	var doc skillsDoc
 	path, _, err := readSections(dir, &doc)
 	if err != nil {
 		return Skills{}, err

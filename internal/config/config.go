@@ -144,7 +144,7 @@ func Resolve(l *Layer) ([]Entry, error) {
 	for _, n := range l.Names {
 		for _, need := range defs[n].Needs {
 			if _, ok := defs[need]; !ok {
-				return nil, fmt.Errorf("package %q needs %q, which is not defined", n, need)
+				return nil, fmt.Errorf("package %q needs %q, which is not defined in config or catalog", n, need)
 			}
 		}
 	}
@@ -157,7 +157,7 @@ func (p Package) validate() error {
 	case hasScript && hasApt:
 		return errors.New("set script or apt, not both")
 	case !hasScript && !hasApt:
-		return errors.New("has no script or apt")
+		return errors.New("has no script or apt, and is not in the catalog")
 	case slices.Contains(p.Script, ""):
 		return errors.New("script has an empty entry")
 	case p.As != AsRoot && p.As != AsUser:

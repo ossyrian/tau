@@ -79,15 +79,18 @@ func checkMode(mode string) error {
 	return nil
 }
 
+// workspacesDoc is named because YAML errors print the type.
+type workspacesDoc struct {
+	Workspaces *struct {
+		Mode string            `yaml:"mode"`
+		Live map[string]string `yaml:"live"`
+	} `yaml:"workspaces"`
+}
+
 // LoadWorkspaces reads the workspaces section of config.yaml in dir. A
 // missing file, section or mode gives WorkspaceIsolated.
 func LoadWorkspaces(dir string) (Workspaces, error) {
-	var doc struct {
-		Workspaces *struct {
-			Mode string            `yaml:"mode"`
-			Live map[string]string `yaml:"live"`
-		} `yaml:"workspaces"`
-	}
+	var doc workspacesDoc
 	path, data, err := readSections(dir, &doc)
 	if err != nil {
 		return Workspaces{}, err
