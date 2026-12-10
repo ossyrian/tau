@@ -21,8 +21,9 @@ func effortWithLog(t *testing.T, p *Profile) effort.Effort {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := `{"ts":"2026-12-10T09:00:00Z","session":"main","phase":"infra","decision":"one region","evidence":"infra/main.tf:4","result":"applied"}` + "\n" +
-		`{"ts":"2026-12-10T09:30:00Z","session":"main","phase":"code","decision":"new repo","evidence":"github.com/o/svc","result":"open"}` + "\n"
+	agent := `"type":"decided","actor":{"kind":"agent","session":"main","session_id":"a1"},`
+	lines := `{"id":"11111111-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"2026-12-10T09:00:00Z",` + agent + `"phase":"infra","decision":"one region","evidence":"svc:infra/main.tf:4","result":"applied"}` + "\n" +
+		`{"id":"22222222-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"2026-12-10T09:30:00Z",` + agent + `"phase":"code","decision":"new repo","evidence":"github.com/o/svc","result":"open"}` + "\n"
 	if err := os.WriteFile(e.Path, []byte(lines), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestFeedbackGoesToTheSessionTyped(t *testing.T) {
 	p := f.profile("")
 	f.docker.AddSession("pi", "main")
 	effortWithLog(t, p)
-	to, err := p.SendFeedback("svc", []int{2}, "use the org's template", "main")
+	to, err := p.SendFeedback("svc", []string{"2222"}, "use the org's template", "main")
 	if err != nil || to != "main" {
 		t.Fatalf("to %q err %v", to, err)
 	}
@@ -195,7 +196,7 @@ func TestFeedbackGoesToTheSessionTyped(t *testing.T) {
 			sent = strings.Join(c, " ")
 		}
 	}
-	if !strings.Contains(sent, "Feedback on effort svc, line 2 of ~/efforts/") || !strings.HasSuffix(sent, "Enter") {
+	if !strings.Contains(sent, "Feedback on effort svc, event 22222222 of ~/efforts/") || !strings.HasSuffix(sent, "Enter") {
 		t.Errorf("sent %q", sent)
 	}
 }
@@ -205,7 +206,7 @@ func TestFeedbackToNoSessionStartsOneWithItAsThePrompt(t *testing.T) {
 	f.docker.Start()
 	p := f.profile("")
 	effortWithLog(t, p)
-	to, err := p.SendFeedback("svc", []int{1, 2}, "too many regions", "")
+	to, err := p.SendFeedback("svc", []string{"1111", "22222222-0b4d-4c1a-9e2f-7a6b5c4d3e2f"}, "too many regions", "")
 	if err != nil || to == "" {
 		t.Fatalf("to %q err %v", to, err)
 	}
@@ -215,28 +216,28 @@ func TestFeedbackToNoSessionStartsOneWithItAsThePrompt(t *testing.T) {
 			created = c[len(c)-1]
 		}
 	}
-	if !strings.Contains(created, "pi -- 'Feedback on effort svc, lines 1, 2 of ") {
+	if !strings.Contains(created, "pi -- 'Feedback on effort svc, events 11111111, 22222222 of ") {
 		t.Errorf("new session runs %q", created)
 	}
 }
 
-func TestFeedbackNeedsANoteAndLinesThatAreEntries(t *testing.T) {
+func TestFeedbackNeedsANoteAndEventsOfTheLog(t *testing.T) {
 	f := newFixture(t, "")
 	f.docker.Start()
 	p := f.profile("")
 	f.docker.AddSession("pi", "main")
 	effortWithLog(t, p)
 	for _, c := range []struct {
-		lines []int
-		note  string
-		want  string
+		refs []string
+		note string
+		want string
 	}{
-		{nil, "x", "pick at least one line"},
-		{[]int{1}, "  ", "the feedback is empty"},
-		{[]int{3}, "x", "line 3 is not an entry"},
+		{nil, "x", "pick at least one event"},
+		{[]string{"1111"}, "  ", "the feedback is empty"},
+		{[]string{"3333"}, "x", "no event 3333"},
 	} {
-		if _, err := p.SendFeedback("svc", c.lines, c.note, "main"); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%v %q: %v", c.lines, c.note, err)
+		if _, err := p.SendFeedback("svc", c.refs, c.note, "main"); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v %q: %v", c.refs, c.note, err)
 		}
 	}
 	for _, c := range f.docker.Calls {
@@ -253,7 +254,7 @@ func TestFeedbackIsNotWrittenToTheLog(t *testing.T) {
 	f.docker.AddSession("pi", "main")
 	e := effortWithLog(t, p)
 	before, _ := os.ReadFile(e.Path)
-	if _, err := p.SendFeedback("svc", []int{1}, "no", "main"); err != nil {
+	if _, err := p.SendFeedback("svc", []string{"1111"}, "no", "main"); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := os.ReadFile(e.Path); string(after) != string(before) {

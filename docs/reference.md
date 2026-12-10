@@ -168,20 +168,42 @@ is an effort log, through `effort_log`.
 
 An effort's log is `~/.tau/efforts/<YYYY-MM-DD>-<name>.jsonl` on the host and
 `~/efforts/` in the container, per profile. The date is the day the effort started.
-The name is lowercase words joined by hyphens. Each line is one JSON object:
+The name is lowercase words joined by hyphens. Each line is one event, a JSON object.
+Every event is fully formed: it holds every field of its type, and no other. `TAXONOMY`
+in the `efforts` extension's `core.ts` defines the types, and a Go test checks that tau
+reads and writes the same fields.
+
+Every event has these fields:
 
 | Field | Holds |
 |---|---|
+| `id` | a random UUID (version 4) |
 | `ts` | RFC 3339 time |
-| `session` | the tmux session that wrote it, the name `--to` takes |
-| `session_id` | the Pi session id; a name can be used again, an id cannot |
-| `phase` | the workstream, a lowercase word or hyphenated words; `start` is reserved |
-| `decision` | what was chosen or done, at most 160 characters |
-| `evidence` | the artifact that shows it, qualified: `repo@sha`, `owner/repo#N`, `repo:path:line`, a URL, or `line N` of the log |
-| `result` | the outcome, at most 80 characters |
+| `type` | `decided`, `annotated` or `commented` |
+| `actor` | who wrote it: `{"kind":"agent","session":…,"session_id":…}` or `{"kind":"human","user":…}` |
 
-Nothing edits the log, so a line's number never changes. `tau efforts show` numbers
-the lines, and feedback names lines by those numbers.
+An agent's `session` is the tmux session, the name `--to` takes. Its `session_id` is
+the Pi session id: a name can be used again, an id cannot. A human's `user` is
+`$USER` on the host.
+
+| Type | Actor | Fields |
+|---|---|---|
+| `decided` | agent | `phase`: the workstream, a lowercase word or hyphenated words. `decision`: what was chosen or done, at most 160 characters. `evidence`: the artifact that shows it, qualified: `repo@sha`, `owner/repo#N`, `repo:path:line`, a URL, or `event ID` of the log. `result`: the outcome, at most 80 characters |
+| `annotated` | human | `event`: the id of the event it is about. `verdict`: `"good"`, `"bad"`, or `null` for neutral. `comment`: may be `""`, except on a neutral annotation |
+| `commented` | human | `comment`: a remark on the effort as a whole |
+
+```json
+{"id":"3f9c2a1e-…","ts":"…","type":"decided","actor":{"kind":"agent","session":"main","session_id":"01a2…"},"phase":"restack","decision":"…","evidence":"o/fabric@ce4efb1cd7","result":"pushed"}
+{"id":"b81d07c4-…","ts":"…","type":"annotated","actor":{"kind":"human","user":"reuben"},"event":"3f9c2a1e-…","verdict":"bad","comment":""}
+```
+
+Nothing edits an event once it is written. Tau shows an event's id by its first 8
+characters, and takes any prefix of at least 4 characters that names only one event.
+A line that is not a fully formed event shows as one that is not an event.
+`tau efforts migrate NAME` rewrites a log from before events had types, once: each
+decision becomes a `decided` event with a new id, `line N` in its evidence becomes
+`event ID`, and the start lines go, since every event names the session that wrote
+it. The old log stays next to it as `<file>.pre-migrate`.
 
 What enforces the rules:
 
@@ -213,12 +235,14 @@ What enforces the rules:
   the agent to log any decision the log lacks, meaning something a later session needs
   to know. A routine step is not one, even the last one. When nothing qualifies, the
   agent carries on without logging.
-- **Writing.** The `efforts` extension's `effort_log` tool checks each entry against
-  the limits above. It refuses evidence that resolves only inside the session: a SHA
-  or `#N` with no repo, a path on the machine, or a relative path with no repo. It
-  stamps `ts`, `session` and `session_id`. When the last lines came from another Pi
-  session, it writes a `start` line first, naming the times of those lines. A `tool_call` guard blocks `write`, `edit` and `bash` commands that
-  would change a log.
+- **Writing.** The `efforts` extension's `effort_log` tool writes only `decided`
+  events. It checks each against the limits above, and refuses evidence that resolves
+  only inside the session: a SHA or `#N` with no repo, a path on the machine, or a
+  relative path with no repo. It stamps `id`, `ts` and `actor`. Only tau writes
+  `annotated` and `commented` events, from `tau efforts annotate`, `tau efforts
+  comment` and the terminal UI. Each writer appends an event as one line in one write,
+  so two writers never mix their lines. A `tool_call` guard blocks `write`, `edit`
+  and `bash` commands that would change a log.
 - **Showing.** `tau efforts show` and the terminal UI strip escape sequences and
   control characters from what an agent wrote before they draw it.
 
@@ -231,7 +255,7 @@ The system prompt gives the agent its effort and the log's path. The `tau-effort
 skill says when to log. The Pi footer shows the effort as the `effort` status, and a
 custom footer reads that status from `footerData`. `tau efforts feedback`, and `f` in
 the terminal UI, type one message into a session, or start a new session with the
-message as its first prompt. The message names the lines and the log. Tau does not
+message as its first prompt. The message names the events and the log. Tau does not
 write it to the log.
 
 ## Git, GitHub, and Shipping Work

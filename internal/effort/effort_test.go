@@ -1,15 +1,17 @@
 package effort
 
 import (
+	"cmp"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 func newStore(t *testing.T) *Store {
@@ -63,17 +65,14 @@ func TestNewRefusesABadOrTakenName(t *testing.T) {
 	}
 }
 
-func TestListIsNewestFirstAndCountsEntries(t *testing.T) {
+func TestListIsNewestFirstAndCountsEvents(t *testing.T) {
 	s := newStore(t)
 	old, _ := s.New("old")
 	s.Now = func() time.Time { return time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC) }
 	if _, err := s.New("fresh"); err != nil {
 		t.Fatal(err)
 	}
-	appendLines(t, old.Path,
-		`{"ts":"2026-12-10T09:02:00Z","session":"main","phase":"frame","decision":"a","evidence":"commit 1","result":"ok"}`,
-		`{"ts":"2026-12-10T10:00:00Z","session":"main","phase":"frame","decision":"b","evidence":"commit 2","result":"ok"}`,
-	)
+	appendLines(t, old.Path, decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "a"), decidedLine("bbbb2222", "2026-12-10T10:00:00Z", "b"))
 	writeFile(t, filepath.Join(s.Dir, "notes.txt"), "not a log")
 	list, err := s.List()
 	if err != nil {
@@ -86,7 +85,7 @@ func TestListIsNewestFirstAndCountsEntries(t *testing.T) {
 	if !slices.Equal(names, []string{"fresh", "old"}) {
 		t.Fatalf("names %v", names)
 	}
-	if list[1].Entries != 2 || !list[1].Last.Equal(time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)) {
+	if list[1].Events != 2 || !list[1].Last.Equal(time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)) {
 		t.Errorf("old: %+v", list[1])
 	}
 }
@@ -265,82 +264,300 @@ func TestMatchesRankExistingEffortsByFuzzyMatch(t *testing.T) {
 	}
 }
 
-func TestReadKeepsEntriesAndPointsAtLinesThatAreNot(t *testing.T) {
+// decidedLine is a decided event, as a line of a log, whose id starts with
+// prefix.
+func decidedLine(prefix, ts, decision string) string {
+	return `{"id":"` + prefix + `-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"` + ts + `","type":"decided",` +
+		`"actor":{"kind":"agent","session":"main","session_id":"a1"},"phase":"frame","decision":"` + decision +
+		`","evidence":"fabric@3a9f1c2","result":"ok"}`
+}
+
+func TestReadKeepsEventsAndPointsAtLinesThatAreNot(t *testing.T) {
 	s := newStore(t)
 	e, _ := s.New("svc")
 	appendLines(t, e.Path,
-		`{"ts":"2026-12-10T09:02:00Z","session":"main","session_id":"0193a","phase":"frame","decision":"counted the work","evidence":"commit 3a9f1c2","result":"5 open"}`,
+		decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "counted the work"),
 		`not json`,
 		``,
-		`{"ts":"yesterday","session":"main","phase":"x","decision":"y","evidence":"z","result":"r"}`,
-		`{"ts":"2026-12-10T09:40:00Z","session":"main","phase":"harness","decision":"took screenshots","evidence":"baseline/","result":"120 saved"}`,
+		`{"ts":"2026-12-10T09:02:00Z","session":"main","phase":"x","decision":"y","evidence":"z","result":"r"}`,
+		decidedLine("bbbb2222", "2026-12-10T09:40:00Z", "took screenshots"),
 	)
 	log, err := s.Read("svc")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(log.Entries) != 2 || log.Entries[1].Phase != "harness" {
-		t.Errorf("entries %+v", log.Entries)
-	}
-	if log.Entries[0].SessionID != "0193a" {
-		t.Errorf("session id %q", log.Entries[0].SessionID)
-	}
-	if log.Entries[0].Line != 1 || log.Entries[1].Line != 5 {
-		t.Errorf("lines %d %d, want the line numbers in the file, 1 and 5", log.Entries[0].Line, log.Entries[1].Line)
+	if len(log.Events) != 2 || log.Events[1].Decision != "took screenshots" || log.Events[0].Actor.SessionID != "a1" {
+		t.Errorf("events %+v", log.Events)
 	}
 	if !slices.Equal(log.Bad, []int{2, 4}) {
-		t.Errorf("bad lines %v, want 2 and 4 (a blank line is skipped)", log.Bad)
+		t.Errorf("bad lines %v, want 2 and 4: a line with no type is not an event, and a blank line is skipped", log.Bad)
+	}
+}
+
+func TestAnEventIsReadOnlyWhenFullyFormed(t *testing.T) {
+	const annotation = `{"id":"cccc3333-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"2026-12-10T10:00:00Z","type":"annotated","actor":{"kind":"human","user":"reuben"},"event":"aaaa1111-0b4d-4c1a-9e2f-7a6b5c4d3e2f","verdict":"bad","comment":""}`
+	cases := []struct {
+		name, line string
+		ok         bool
+	}{
+		{"a decision", decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), true},
+		{"a bad annotation with no comment", annotation, true},
+		{"a neutral annotation with a comment", strings.Replace(strings.Replace(annotation, `"bad"`, "null", 1), `"comment":""`, `"comment":"see the diff"`, 1), true},
+		{"a comment", `{"id":"dddd4444-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"2026-12-10T10:00:00Z","type":"commented","actor":{"kind":"human","user":"reuben"},"comment":"ship it"}`, true},
+		{"a neutral annotation with no comment", strings.Replace(annotation, `"bad"`, "null", 1), false},
+		{"a verdict out of the taxonomy", strings.Replace(annotation, `"bad"`, `"meh"`, 1), false},
+		{"an annotation with no verdict", strings.Replace(annotation, `"verdict":"bad",`, "", 1), false},
+		{"a decision with a field missing", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `,"result":"ok"`, "", 1), false},
+		{"a decision with an extra field", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `"result":"ok"`, `"result":"ok","why":"because"`, 1), false},
+		{"a decision with an empty field", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `"result":"ok"`, `"result":""`, 1), false},
+		{"a decision by a human", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `"kind":"agent"`, `"kind":"human"`, 1), false},
+		{"an annotation by an agent", strings.Replace(annotation, `{"kind":"human","user":"reuben"}`, `{"kind":"agent","session":"main","session_id":"a1"}`, 1), false},
+		{"an unknown type", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `"decided"`, `"guessed"`, 1), false},
+	}
+	for _, c := range cases {
+		var e Event
+		err := json.Unmarshal([]byte(c.line), &e)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func TestAnEventWritesBackAsItWasRead(t *testing.T) {
+	for _, line := range []string{
+		decidedLine("aaaa1111", "2026-12-10T09:02:00.125Z", "x"),
+		`{"id":"cccc3333-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"2026-12-10T10:00:00Z","type":"annotated","actor":{"kind":"human","user":"reuben"},"event":"aaaa1111-0b4d-4c1a-9e2f-7a6b5c4d3e2f","verdict":null,"comment":"why?"}`,
+	} {
+		var e Event
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := json.Marshal(e); err != nil || string(out) != line {
+			t.Errorf("wrote back %s, %v\nread       %s", out, err, line)
+		}
+	}
+}
+
+// TestTheTaxonomyMatchesTheExtensions checks that this package reads and
+// writes the events that core.ts defines.
+func TestTheTaxonomyMatchesTheExtensions(t *testing.T) {
+	core, err := filepath.Abs("../../pi-config/agent/extensions/efforts/core.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `const m = await import(require("node:url").pathToFileURL(process.argv[1]));
+		const decided = m.decidedEvent({ phase: "infra", decision: "one region", evidence: "svc:main.tf:4", result: "applied" }, { session: "main", sessionId: "a1" }, new Date("2026-12-10T09:00:00.125Z"));
+		console.log(JSON.stringify({ taxonomy: m.TAXONOMY, decided }))`
+	out, err := exec.Command("node", "--input-type=commonjs", "-e", "(async () => { "+script+" })()", core).Output()
+	if err != nil {
+		t.Fatalf("node reads core.ts: %v", err)
+	}
+	var fromTS struct {
+		Taxonomy struct {
+			Envelope []string             `json:"envelope"`
+			Actors   map[string][]string  `json:"actors"`
+			Events   map[string]eventSpec `json:"events"`
+			Verdicts []*string            `json:"verdicts"`
+		} `json:"taxonomy"`
+		Decided string `json:"decided"`
+	}
+	if err := json.Unmarshal(out, &fromTS); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var decided Event
+	if err := json.Unmarshal([]byte(fromTS.Decided), &decided); err != nil {
+		t.Errorf("Go cannot read the decided event effort_log writes: %v\n%s", err, fromTS.Decided)
+	} else if back, _ := json.Marshal(decided); string(back) != fromTS.Decided {
+		t.Errorf("Go writes the event back as\n%s\nnot\n%s", back, fromTS.Decided)
+	}
+	got := fromTS.Taxonomy
+	var vs []string
+	for _, v := range got.Verdicts {
+		vs = append(vs, cmp.Or(ptrValue(v), Neutral))
+	}
+	if !slices.Equal(got.Envelope, envelope) || !reflect.DeepEqual(got.Actors, actorFields) || !reflect.DeepEqual(got.Events, eventSpecs) || !slices.Equal(vs, verdicts) {
+		t.Errorf("core.ts has %+v\nGo has envelope %v, actors %v, events %v, verdicts %q", got, envelope, actorFields, eventSpecs, verdicts)
+	}
+}
+
+func ptrValue(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func TestAnnotateAndCommentAppendTheUsersEvents(t *testing.T) {
+	s := newStore(t)
+	s.User = "reuben"
+	e, _ := s.New("svc")
+	appendLines(t, e.Path, decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "a"), decidedLine("aaab2222", "2026-12-10T09:03:00Z", "b"))
+	if _, err := s.Annotate("svc", "aaa", Good, ""); err == nil || !strings.Contains(err.Error(), "at least 4") {
+		t.Errorf("a ref too short: %v", err)
+	}
+	if _, err := s.Annotate("svc", "aaaa", Good, ""); err != nil {
+		t.Errorf("a ref that names one event: %v", err)
+	}
+	if _, err := s.Annotate("svc", "aaa", Good, ""); err == nil {
+		t.Error("annotated with a ref that names two events")
+	}
+	if _, err := s.Annotate("svc", "ffff", Bad, ""); err == nil || !strings.Contains(err.Error(), "no event ffff") {
+		t.Errorf("a ref that names none: %v", err)
+	}
+	if _, err := s.Annotate("svc", "aaab", Neutral, " "); err == nil {
+		t.Error("a neutral annotation with no comment")
+	}
+	if _, err := s.Annotate("svc", "aaab", "meh", "x"); err == nil {
+		t.Error("a verdict out of the taxonomy")
+	}
+	got, err := s.Annotate("svc", "aaab2222-0b4d-4c1a-9e2f-7a6b5c4d3e2f", Neutral, "check phase 6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Comment("svc", ""); err == nil {
+		t.Error("an empty comment")
+	}
+	if _, err := s.Comment("svc", "ship it"); err != nil {
+		t.Fatal(err)
+	}
+	log, err := s.Read("svc")
+	if err != nil || len(log.Bad) != 0 || len(log.Events) != 5 {
+		t.Fatalf("log %+v %v", log, err)
+	}
+	ann, com := log.Events[3], log.Events[4]
+	if ann.ID != got.ID || ann.Type != Annotated || ann.Event != log.Events[1].ID || ann.Verdict != Neutral || ann.Comment != "check phase 6" {
+		t.Errorf("annotation %+v", ann)
+	}
+	if ann.Actor != (Actor{Kind: Human, User: "reuben"}) || !ann.TS.Equal(s.Now()) {
+		t.Errorf("annotation stamped %+v at %v", ann.Actor, ann.TS)
+	}
+	if com.Type != Commented || com.Comment != "ship it" || com.ID == ann.ID {
+		t.Errorf("comment %+v", com)
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(ann.ID) {
+		t.Errorf("id %q is not a UUID v4", ann.ID)
+	}
+}
+
+func TestMigrateTypesTheOldLinesOnce(t *testing.T) {
+	s := newStore(t)
+	e, _ := s.New("svc")
+	appendLines(t, e.Path,
+		`{"ts":"2026-12-10T09:48:01.125Z","session":"replay","session_id":"01a2","phase":"restack","decision":"rebase","evidence":"o/fabric#3810","result":"open"}`,
+		`{"ts":"2026-12-10T09:49:00Z","session":"sa-1","session_id":"b2","phase":"start","decision":"picked up the log","evidence":"session sa-1 (b2)","result":"rows by other sessions"}`,
+		`{"ts":"2026-12-10T09:50:04Z","session":"sa-1","session_id":"b2","phase":"restack","decision":"supersede","evidence":"line 1, fabric@0138942","result":"ok"}`,
+	)
+	m, err := s.Migrate("svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Decisions != 2 || m.Starts != 1 {
+		t.Errorf("migrated %+v", m)
+	}
+	if old, _ := os.ReadFile(m.Backup); !strings.Contains(string(old), `"phase":"start"`) {
+		t.Errorf("the backup %s does not hold the old log", m.Backup)
+	}
+	log, _ := s.Read("svc")
+	if len(log.Bad) != 0 || len(log.Events) != 2 {
+		t.Fatalf("log %+v", log)
+	}
+	first, second := log.Events[0], log.Events[1]
+	if first.Actor != (Actor{Kind: Agent, Session: "replay", SessionID: "01a2"}) || first.Decision != "rebase" || !first.TS.Equal(time.Date(2026, 12, 10, 9, 48, 1, 125e6, time.UTC)) {
+		t.Errorf("first %+v", first)
+	}
+	if second.Evidence != "event "+Short(first.ID)+", fabric@0138942" {
+		t.Errorf("line 1 became %q", second.Evidence)
+	}
+	again, err := s.Migrate("svc")
+	if err != nil || again != (Migrated{}) {
+		t.Errorf("a second migration did %+v, %v", again, err)
+	}
+	if after, _ := s.Read("svc"); after.Events[0].ID != first.ID {
+		t.Error("a second migration changed the ids")
+	}
+}
+
+func TestMigrateRefusesALineItCannotRead(t *testing.T) {
+	s := newStore(t)
+	e, _ := s.New("svc")
+	appendLines(t, e.Path, decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "a"), "not json")
+	if _, err := s.Migrate("svc"); err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Errorf("migrated a log with a broken line: %v", err)
 	}
 }
 
 func TestCellsHoldNoEscapeSequencesOrLineBreaks(t *testing.T) {
-	e := Entry{
-		TS: time.Date(2026, 12, 10, 9, 2, 0, 0, time.UTC), Session: "main",
+	e := Event{
+		ID: "3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f", TS: time.Date(2026, 12, 10, 9, 2, 0, 0, time.UTC), Type: Decided,
+		Actor: Actor{Kind: Agent, Session: "main", SessionID: "a1"},
 		Phase: "frame", Decision: "red \x1b[31mtext\x1b[0m\nand\ta bell\a", Evidence: "\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\", Result: "ok",
 	}
-	for _, c := range e.Cells(time.UTC) {
+	got := e.Cells(time.UTC)
+	for _, c := range got {
 		if strings.ContainsAny(c, "\x1b\n\t\a\r") {
 			t.Errorf("cell %q", c)
 		}
 	}
-	if got := e.Cells(time.UTC); got[1] != "12-10 09:02" || got[2] != "main" || got[4] != "red text and a bell" || got[5] != "link" {
-		t.Errorf("cells %q", got)
+	want := []string{"3f9c2a1e", "12-10 09:02", "main", "decided", "frame", "red text and a bell", "link", "ok"}
+	if !slices.Equal(got, want) {
+		t.Errorf("cells %q\nwant  %q", got, want)
 	}
 }
 
-func TestYAMLKeepsEveryFieldAndLineBreakButNoEscapeSequence(t *testing.T) {
-	e := Entry{
-		Line: 4, TS: time.Date(2026, 12, 10, 9, 2, 0, 0, time.UTC), Session: "main", SessionID: "a1",
-		Phase: "frame", Decision: "red \x1b[31mtext\x1b[0m\nand a bell\a", Evidence: "ci/9", Result: "ok",
+func TestCellsShowAnAnnotationsVerdictAndTarget(t *testing.T) {
+	e := Event{
+		ID: "b81d07c4-0b4d-4c1a-9e2f-7a6b5c4d3e2f", TS: time.Date(2026, 12, 10, 9, 2, 0, 0, time.UTC), Type: Annotated,
+		Actor: Actor{Kind: Human, User: "reuben"}, Event: "3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f",
+	}
+	cases := []struct{ verdict, comment, want string }{
+		{Bad, "", "bad"},
+		{Good, "right call", "good: right call"},
+		{Neutral, "check it", "neutral: check it"},
+	}
+	for _, c := range cases {
+		e.Verdict, e.Comment = c.verdict, c.comment
+		got := e.Cells(time.UTC)
+		if got[2] != "reuben" || got[3] != Annotated || got[5] != c.want || got[6] != "event 3f9c2a1e" {
+			t.Errorf("cells %q", got)
+		}
+	}
+}
+
+func TestYAMLKeepsEveryFieldInOrderAndLineBreaksButNoEscapeSequence(t *testing.T) {
+	e := Event{
+		ID: "b81d07c4-0b4d-4c1a-9e2f-7a6b5c4d3e2f", TS: time.Date(2026, 12, 10, 9, 2, 0, 0, time.UTC), Type: Annotated,
+		Actor: Actor{Kind: Human, User: "reuben"}, Event: "3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f",
+		Comment: "red \x1b[31mtext\x1b[0m\nand a bell\a",
 	}
 	out, err := e.YAML(time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.ContainsAny(out, "\x1b\a") {
-		t.Errorf("an escape sequence or control character survived:\n%s", out)
-	}
-	var back map[string]any
-	if err := yaml.Unmarshal([]byte(out), &back); err != nil {
-		t.Fatalf("not YAML: %v\n%s", err, out)
-	}
-	want := map[string]any{
-		"line": 4, "ts": time.Date(2026, 12, 10, 9, 2, 0, 0, time.UTC), "session": "main", "session_id": "a1",
-		"phase": "frame", "decision": "red text\nand a bell", "evidence": "ci/9", "result": "ok",
-	}
-	if !reflect.DeepEqual(back, want) {
-		t.Errorf("read back %v\nwant %v", back, want)
+	want := `id: b81d07c4-0b4d-4c1a-9e2f-7a6b5c4d3e2f
+ts: 2026-12-10T09:02:00Z
+type: annotated
+actor:
+  kind: human
+  user: reuben
+event: 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f
+verdict: null
+comment: |-
+  red text
+  and a bell
+`
+	if out != want {
+		t.Errorf("got\n%s\nwant\n%s", out, want)
 	}
 }
 
-func TestFeedbackNamesTheLinesAndTheLogTheAgentCanRead(t *testing.T) {
+func TestFeedbackNamesTheEventsAndTheLogTheAgentCanRead(t *testing.T) {
 	e := Effort{Name: "svc", File: "2026-12-10-svc.jsonl"}
-	got := Feedback(e, []int{3, 5}, "wrong region:\nuse eu-west-1")
-	want := "Feedback on effort svc, lines 3, 5 of ~/efforts/2026-12-10-svc.jsonl: wrong region: use eu-west-1"
+	got := Feedback(e, []string{"3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f", "b81d07c4-0b4d-4c1a-9e2f-7a6b5c4d3e2f"}, "wrong region:\nuse eu-west-1")
+	want := "Feedback on effort svc, events 3f9c2a1e, b81d07c4 of ~/efforts/2026-12-10-svc.jsonl: wrong region: use eu-west-1"
 	if got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
-	if got := Feedback(e, []int{7}, "no"); !strings.Contains(got, "line 7 of") {
-		t.Errorf("one line: %q", got)
+	if got := Feedback(e, []string{"3f9c2a1e-0b4d"}, "no"); !strings.Contains(got, "event 3f9c2a1e of") {
+		t.Errorf("one event: %q", got)
 	}
 }

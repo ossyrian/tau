@@ -33,7 +33,8 @@ import {
 	LogReminder,
 	REMIND_EVERY,
 	resolveLog,
-	rowsFor,
+	decidedEvent,
+	shortId,
 	stateDir,
 	tmuxIdentity,
 	writeChoice,
@@ -172,14 +173,14 @@ export default function (pi: ExtensionAPI) {
 		label: "Log an effort decision",
 		description:
 			"Append one decision as a line in the log of the effort the user assigned to this session. Log a fork chosen, a unit finished with its check, a pivot or revert, and a blocker. " +
-			"Record the decision only. A reason belongs in code, a test or a commit, and evidence points at it. To correct a line, log a new line that supersedes it. " +
+			"Record the decision only. A reason belongs in code, a test or a commit, and evidence points at it. To correct a decision, log a new one that names the old as event ID in evidence. " +
 			"The tool refuses when no effort applies.",
 		parameters: Type.Object({
 			phase: Type.String({ description: "The workstream, one lowercase word or hyphenated words: infra, api-design." }),
 			decision: Type.String({ description: "What was chosen or done, one line, at most 160 characters." }),
 			evidence: Type.String({
 				description:
-					"The artifact that shows it, qualified so another session in another repo can open it: repo@sha, owner/repo#N, repo:path:line, a URL, or line N of this log. Never a bare SHA or #N, a path on this machine, or prose.",
+					"The artifact that shows it, qualified so another session in another repo can open it: repo@sha, owner/repo#N, repo:path:line, a URL, or event ID of this log. Never a bare SHA or #N, a path on this machine, or prose.",
 			}),
 			result: Type.String({ description: "The outcome, at most 80 characters: tests green, reverted, open." }),
 		}),
@@ -189,19 +190,14 @@ export default function (pi: ExtensionAPI) {
 			const problem = checkEntry(params);
 			if (problem) return reply(problem, true);
 			const logPath = path.join(effortsDir(HOME), file);
-			let log: string;
-			try {
-				log = fs.readFileSync(logPath, "utf8");
-			} catch (e) {
-				return reply(`Cannot read ${logPath}: ${(e as Error).message}`, true);
-			}
 			const session = tmuxIdentity()?.name ?? own?.name ?? "unknown";
-			const rows = rowsFor(log, params, { session, sessionId: ctx.sessionManager.getSessionId(), now: new Date() });
-			const prefix = log === "" || log.endsWith("\n") ? "" : "\n";
-			fs.appendFileSync(logPath, prefix + rows.join("\n") + "\n");
-			const lines = (log === "" ? 0 : log.replace(/\n$/, "").split("\n").length) + rows.length;
-			const start = rows.length > 1 ? " Another session wrote last, so a start line came first." : "";
-			return reply(`Logged to ${effortName(file)}, line ${lines}.${start}`);
+			const event = decidedEvent(params, { session, sessionId: ctx.sessionManager.getSessionId() }, new Date());
+			try {
+				fs.appendFileSync(logPath, event + "\n");
+			} catch (e) {
+				return reply(`Cannot write ${logPath}: ${(e as Error).message}`, true);
+			}
+			return reply(`Logged to ${effortName(file)} as event ${shortId(JSON.parse(event).id)}.`);
 		},
 	});
 }

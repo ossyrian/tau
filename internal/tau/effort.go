@@ -112,26 +112,29 @@ func (p *Profile) KillSession(name string) (string, error) {
 }
 
 // SendFeedback gives the agent in session the user's one-time note on some
-// lines of an effort's log, to steer it. The note is not written to the log.
-// An empty session starts a new one with the note as its first prompt. It
-// returns the session's name.
-func (p *Profile) SendFeedback(effortName string, lines []int, note, to string) (string, error) {
+// events of an effort's log, to steer it. refs are ids or prefixes of them.
+// The note is not written to the log. An empty session starts a new one with
+// the note as its first prompt. It returns the session's name.
+func (p *Profile) SendFeedback(effortName string, refs []string, note, to string) (string, error) {
 	log, err := p.Efforts.Read(effortName)
 	if err != nil {
 		return "", err
 	}
-	if len(lines) == 0 {
-		return "", errors.New("pick at least one line of the log")
+	if len(refs) == 0 {
+		return "", errors.New("pick at least one event of the log")
 	}
 	if strings.TrimSpace(note) == "" {
 		return "", errors.New("the feedback is empty")
 	}
-	for _, n := range lines {
-		if !slices.ContainsFunc(log.Entries, func(e effort.Entry) bool { return e.Line == n }) {
-			return "", fmt.Errorf("line %d is not an entry of %s", n, log.File)
+	ids := make([]string, len(refs))
+	for i, ref := range refs {
+		e, err := log.Find(ref)
+		if err != nil {
+			return "", err
 		}
+		ids[i] = e.ID
 	}
-	msg := effort.Feedback(log.Effort, lines, note)
+	msg := effort.Feedback(log.Effort, ids, note)
 	if to == "" {
 		return p.Sessions.CreateWith("", msg)
 	}

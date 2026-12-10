@@ -53,7 +53,7 @@ Run `tau -h` for the other commands:
 | `workspaces` | add a project as a copy, or `--live` to mount the real directory |
 | `profiles` | create profiles and set their workspace mode |
 | `proxies` | list, activate, deactivate, refresh and reload proxies, and set their variables |
-| `efforts` | start efforts, show their logs, choose which session works on which, and send feedback |
+| `efforts` | start efforts, show their logs, annotate and comment on them, choose which session works on which, and send feedback |
 
 `tau workspaces cd NAME` and `tau workspaces add` print the host path, so
 `cd "$(tau workspaces cd NAME)"` changes your shell's directory.
@@ -62,18 +62,22 @@ Run `tau -h` for the other commands:
 
 An effort is the work to do one thing, such as creating a new service, across
 sessions and repos. Its log, `~/.tau/efforts/<date>-<name>.jsonl`, is the single
-source of truth for it. Each line records one decision. The line holds the time, the
-session's tmux name and Pi session id, the phase, the decision, the evidence and the
-result. A line holds no reasoning. A reason belongs in code, a test or a commit, and
-the evidence points at it.
+source of truth for it. Each line is one event, and every event has an id. An agent
+records a decision as a `decided` event. You record your verdict on an event, `good`,
+`bad` or neutral, as an `annotated` event, and a remark on the whole effort as a
+`commented` event. Every later session reads them in the log. A decision holds no
+reasoning. A reason belongs in code, a test or a commit, and the evidence points at it.
 
 ```bash
 tau efforts new new-service          # an empty log; prints its path
 tau new main --effort new-service    # a session that works on it
 tau efforts activate new-service s2  # or put a running session on it
 tau efforts deactivate s2
-tau efforts show new-service         # the log as a table; # is the line number
-tau efforts feedback new-service --lines 4,7 --to main "use the org template"
+tau efforts show new-service         # the log as a table; ID is the event's id
+tau efforts annotate new-service 3f9c bad "rewrote reviewed commits"
+tau efforts comment new-service "keep the API stable until the launch"
+tau efforts feedback new-service --events 3f9c,b81d --to main "use the org template"
+tau efforts migrate new-service      # once, for a log from before events had types
 ```
 
 Inside a Pi session, `/effort NAME` puts that session on an effort, `/effort off` takes
@@ -84,10 +88,11 @@ subagent, works on it too, however it was started. Turning a session off turns o
 sessions started from it. The session's Pi footer shows its effort, and `tau list` and
 the terminal UI show each session's effort, or `—` for none. Agents append to the log
 with the `effort_log` tool. The tool refuses when no effort applies, and agents cannot
-edit or delete a line. `--effort` with a name that
+edit or delete an event. `--effort` with a name that
 matches no effort offers the efforts like it, or a new one. Feedback goes to one
 session, or to a new session when you leave out `--to`. Tau does not write feedback to
-the log. Killing a session ends its effort, and a new session of the same name starts
+the log; annotations and comments are how you add to it. An event is named by its
+id, or by any prefix of at least 4 characters that names only it. Killing a session ends its effort, and a new session of the same name starts
 on none. Recreating or stopping the container ends every session's effort. After 20
 model calls with changes and no log line, the agent gets a reminder. It tells the
 agent to log any decision the log lacks, and not to log a routine step.
@@ -127,11 +132,12 @@ it. Click the selected row again for `enter`. The wheel scrolls the pane under t
 pointer.
 
 In efforts, the list of efforts is above and the selected effort's log is below. In
-the log, `x` or `space` marks a line and `f` writes feedback on the marked lines, or
-on the line under the cursor. Then you choose the session to send it to, or a new
-one. In the list, `n` starts an effort, `a` puts a session on it and `u` takes one off.
+the log, `g`, `b` and `n` annotate the event under the cursor as good, bad or neutral,
+with a comment that a neutral annotation needs. `c` comments on the effort. `x` or
+`space` marks an event and `f` writes feedback on the marked events, or on the event
+under the cursor. Then you choose the session to send it to, or a new one. In the list, `n` starts an effort, `a` puts a session on it and `u` takes one off.
 In either pane, `e` shows the row under the cursor in full, as YAML, in a floating
-pane: the effort in the list, or the log line in the log. `e` or `esc` closes it.
+pane: the effort in the list, or the event in the log. `e` or `esc` closes it.
 
 In sessions, the list takes a third of the height. The selected session's screen takes
 the other two thirds, in the colours the session draws, and refreshes four times a

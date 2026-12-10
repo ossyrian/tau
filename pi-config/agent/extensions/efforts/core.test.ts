@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { assignedLog, chainFor, checkEntry, effortName, findLog, guardBash, guardPath, LogReminder, parseIdentity, resolveLog, rowsFor, writeChoice } from "./core.ts";
+import { assignedLog, chainFor, checkEntry, effortName, findLog, guardBash, guardPath, decidedEvent, LogReminder, parseIdentity, resolveLog, shortId, TAXONOMY, writeChoice } from "./core.ts";
 
 const HOME = "/home/pi";
 const entry = { phase: "infra", decision: "one region", evidence: "svc:infra/main.tf:4", result: "applied" };
@@ -101,12 +101,13 @@ describe("checkEntry", () => {
 		{ name: "a decision that is prose", change: { decision: "x".repeat(161) }, error: /decision.*160/ },
 		{ name: "a line break", change: { result: "ok\nmore" }, error: /one line/ },
 		{ name: "a phase that is not a word", change: { phase: "Infra Work" }, error: /phase/ },
-		{ name: "the reserved start phase", change: { phase: "start" }, error: /start/ },
+		{ name: "start, which is no longer reserved", change: { phase: "start" }, error: undefined },
 		{ name: "a commit with its repo", change: { evidence: "fabric@ce4efb1cd7" }, error: undefined },
 		{ name: "a PR with its repo", change: { evidence: "humanitylabs/fabric#3810" }, error: undefined },
 		{ name: "a URL", change: { evidence: "https://github.com/o/svc/actions/runs/9" }, error: undefined },
 		{ name: "a host path", change: { evidence: "github.com/o/svc" }, error: undefined },
-		{ name: "a line of the log it supersedes", change: { evidence: "supersedes line 4" }, error: undefined },
+		{ name: "an event of the log it supersedes", change: { evidence: "supersedes event 3f9c2a1e" }, error: undefined },
+		{ name: "an event by its full id", change: { evidence: "event 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f" }, error: undefined },
 		{ name: "several qualified artifacts", change: { evidence: "fabric@01389422fc, fabric:tools/ctx.py:40" }, error: undefined },
 		{ name: "a bare commit", change: { evidence: "ce4efb1cd7" }, error: /ce4efb1cd7.*repo@sha/ },
 		{ name: "a bare commit among others", change: { evidence: "fabric#3810 01389422fc" }, error: /01389422fc/ },
@@ -124,34 +125,28 @@ describe("checkEntry", () => {
 	}
 });
 
-describe("rowsFor", () => {
-	const mine = { session: "main", sessionId: "a1", now: at };
-	const line = (o: object) => JSON.stringify(o);
-	it("writes one row on an empty log, with the session and its id", () => {
-		const rows = rowsFor("", entry, mine).map((r) => JSON.parse(r));
-		assert.deepEqual(rows, [{ ts: at.toISOString(), session: "main", session_id: "a1", ...entry }]);
+describe("decidedEvent", () => {
+	const author = { session: "main", sessionId: "a1" };
+	it("holds the envelope, the agent actor and every decided field, in order", () => {
+		const event = JSON.parse(decidedEvent(entry, author, at, "3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f"));
+		assert.deepEqual(Object.keys(event), [...TAXONOMY.envelope, ...TAXONOMY.events.decided.fields]);
+		assert.deepEqual(Object.keys(event.actor), TAXONOMY.actors.agent);
+		assert.deepEqual(event, {
+			id: "3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f",
+			ts: at.toISOString(),
+			type: "decided",
+			actor: { kind: "agent", session: "main", session_id: "a1" },
+			...entry,
+		});
 	});
-	it("writes one row after the session's own", () => {
-		const log = line({ ts: "2026-12-10T08:00:00Z", session: "main", session_id: "a1", ...entry }) + "\n";
-		assert.equal(rowsFor(log, entry, mine).length, 1);
+	it("is one line", () => assert.doesNotMatch(decidedEvent(entry, author, at), /\n/));
+	it("gets a new UUID each time", () => {
+		const id = () => JSON.parse(decidedEvent(entry, author, at)).id;
+		const [a, b] = [id(), id()];
+		assert.match(a, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+		assert.notEqual(a, b);
 	});
-	it("starts with a start row after another session's rows, naming their times", () => {
-		const log =
-			line({ ts: "2026-12-10T07:00:00Z", session: "main", session_id: "a1", ...entry }) + "\n" +
-			line({ ts: "2026-12-10T07:30:00Z", session: "old", session_id: "z9", ...entry }) + "\n" +
-			"not json\n" +
-			line({ ts: "2026-12-10T08:00:00Z", session: "sa-1", session_id: "b2", ...entry }) + "\n";
-		const [start, row] = rowsFor(log, entry, mine).map((r) => JSON.parse(r));
-		assert.equal(start.phase, "start");
-		assert.equal(start.session_id, "a1");
-		assert.match(start.result, /2026-12-10T07:30:00Z.*2026-12-10T08:00:00Z/);
-		assert.match(start.evidence, /main.*a1/);
-		assert.equal(row.phase, "infra");
-	});
-	it("starts with a start row when a reused session name has a new id", () => {
-		const log = line({ ts: "2026-12-10T08:00:00Z", session: "main", session_id: "old-run", ...entry }) + "\n";
-		assert.equal(JSON.parse(rowsFor(log, entry, mine)[0]).phase, "start");
-	});
+	it("names an event by its first 8 characters", () => assert.equal(shortId("3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f"), "3f9c2a1e"));
 });
 
 describe("guards", () => {

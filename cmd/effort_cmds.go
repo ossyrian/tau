@@ -35,9 +35,9 @@ func (a *App) effortsCmd() *cobra.Command {
 			if !e.Last.IsZero() {
 				last = render.Ago(time.Now(), e.Last)
 			}
-			rows[i] = []string{e.Name, e.Created, strconv.Itoa(e.Entries), last, cmp.Or(strings.Join(e.Sessions, ", "), render.None)}
+			rows[i] = []string{e.Name, e.Created, strconv.Itoa(e.Events), last, cmp.Or(strings.Join(e.Sessions, ", "), render.None)}
 		}
-		a.profileTable([]render.Column{{Title: "NAME"}, {Title: "CREATED"}, {Title: "ENTRIES"}, {Title: "LAST ENTRY"}, {Title: "SESSIONS"}}, rows)
+		a.profileTable([]render.Column{{Title: "NAME"}, {Title: "CREATED"}, {Title: "EVENTS"}, {Title: "LAST EVENT"}, {Title: "SESSIONS"}}, rows)
 		return nil
 	}}
 
@@ -50,13 +50,13 @@ func (a *App) effortsCmd() *cobra.Command {
 		for i, c := range effort.Columns {
 			cols[i] = render.Column{Title: c}
 		}
-		rows := make([][]string, len(log.Entries))
-		for i, e := range log.Entries {
+		rows := make([][]string, len(log.Events))
+		for i, e := range log.Events {
 			rows[i] = e.Cells(time.Local)
 		}
 		a.out().Table(cols, rows)
 		for _, n := range log.Bad {
-			a.note("line %d of %s is not an entry", n, log.File)
+			a.note("line %d of %s is not an event; tau efforts migrate %s types the lines of an older log", n, log.File, log.Name)
 		}
 		return nil
 	}}
@@ -92,17 +92,13 @@ func (a *App) effortsCmd() *cobra.Command {
 		return nil
 	}}
 
-	var lines, to string
+	var events, to string
 	feedback := &cobra.Command{
-		Use: "feedback EFFORT NOTE...", Short: "send a session one-time feedback on lines of an effort's log",
-		Long: "Send a session one-time feedback on lines of an effort's log. The feedback steers the agent and is not written to the log. Without --to, a new session starts with it.",
+		Use: "feedback EFFORT NOTE...", Short: "send a session one-time feedback on events of an effort's log",
+		Long: "Send a session one-time feedback on events of an effort's log. The feedback steers the agent and is not written to the log. Without --to, a new session starts with it.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
-			nums, err := parseLines(lines)
-			if err != nil {
-				return err
-			}
-			got, err := a.p.SendFeedback(args[0], nums, strings.Join(args[1:], " "), to)
+			got, err := a.p.SendFeedback(args[0], splitList(events), strings.Join(args[1:], " "), to)
 			if err != nil {
 				return err
 			}
@@ -110,27 +106,71 @@ func (a *App) effortsCmd() *cobra.Command {
 			return nil
 		},
 	}
-	feedback.Flags().StringVar(&lines, "lines", "", "the log's line numbers `N,M`, as in the # column of tau efforts show")
+	feedback.Flags().StringVar(&events, "events", "", "the events' `ID,ID`, as in the ID column of tau efforts show")
 	feedback.Flags().StringVar(&to, "to", "", "the session `NAME` (default: a new session)")
 
-	return parent("efforts", "manage efforts and their logs", newCmd, ls, show, activate, deactivate, pathCmd, feedback)
+	annotate := &cobra.Command{
+		Use: "annotate EFFORT EVENT good|bad|neutral [COMMENT...]", Short: "write your verdict on an event to an effort's log",
+		Long: "Write your verdict on an event to an effort's log, with a comment. EVENT is the ID in tau efforts show. A neutral verdict needs a comment. Every later session reads it in the log.",
+		Args: cobra.MinimumNArgs(3),
+		RunE: func(_ *cobra.Command, args []string) error {
+			verdict, ok := map[string]string{"good": effort.Good, "bad": effort.Bad, "neutral": effort.Neutral}[args[2]]
+			if !ok {
+				return fmt.Errorf("verdict %q: give good, bad or neutral", args[2])
+			}
+			e, err := a.p.Efforts.Annotate(args[0], args[1], verdict, strings.Join(args[3:], " "))
+			if err != nil {
+				return err
+			}
+			a.out().Done("annotated", "event "+effort.Short(e.Event), effort.VerdictText(e.Verdict)+", as event "+effort.Short(e.ID))
+			return nil
+		},
+	}
+
+	comment := &cobra.Command{
+		Use: "comment EFFORT COMMENT...", Short: "write your comment on an effort to its log",
+		Long: "Write your comment on an effort as a whole to its log. Every later session reads it in the log.",
+		Args: cobra.MinimumNArgs(2),
+		RunE: func(_ *cobra.Command, args []string) error {
+			e, err := a.p.Efforts.Comment(args[0], strings.Join(args[1:], " "))
+			if err != nil {
+				return err
+			}
+			a.out().Done("commented on", args[0], "as event "+effort.Short(e.ID))
+			return nil
+		},
+	}
+
+	migrate := &cobra.Command{
+		Use: "migrate EFFORT", Short: "type the lines of a log written before events had types",
+		Long: "Rewrite a log written before events had types: each decision becomes a decided event with an id, and start lines go. The old log stays next to it as <file>.pre-migrate.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			m, err := a.p.Efforts.Migrate(args[0])
+			if err != nil {
+				return err
+			}
+			if m.Backup == "" {
+				a.note("%s holds only events; nothing to migrate", args[0])
+				return nil
+			}
+			a.out().Done("migrated", args[0], fmt.Sprintf("%d decisions typed, %d start lines dropped; the old log is %s", m.Decisions, m.Starts, m.Backup))
+			return nil
+		},
+	}
+
+	return parent("efforts", "manage efforts and their logs", newCmd, ls, show, activate, deactivate, pathCmd, feedback, annotate, comment, migrate)
 }
 
-// parseLines reads "3,5" as line numbers.
-func parseLines(s string) ([]int, error) {
-	var out []int
+// splitList reads "a, b" as a and b.
+func splitList(s string) []string {
+	var out []string
 	for f := range strings.SplitSeq(s, ",") {
-		f = strings.TrimSpace(f)
-		if f == "" {
-			continue
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
 		}
-		n, err := strconv.Atoi(f)
-		if err != nil || n < 1 {
-			return nil, fmt.Errorf("--lines: %q is not a line number", f)
-		}
-		out = append(out, n)
 	}
-	return out, nil
+	return out
 }
 
 // effortFor resolves the effort a new session works on. A name that matches

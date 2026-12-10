@@ -4,26 +4,35 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-// addEffort makes the effort svc with three entries, on lines 1 to 3. The
-// third holds an escape sequence, as an agent's text may.
+// addEffort makes the effort svc with three decided events, 11111111,
+// 22222222 and 33333333. The third holds an escape sequence, as an agent's
+// text may.
 func (f *fixture) addEffort() string {
 	f.t.Helper()
 	e, err := f.prof.Efforts.New("svc")
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	lines := `{"ts":"2026-12-10T09:00:00Z","session":"main","session_id":"a1","phase":"infra","decision":"one region","evidence":"infra/main.tf:4","result":"applied"}` + "\n" +
-		`{"ts":"2026-12-10T09:30:00Z","session":"main","session_id":"a1","phase":"code","decision":"new repo","evidence":"github.com/o/svc","result":"open"}` + "\n" +
-		`{"ts":"2026-12-10T10:00:00Z","session":"sa-1","session_id":"b2","phase":"code","decision":"red \u001b[31malert\u001b[0m","evidence":"ci/run/9","result":"green"}` + "\n"
+	lines := decided("11111111", "2026-12-10T09:00:00Z", "main", "one region", "svc:infra/main.tf:4") +
+		decided("22222222", "2026-12-10T09:30:00Z", "main", "new repo", "github.com/o/svc") +
+		decided("33333333", "2026-12-10T10:00:00Z", "sa-1", `red \u001b[31malert\u001b[0m`, "https://ci/run/9")
 	if err := os.WriteFile(e.Path, []byte(lines), 0o644); err != nil {
 		f.t.Fatal(err)
 	}
 	return e.Path
+}
+
+// decided is a decided event as a line of a log, whose id starts with prefix.
+func decided(prefix, ts, session, decision, evidence string) string {
+	return `{"id":"` + prefix + `-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"` + ts + `","type":"decided",` +
+		`"actor":{"kind":"agent","session":"` + session + `","session_id":"a1"},"phase":"code","decision":"` + decision +
+		`","evidence":` + strconv.Quote(evidence) + `,"result":"ok"}` + "\n"
 }
 
 // worksOn is the effort the session with key works on, as tau shows it.
@@ -68,7 +77,7 @@ func TestTheEffortsSectionShowsEachEffortAndItsLogAsATable(t *testing.T) {
 	m := newRoot(t, f)
 	open(t, m, "efforts")
 	out := screen(m)
-	for _, want := range []string{"svc", "-svc.jsonl", "SESSION", "DECISION", "one region", "new repo", "sa-1", "red alert"} {
+	for _, want := range []string{"svc", "-svc.jsonl", "BY", "WHAT", "11111111", "one region", "new repo", "sa-1", "red alert"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("screen lacks %q:\n%s", want, out)
 		}
@@ -78,7 +87,7 @@ func TestTheEffortsSectionShowsEachEffortAndItsLogAsATable(t *testing.T) {
 	}
 }
 
-func TestMarkedLinesGetFeedbackSentToTheChosenSession(t *testing.T) {
+func TestMarkedEventsGetFeedbackSentToTheChosenSession(t *testing.T) {
 	f := newFixture(t)
 	path := f.addEffort()
 	before, _ := os.ReadFile(path)
@@ -86,8 +95,8 @@ func TestMarkedLinesGetFeedbackSentToTheChosenSession(t *testing.T) {
 	m := newRoot(t, f)
 	open(t, m, "efforts")
 	send(t, m, "tab", "x", "j", "j", "x", "f")
-	if !strings.Contains(screen(m), "feedback on svc, lines 1, 3") {
-		t.Fatalf("no feedback input for lines 1 and 3:\n%s", screen(m))
+	if !strings.Contains(screen(m), "feedback on svc, events 11111111, 33333333") {
+		t.Fatalf("no feedback input for the first and third events:\n%s", screen(m))
 	}
 	typeText(t, m, "wrong region")
 	send(t, m, "enter")
@@ -96,7 +105,7 @@ func TestMarkedLinesGetFeedbackSentToTheChosenSession(t *testing.T) {
 	}
 	send(t, m, "j", "enter")
 	sent := f.sent()
-	if len(sent) != 2 || !strings.Contains(sent[0], "Feedback on effort svc, lines 1, 3 of ~/efforts/") || !strings.Contains(sent[0], "wrong region") || !strings.Contains(sent[1], "Enter") {
+	if len(sent) != 2 || !strings.Contains(sent[0], "Feedback on effort svc, events 11111111, 33333333 of ~/efforts/") || !strings.Contains(sent[0], "wrong region") || !strings.Contains(sent[1], "Enter") {
 		t.Errorf("sent %v", sent)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -104,7 +113,7 @@ func TestMarkedLinesGetFeedbackSentToTheChosenSession(t *testing.T) {
 	}
 }
 
-func TestFeedbackWithNoMarkGoesOnTheLineUnderTheCursorToANewSession(t *testing.T) {
+func TestFeedbackWithNoMarkGoesOnTheEventUnderTheCursorToANewSession(t *testing.T) {
 	f := newFixture(t)
 	f.addEffort()
 	m := newRoot(t, f)
@@ -118,7 +127,7 @@ func TestFeedbackWithNoMarkGoesOnTheLineUnderTheCursorToANewSession(t *testing.T
 			created = c[len(c)-1]
 		}
 	}
-	if !strings.Contains(created, "Feedback on effort svc, line 2 of") {
+	if !strings.Contains(created, "Feedback on effort svc, event 22222222 of") {
 		t.Errorf("new session runs %q", created)
 	}
 }
@@ -171,21 +180,21 @@ func TestTheSessionsListShowsEachSessionsEffort(t *testing.T) {
 	}
 }
 
-func TestEExpandsTheLogLineUnderTheCursorAsYAMLAndHidesItAgain(t *testing.T) {
+func TestEExpandsTheEventUnderTheCursorAsYAMLAndHidesItAgain(t *testing.T) {
 	f := newFixture(t)
 	f.addEffort()
 	m := newRoot(t, f)
 	open(t, m, "efforts")
 	send(t, m, "tab", "j", "j", "e")
 	out := screen(m)
-	for _, want := range []string{"line: 3", "session_id: b2", "decision: red alert"} {
+	for _, want := range []string{"id: 33333333-", "session: sa-1", "decision: red alert"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the floating pane lacks %q:\n%s", want, out)
 		}
 	}
 	for _, other := range []string{"decision: one region", "decision: new repo"} {
 		if strings.Contains(out, other) {
-			t.Errorf("the floating pane shows another line, %q:\n%s", other, out)
+			t.Errorf("the floating pane shows another event, %q:\n%s", other, out)
 		}
 	}
 	if strings.Contains(m.View().Content, "\x1b[31malert") {
@@ -208,7 +217,7 @@ func TestEInTheListExpandsTheEffortUnderTheCursor(t *testing.T) {
 	open(t, m, "efforts")
 	send(t, m, "e")
 	out := screen(m)
-	for _, want := range []string{"name: svc", "file: 2026-", "entries: 3", "sessions: []"} {
+	for _, want := range []string{"name: svc", "file: 2026-", "events: 3", "sessions: []"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the floating pane lacks %q:\n%s", want, out)
 		}
@@ -228,8 +237,8 @@ func TestAnExpandedLineTallerThanTheScreenScrolls(t *testing.T) {
 	for i := range parts {
 		parts[i] = fmt.Sprintf("part %d", i+1)
 	}
-	entry := fmt.Sprintf(`{"ts":"2026-12-10T09:00:00Z","session":"main","session_id":"a1","phase":"code","decision":"split","evidence":%q,"result":"r"}`, strings.Join(parts, "\n"))
-	if err := os.WriteFile(e.Path, []byte(entry+"\n"), 0o644); err != nil {
+	entry := decided("11111111", "2026-12-10T09:00:00Z", "main", "split", strings.Join(parts, "\n"))
+	if err := os.WriteFile(e.Path, []byte(entry), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	m := newRoot(t, f)
@@ -268,5 +277,43 @@ func TestMovingToAnotherEffortClearsTheMarks(t *testing.T) {
 	send(t, m, "tab", "tab", "j")
 	if len(sec.marked) != 0 {
 		t.Errorf("marks survived the move: %v", sec.marked)
+	}
+}
+
+func TestGBAndNAnnotateTheEventUnderTheCursorAndCCommentsOnTheEffort(t *testing.T) {
+	f := newFixture(t)
+	f.addEffort()
+	f.prof.Efforts.User = "reuben"
+	m := newRoot(t, f)
+	open(t, m, "efforts")
+	send(t, m, "tab", "b")
+	if !strings.Contains(screen(m), "bad on svc, event 11111111") {
+		t.Fatalf("no annotation input:\n%s", screen(m))
+	}
+	send(t, m, "enter")
+	send(t, m, "j", "n", "enter")
+	send(t, m, "j", "g")
+	typeText(t, m, "right call")
+	send(t, m, "enter", "c")
+	typeText(t, m, "ship it")
+	send(t, m, "enter")
+	log, err := f.prof.Efforts.Read("svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if len(log.Events) != 6 || len(log.Bad) != 0 {
+		t.Fatalf("%d events and bad lines %v, want 6 and none", len(log.Events), log.Bad)
+	}
+	for _, e := range log.Events[3:] {
+		got = append(got, strings.Join(e.Cells(time.UTC)[2:7], "|"))
+	}
+	want := []string{
+		"reuben|annotated||bad|event 11111111",
+		"reuben|annotated||good: right call|event 33333333",
+		"reuben|commented||ship it|",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the log gained\n%s\nwant\n%s\n(a neutral annotation with no comment writes nothing)", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

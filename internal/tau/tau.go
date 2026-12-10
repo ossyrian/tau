@@ -38,6 +38,8 @@ type Options struct {
 	// Home is the user's home on the host; TauHome holds the default profile
 	// and profiles/.
 	Home, TauHome string
+	// User is the host user, who writes annotations and comments on efforts.
+	User string
 	// Repo is the tau checkout, with the Dockerfile and pi-config.
 	Repo string
 	// ContainerName and ImageTag name what tau runs and builds.
@@ -125,7 +127,7 @@ func (t *Tau) Profile(name string) (*Profile, error) {
 			Dir: p.Dir, Root: host, Home: t.Home, Mount: agentDir(dest),
 			Clone: workspace.CloneDir, Merge: workspace.MergeDir,
 		},
-		Efforts: &effort.Store{Dir: p.Efforts(), StateDir: p.EffortState(), Now: time.Now},
+		Efforts: &effort.Store{Dir: p.Efforts(), StateDir: p.EffortState(), Now: time.Now, User: t.User},
 	}
 	t.open[p.Name] = open
 	return open, nil

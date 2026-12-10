@@ -11,7 +11,8 @@ import (
 	"github.com/ossyrian/tau/internal/tui"
 )
 
-// newEffort makes the effort svc in the default profile, with two entries.
+// newEffort makes the effort svc in the default profile, with two decided
+// events, 11111111 and 22222222.
 func newEffort(t *testing.T, h *harness) string {
 	t.Helper()
 	if code := h.app.Run([]string{"efforts", "new", "svc"}); code != 0 {
@@ -19,8 +20,9 @@ func newEffort(t *testing.T, h *harness) string {
 	}
 	path := strings.TrimSpace(h.out.String())
 	h.out.Reset()
-	lines := `{"ts":"2026-12-10T09:00:00Z","session":"main","phase":"infra","decision":"one region \u001b[31mred\u001b[0m","evidence":"infra/main.tf:4","result":"applied"}` + "\n" +
-		`{"ts":"2026-12-10T09:30:00Z","session":"main","phase":"code","decision":"new repo","evidence":"github.com/o/svc","result":"open"}` + "\n"
+	agent := `"type":"decided","actor":{"kind":"agent","session":"main","session_id":"a1"},`
+	lines := `{"id":"11111111-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"2026-12-10T09:00:00Z",` + agent + `"phase":"infra","decision":"one region \u001b[31mred\u001b[0m","evidence":"svc:infra/main.tf:4","result":"applied"}` + "\n" +
+		`{"id":"22222222-0b4d-4c1a-9e2f-7a6b5c4d3e2f","ts":"2026-12-10T09:30:00Z",` + agent + `"phase":"code","decision":"new repo","evidence":"github.com/o/svc","result":"open"}` + "\n"
 	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +56,7 @@ func TestEffortsNewPrintsTheLogsPathAndListShowsIt(t *testing.T) {
 		t.Fatal(h.err)
 	}
 	out := h.out.String()
-	for _, want := range []string{"PROFILE", "NAME", "ENTRIES", "SESSIONS", "default", "svc", " 2 "} {
+	for _, want := range []string{"PROFILE", "NAME", "EVENTS", "SESSIONS", "default", "svc", " 2 "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("list lacks %q:\n%s", want, out)
 		}
@@ -72,7 +74,7 @@ func TestEffortsShowIsATableOfTheLogWithoutEscapeSequences(t *testing.T) {
 		t.Errorf("an agent's escape sequence reached the terminal: %q", out)
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[0], "#") || !strings.HasPrefix(lines[1], "1 ") || !strings.Contains(lines[2], "new repo") {
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "ID") || !strings.HasPrefix(lines[1], "11111111 ") || !strings.Contains(lines[2], "new repo") {
 		t.Errorf("show:\n%s", out)
 	}
 }
@@ -198,7 +200,7 @@ func TestEffortsFeedbackSendsTheNoteToTheSession(t *testing.T) {
 	h.docker.AddSession("pi", "main")
 	path := newEffort(t, h)
 	before, _ := os.ReadFile(path)
-	if code := h.app.Run([]string{"efforts", "feedback", "svc", "--lines", "1,2", "--to", "main", "use", "the", "template"}); code != 0 {
+	if code := h.app.Run([]string{"efforts", "feedback", "svc", "--events", "1111,22222222", "--to", "main", "use", "the", "template"}); code != 0 {
 		t.Fatal(h.err)
 	}
 	var sent string
@@ -207,10 +209,67 @@ func TestEffortsFeedbackSendsTheNoteToTheSession(t *testing.T) {
 			sent = strings.Join(c, " ")
 		}
 	}
-	if !strings.Contains(sent, "lines 1, 2 of ~/efforts/") || !strings.Contains(sent, ": use the template") {
+	if !strings.Contains(sent, "events 11111111, 22222222 of ~/efforts/") || !strings.Contains(sent, ": use the template") {
 		t.Errorf("sent %q", sent)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Error("feedback was written to the log")
+	}
+}
+
+func TestEffortsAnnotateAndCommentWriteToTheLog(t *testing.T) {
+	h := newHarness(t, "", "")
+	path := newEffort(t, h)
+	h.env["USER"] = "reuben"
+	runs := [][]string{
+		{"efforts", "annotate", "svc", "1111", "bad"},
+		{"efforts", "annotate", "svc", "2222", "neutral", "check", "phase", "6"},
+		{"efforts", "comment", "svc", "ship", "it"},
+	}
+	for _, args := range runs {
+		if code := h.app.Run(args); code != 0 {
+			t.Fatalf("%v: %s", args, h.err)
+		}
+	}
+	for _, bad := range [][]string{
+		{"efforts", "annotate", "svc", "1111", "meh"},
+		{"efforts", "annotate", "svc", "2222", "neutral"},
+		{"efforts", "annotate", "svc", "9999", "good"},
+	} {
+		if code := h.app.Run(bad); code == 0 {
+			t.Errorf("%v succeeded", bad)
+		}
+	}
+	data, _ := os.ReadFile(path)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("log:\n%s", data)
+	}
+	for i, want := range []string{
+		`"type":"annotated","actor":{"kind":"human","user":"reuben"},"event":"11111111-0b4d-4c1a-9e2f-7a6b5c4d3e2f","verdict":"bad","comment":""}`,
+		`"event":"22222222-0b4d-4c1a-9e2f-7a6b5c4d3e2f","verdict":null,"comment":"check phase 6"}`,
+		`"type":"commented","actor":{"kind":"human","user":"reuben"},"comment":"ship it"}`,
+	} {
+		if !strings.Contains(lines[2+i], want) {
+			t.Errorf("line %d is %s\nwant it to hold %s", 3+i, lines[2+i], want)
+		}
+	}
+}
+
+func TestEffortsMigrateTypesAnOldLog(t *testing.T) {
+	h := newHarness(t, "", "")
+	path := newEffort(t, h)
+	old := `{"ts":"2026-12-10T09:00:00Z","session":"main","session_id":"a1","phase":"infra","decision":"one region","evidence":"svc:main.tf:4","result":"applied"}` + "\n"
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.app.Run([]string{"efforts", "migrate", "svc"}); code != 0 {
+		t.Fatal(h.err)
+	}
+	if _, err := os.Stat(path + ".pre-migrate"); err != nil {
+		t.Errorf("no backup: %v", err)
+	}
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `"type":"decided"`) {
+		t.Errorf("log %s", data)
 	}
 }

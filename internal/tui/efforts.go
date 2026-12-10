@@ -24,10 +24,12 @@ import (
 type effortStep int
 
 const (
-	effortBrowse effortStep = iota
-	effortNaming            // typing a new effort's name
-	effortNote              // typing feedback on the marked lines
-	effortTarget            // choosing a session from a list
+	effortBrowse   effortStep = iota
+	effortNaming              // typing a new effort's name
+	effortNote                // typing feedback on the marked events
+	effortAnnotate            // typing the comment of an annotation
+	effortComment             // typing a comment on the effort
+	effortTarget              // choosing a session from a list
 )
 
 // targetPurpose is what the chosen session is for.
@@ -51,9 +53,10 @@ type effortsLoadedMsg struct {
 }
 
 // effortsSection is two panes: the profile's efforts, and the selected
-// effort's log as a table. In the log, the user marks the lines that concern
-// them and sends a session one-time feedback on them. The feedback steers the
-// agent; it is never written to the log.
+// effort's log as a table. In the log, the user annotates an event with a
+// verdict, comments on the effort, and marks the events that concern them to
+// send a session one-time feedback on them. Annotations and comments go into
+// the log; the feedback steers the agent and is never written to it.
 type effortsSection struct {
 	focus
 	prof *tau.Profile
@@ -67,14 +70,17 @@ type effortsSection struct {
 	err      error
 	loaded   bool
 
-	shown  string       // the effort the log pane shows
-	marked map[int]bool // marked line numbers of the shown log
+	shown  string          // the effort the log pane shows
+	marked map[string]bool // the ids of the marked events of the shown log
 
 	step    effortStep
 	input   textinput.Model
 	note    string
 	purpose targetPurpose
 	target  *picker
+	// annotating is the event and verdict of the annotation being typed.
+	annotating effort.Event
+	verdict    string
 
 	// expanded is the row shown in full, as YAML, in a pane that floats over
 	// the section; nil when the pane is closed.
@@ -82,7 +88,7 @@ type effortsSection struct {
 	yaml     *detail
 }
 
-// expansion is one row in full: an effort, or a line of its log.
+// expansion is one row in full: an effort, or an event of its log.
 type expansion struct {
 	title string
 	text  string // YAML
@@ -91,10 +97,10 @@ type expansion struct {
 func newEfforts(prof *tau.Profile) *effortsSection {
 	return &effortsSection{
 		prof:   prof,
-		list:   newPicker("PROFILE", "NAME", "CREATED", "ENTRIES", "LAST ENTRY", "SESSIONS"),
+		list:   newPicker("PROFILE", "NAME", "CREATED", "EVENTS", "LAST EVENT", "SESSIONS"),
 		log:    newPicker(append([]string{" "}, effort.Columns...)...),
 		target: newPicker("SESSION"),
-		marked: map[int]bool{},
+		marked: map[string]bool{},
 		yaml:   newDetail(),
 	}
 }
@@ -152,7 +158,7 @@ func (s *effortsSection) Keys() []bkey.Binding {
 		return []bkey.Binding{binding("e", "e/esc", "close"), binding("j", "j/k", "scroll"), binding("ctrl+d", "ctrl+d/u", "half page")}
 	}
 	switch s.step {
-	case effortNaming, effortNote:
+	case effortNaming, effortNote, effortAnnotate, effortComment:
 		return []bkey.Binding{binding("enter", "enter", "next"), binding("esc", "esc", "cancel")}
 	case effortTarget:
 		return []bkey.Binding{binding("enter", "enter", "choose"), binding("j", "j/k", "move"), binding("esc", "esc", "back")}
@@ -161,7 +167,10 @@ func (s *effortsSection) Keys() []bkey.Binding {
 		if s.log.Capturing() {
 			return s.log.Keys()
 		}
-		keys := []bkey.Binding{binding("x", "x/space", "mark"), binding("f", "f", "feedback"), binding("e", "e", "expand")}
+		keys := []bkey.Binding{
+			binding("g", "g/b/n", "good/bad/neutral"), binding("c", "c", "comment on the effort"),
+			binding("x", "x/space", "mark"), binding("f", "f", "feedback"), binding("e", "e", "expand"),
+		}
 		if len(s.marked) > 0 {
 			keys = append(keys, binding("esc", "esc", "clear marks"))
 		}
@@ -198,7 +207,7 @@ func (s *effortsSection) setData(m effortsLoadedMsg) {
 			last = short(time.Since(e.Last)) + " ago"
 		}
 		sessions := cmp.Or(strings.Join(e.Sessions, ", "), render.None)
-		rows[i] = pickerRow{Key: e.Name, Cells: []string{s.prof.Name, e.Name, e.Created, strconv.Itoa(e.Entries), last, sessions}, Search: e.Name}
+		rows[i] = pickerRow{Key: e.Name, Cells: []string{s.prof.Name, e.Name, e.Created, strconv.Itoa(e.Events), last, sessions}, Search: e.Name}
 	}
 	s.list.SetRows(rows)
 	s.syncLog()
@@ -209,45 +218,45 @@ func (s *effortsSection) setData(m effortsLoadedMsg) {
 func (s *effortsSection) syncLog() {
 	e, _ := s.selected()
 	if e.Name != s.shown {
-		s.shown, s.marked = e.Name, map[int]bool{}
+		s.shown, s.marked = e.Name, map[string]bool{}
 	}
 	s.fillLog()
 }
 
 func (s *effortsSection) fillLog() {
 	log := s.logs[s.shown]
-	rows := make([]pickerRow, 0, len(log.Entries)+len(log.Bad))
-	for _, e := range log.Entries {
+	rows := make([]pickerRow, 0, len(log.Events)+len(log.Bad))
+	for _, e := range log.Events {
 		mark := " "
-		if s.marked[e.Line] {
+		if s.marked[e.ID] {
 			mark = "●"
 		}
 		cells := e.Cells(time.Local)
-		rows = append(rows, pickerRow{Key: strconv.Itoa(e.Line), Cells: append([]string{mark}, cells...), Search: strings.Join(cells, " ")})
+		rows = append(rows, pickerRow{Key: e.ID, Cells: append([]string{mark}, cells...), Search: strings.Join(cells, " ")})
 	}
 	for _, n := range log.Bad {
-		rows = append(rows, pickerRow{Key: "bad" + strconv.Itoa(n), Cells: []string{"×", strconv.Itoa(n), "", "", "", "not an entry"}})
+		rows = append(rows, pickerRow{Key: badKey + strconv.Itoa(n), Cells: []string{"×", "line " + strconv.Itoa(n), "", "", "", "", "not an event"}})
 	}
 	s.log.SetRows(rows)
 }
 
-// markedLines are the marked lines in order, or the line under the cursor
-// when none is marked.
-func (s *effortsSection) markedLines() []int {
-	var out []int
-	for n, on := range s.marked {
-		if on {
-			out = append(out, n)
+// badKey starts the key of a row for a line that is not an event.
+const badKey = "bad:"
+
+// markedEvents are the ids of the marked events in the log's order, or the
+// event under the cursor when none is marked.
+func (s *effortsSection) markedEvents() []string {
+	var out []string
+	for _, e := range s.logs[s.shown].Events {
+		if s.marked[e.ID] {
+			out = append(out, e.ID)
 		}
 	}
 	if len(out) == 0 {
-		if r, ok := s.log.Selected(); ok {
-			if n, err := strconv.Atoi(r.Key); err == nil {
-				out = append(out, n)
-			}
+		if e, ok := s.eventUnderCursor(); ok {
+			out = append(out, e.ID)
 		}
 	}
-	slices.Sort(out)
 	return out
 }
 
@@ -313,7 +322,7 @@ func (s *effortsSection) key(msg tea.KeyPressMsg) tea.Cmd {
 		return s.yaml.Update(msg)
 	}
 	switch s.step {
-	case effortNaming, effortNote:
+	case effortNaming, effortNote, effortAnnotate, effortComment:
 		return s.typing(msg)
 	case effortTarget:
 		return s.choosing(msg)
@@ -364,52 +373,66 @@ func (s *effortsSection) logKey(msg tea.KeyPressMsg) tea.Cmd {
 	if s.log.Capturing() {
 		return s.log.Update(msg)
 	}
-	switch msg.String() {
+	switch k := msg.String(); k {
 	case "x", "space":
-		if r, ok := s.log.Selected(); ok {
-			if n, err := strconv.Atoi(r.Key); err == nil {
-				s.marked[n] = !s.marked[n]
-				s.fillLog()
-			}
+		if e, ok := s.eventUnderCursor(); ok {
+			s.marked[e.ID] = !s.marked[e.ID]
+			s.fillLog()
 		}
 		return nil
 	case "esc":
 		if len(s.marked) > 0 && s.log.Query() == "" {
-			s.marked = map[int]bool{}
+			s.marked = map[string]bool{}
 			s.fillLog()
 			return nil
 		}
 	case "f":
-		if len(s.markedLines()) == 0 {
+		if len(s.markedEvents()) == 0 {
 			return nil
 		}
 		s.step = effortNote
-		s.input = newInput("what the agent should know about these lines", 60)
+		s.input = newInput("what the agent should know about these events", 60)
+		return s.input.Focus()
+	case "g", "b", "n":
+		e, ok := s.eventUnderCursor()
+		if !ok {
+			return nil
+		}
+		s.step, s.annotating = effortAnnotate, e
+		s.verdict = map[string]string{"g": effort.Good, "b": effort.Bad, "n": effort.Neutral}[k]
+		placeholder := "comment (optional); enter writes the annotation"
+		if s.verdict == effort.Neutral {
+			placeholder = "comment: what about this event"
+		}
+		s.input = newInput(placeholder, 60)
+		return s.input.Focus()
+	case "c":
+		s.step = effortComment
+		s.input = newInput("comment on the effort as a whole", 60)
 		return s.input.Focus()
 	case "e":
-		if e, ok := s.entryUnderCursor(); ok {
+		if e, ok := s.eventUnderCursor(); ok {
 			text, err := e.YAML(time.Local)
-			s.expand(fmt.Sprintf("%s, line %d", s.logs[s.shown].File, e.Line), text, err)
+			s.expand(fmt.Sprintf("%s, event %s", s.logs[s.shown].File, effort.Short(e.ID)), text, err)
 		}
 		return nil
 	}
 	return s.log.Update(msg)
 }
 
-// entryUnderCursor is the log entry the cursor is on. A line that is not an
-// entry has none.
-func (s *effortsSection) entryUnderCursor() (effort.Entry, bool) {
+// eventUnderCursor is the event the cursor is on. A line that is not an
+// event has none.
+func (s *effortsSection) eventUnderCursor() (effort.Event, bool) {
 	r, ok := s.log.Selected()
 	if !ok {
-		return effort.Entry{}, false
+		return effort.Event{}, false
 	}
-	n, err := strconv.Atoi(r.Key)
-	entries := s.logs[s.shown].Entries
-	i := slices.IndexFunc(entries, func(e effort.Entry) bool { return e.Line == n })
-	if err != nil || i < 0 {
-		return effort.Entry{}, false
+	events := s.logs[s.shown].Events
+	i := slices.IndexFunc(events, func(e effort.Event) bool { return e.ID == r.Key })
+	if i < 0 {
+		return effort.Event{}, false
 	}
-	return entries[i], true
+	return events[i], true
 }
 
 // expand opens the floating pane on one row's YAML.
@@ -449,7 +472,7 @@ func hang(line string, w int) []string {
 }
 
 // float draws the expanded row over screen, the section's w×h cells, in a
-// box as tall as the entry needs and the section allows.
+// box as tall as the row needs and the section allows.
 func (s *effortsSection) float(screen string, w, h int) string {
 	bw := max(w-4, 20)
 	pw := bw - 2
@@ -494,16 +517,29 @@ func (s *effortsSection) typing(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter":
 		text := strings.TrimSpace(s.input.Value())
 		s.input.Blur()
+		step := s.step
+		s.step = effortBrowse
+		store, shown := s.prof.Efforts, s.shown
+		if step == effortAnnotate && (text != "" || s.verdict != effort.Neutral) {
+			target, verdict := s.annotating, s.verdict
+			return run("annotating", func() (string, error) {
+				_, err := store.Annotate(shown, target.ID, verdict, text)
+				return effort.VerdictText(verdict) + " on event " + effort.Short(target.ID), err
+			})
+		}
 		if text == "" {
-			s.step = effortBrowse
 			return nil
 		}
-		if s.step == effortNote {
+		switch step {
+		case effortNote:
 			s.note = text
 			return s.choose(forFeedback, s.sessions, true)
+		case effortComment:
+			return run("commenting", func() (string, error) {
+				e, err := store.Comment(shown, text)
+				return "commented on " + shown + " as event " + effort.Short(e.ID), err
+			})
 		}
-		s.step = effortBrowse
-		store := s.prof.Efforts
 		return run("starting "+text, func() (string, error) {
 			e, err := store.New(text)
 			return "started the effort " + e.Name, err
@@ -546,14 +582,14 @@ func (s *effortsSection) act(e effort.Effort, session string) tea.Cmd {
 			return session + " works on no effort", err
 		})
 	}
-	lines, note, to := s.markedLines(), s.note, session
+	ids, note, to := s.markedEvents(), s.note, session
 	if to == newSessionKey {
 		to = ""
 	}
-	s.marked = map[int]bool{}
+	s.marked = map[string]bool{}
 	s.fillLog()
 	return run("sending feedback", func() (string, error) {
-		got, err := prof.SendFeedback(e.Name, lines, note, to)
+		got, err := prof.SendFeedback(e.Name, ids, note, to)
 		if to == "" {
 			return "started " + got + " with the feedback", err
 		}
@@ -567,11 +603,7 @@ func (s *effortsSection) View(w, h int) string {
 	if msg := stateMessage(s.err, s.loaded); msg != "" {
 		return messagePane("efforts", w, h, s.on(0), msg)
 	}
-	if s.step == effortNaming || s.step == effortNote {
-		title := "new effort"
-		if s.step == effortNote {
-			title = fmt.Sprintf("feedback on %s, %s", s.shown, linesText(s.markedLines()))
-		}
+	if title, ok := s.inputTitle(); ok {
 		return column(pane(title, w, 3, true, s.input.View()), s.body(w, h-3))
 	}
 	if s.expanded != nil {
@@ -580,15 +612,30 @@ func (s *effortsSection) View(w, h int) string {
 	return s.body(w, h)
 }
 
-func linesText(lines []int) string {
-	nums := make([]string, len(lines))
-	for i, n := range lines {
-		nums[i] = strconv.Itoa(n)
+// inputTitle is the title of the text input while one is open.
+func (s *effortsSection) inputTitle() (string, bool) {
+	switch s.step {
+	case effortNaming:
+		return "new effort", true
+	case effortNote:
+		return fmt.Sprintf("feedback on %s, %s", s.shown, eventsText(s.markedEvents())), true
+	case effortAnnotate:
+		return fmt.Sprintf("%s on %s, event %s", effort.VerdictText(s.verdict), s.shown, effort.Short(s.annotating.ID)), true
+	case effortComment:
+		return "comment on " + s.shown, true
 	}
-	if len(lines) == 1 {
-		return "line " + nums[0]
+	return "", false
+}
+
+func eventsText(ids []string) string {
+	short := make([]string, len(ids))
+	for i, id := range ids {
+		short[i] = effort.Short(id)
 	}
-	return "lines " + strings.Join(nums, ", ")
+	if len(ids) == 1 {
+		return "event " + short[0]
+	}
+	return "events " + strings.Join(short, ", ")
 }
 
 func (s *effortsSection) body(w, h int) string {
@@ -607,7 +654,7 @@ func (s *effortsSection) body(w, h int) string {
 		return column(upper, pane(title, w, bottom, true, s.target.View()))
 	}
 	s.log.SetSize(bw, bh)
-	info := strconv.Itoa(len(s.logs[s.shown].Entries))
+	info := strconv.Itoa(len(s.logs[s.shown].Events))
 	if n := len(s.marked); n > 0 {
 		info = fmt.Sprintf("%d marked", n)
 	}

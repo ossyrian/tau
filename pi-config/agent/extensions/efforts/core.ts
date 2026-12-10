@@ -1,6 +1,6 @@
 /**
- * The rules of effort logs, as code. An effort's log is one JSON object per
- * line in ~/efforts/<date>-<name>.jsonl. The user assigns a session to an
+ * The rules of effort logs, as code. An effort's log is one event per line
+ * in ~/efforts/<date>-<name>.jsonl; TAXONOMY says what an event holds. The user assigns a session to an
  * effort with tau or /effort, which write {"log", "created"} to
  * ~/.effort/<session>. created is when tmux made the session:
  * tmux keeps it through a rename and gives a new session of the same name a
@@ -16,6 +16,7 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -23,7 +24,24 @@ export const LOG_FILE = /^\d{4}-\d{2}-\d{2}-([a-z0-9]+(?:-[a-z0-9]+)*)\.jsonl$/;
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const PHASE = /^[a-z][a-z0-9-]{0,23}$/;
 const LIMITS = { decision: 160, evidence: 200, result: 80 } as const;
-export const START_PHASE = "start";
+
+/**
+ * What an effort log's events hold. Every event has the envelope's fields,
+ * its actor has the fields of its kind, and it has every field of its type:
+ * none is optional. Agents write decided events through effort_log; tau
+ * writes the human ones. internal/effort reads and writes the same fields,
+ * and its tests check them against this.
+ */
+export const TAXONOMY = {
+	envelope: ["id", "ts", "type", "actor"],
+	actors: { agent: ["kind", "session", "session_id"], human: ["kind", "user"] },
+	events: {
+		decided: { actor: "agent", fields: ["phase", "decision", "evidence", "result"] },
+		annotated: { actor: "human", fields: ["event", "verdict", "comment"] },
+		commented: { actor: "human", fields: ["comment"] },
+	},
+	verdicts: ["good", "bad", null],
+} as const;
 
 export const effortsDir = (home: string) => path.join(home, "efforts");
 export const stateDir = (home: string) => path.join(home, ".effort");
@@ -145,7 +163,6 @@ export function checkEntry(entry: EntryInput): string | undefined {
 		if (/[\r\n\t]/.test(value)) return `${field} must be one line.`;
 		if (!value.trim()) return `${field} is empty.`;
 	}
-	if (entry.phase === START_PHASE) return "The start phase is reserved. effort_log writes start lines itself.";
 	if (!PHASE.test(entry.phase)) return "phase must be one lowercase word or hyphenated words, up to 24 characters, such as infra or api-design.";
 	for (const [field, max] of Object.entries(LIMITS)) {
 		const value = entry[field as keyof typeof LIMITS];
@@ -157,12 +174,13 @@ export function checkEntry(entry: EntryInput): string | undefined {
 }
 
 export const QUALIFIED =
-	"Evidence must resolve for a session that is not this one, in any repo. Qualify each artifact: a commit as repo@sha, a PR as owner/repo#N, a file as repo:path:line, a run or anything else as its URL, a line of this log as line N.";
+	"Evidence must resolve for a session that is not this one, in any repo. Qualify each artifact: a commit as repo@sha, a PR as owner/repo#N, a file as repo:path:line, a run or anything else as its URL, an event of this log as event ID.";
 
 /** Refuses an artifact that only resolves inside this session. */
 function checkEvidence(evidence: string): string | undefined {
-	for (const token of evidence.split(/[\s,;()]+/)) {
-		if (token === "" || token.includes("://")) continue;
+	const tokens = evidence.split(/[\s,;()]+/);
+	for (const [i, token] of tokens.entries()) {
+		if (token === "" || token.includes("://") || tokens[i - 1] === "event") continue;
 		if (/^[0-9a-f]{7,40}$/i.test(token) && /\d/.test(token)) {
 			return `${token} is a commit with no repo; write it as repo@sha. ${QUALIFIED}`;
 		}
@@ -179,47 +197,24 @@ function checkEvidence(evidence: string): string | undefined {
 	return undefined;
 }
 
-type Row = { ts: string; session: string; session_id: string; phase: string; decision: string; evidence: string; result: string };
+export type Author = { session: string; sessionId: string };
 
-function parseRows(log: string): Row[] {
-	const rows: Row[] = [];
-	for (const line of log.split("\n")) {
-		if (!line.trim()) continue;
-		try {
-			rows.push(JSON.parse(line) as Row);
-		} catch {
-			// a line that is not an entry is shown as such by tau; it holds no session
-		}
-	}
-	return rows;
+/** The decided event for entry, as one line of JSON, its fields in TAXONOMY's order. */
+export function decidedEvent(entry: EntryInput, author: Author, now: Date, id: string = randomUUID()): string {
+	return JSON.stringify({
+		id,
+		ts: now.toISOString(),
+		type: "decided",
+		actor: { kind: "agent", session: author.session, session_id: author.sessionId },
+		phase: entry.phase,
+		decision: entry.decision,
+		evidence: entry.evidence,
+		result: entry.result,
+	});
 }
 
-/**
- * The lines to append for entry. When the log's last rows were written by
- * another run, a start row comes first: it names this run and the times of
- * the rows it did not write. A run is a Pi session id; a tmux session name
- * can be used again.
- */
-export function rowsFor(log: string, entry: EntryInput, run: { session: string; sessionId: string; now: Date }): string[] {
-	const rows = parseRows(log);
-	const row = (e: EntryInput): Row => ({ ts: run.now.toISOString(), session: run.session, session_id: run.sessionId, ...e });
-	let firstOthers = rows.length;
-	while (firstOthers > 0 && rows[firstOthers - 1].session_id !== run.sessionId) firstOthers--;
-	const out: Row[] = [];
-	if (firstOthers < rows.length) {
-		const others = rows.slice(firstOthers);
-		out.push(
-			row({
-				phase: START_PHASE,
-				decision: "picked up the log",
-				evidence: `session ${run.session} (${run.sessionId})`,
-				result: `rows ${others[0].ts} to ${others[others.length - 1].ts} by other sessions`,
-			}),
-		);
-	}
-	out.push(row(entry));
-	return out.map((r) => JSON.stringify(r));
-}
+/** How tau and the reader name an event: the first 8 characters of its id. */
+export const shortId = (id: string) => id.slice(0, 8);
 
 const APPEND_ONLY = "Effort logs are append-only and written only through effort_log, which stamps the time and session.";
 

@@ -1,7 +1,8 @@
 // Package effort keeps the logs of efforts. An effort is a concerted push to
-// do one thing, across sessions and repos. Its log, one JSON object per line
-// in <date>-<name>.jsonl, is the single source of truth for it: agents append
-// the decisions they make, and nothing edits a line once it is written.
+// do one thing, across sessions and repos. Its log, one event per line in
+// <date>-<name>.jsonl, is the single source of truth for it: agents append
+// the decisions they make, the user appends annotations and comments, and
+// nothing edits an event once it is written.
 //
 // The user, and only the user, chooses which session works on which effort:
 // tau, or /effort in Pi, writes one file per session to a state directory.
@@ -43,6 +44,8 @@ type Store struct {
 	// read-only.
 	StateDir string
 	Now      func() time.Time
+	// User is the host user, the actor of the events the user writes.
+	User string
 }
 
 // Effort is one log in the store.
@@ -51,38 +54,39 @@ type Effort struct {
 	Created string // the date in the file name, YYYY-MM-DD
 	File    string // the log's file name
 	Path    string
-	Entries int
-	Last    time.Time // the time of the last entry; zero when there is none
+	Events  int
+	Last    time.Time // the time of the last event; zero when there is none
 	// Sessions are the sessions working on the effort, in order.
 	Sessions []string
 }
 
-// Entry is one line of a log. It records a decision and the artifact that
-// shows it, never the reasoning: a reason that matters belongs in code, a
-// test or a commit, which the evidence points to.
-type Entry struct {
-	TS time.Time `json:"ts"`
-	// Session is the tmux session that wrote the entry, the name the user
-	// gives tau to reach it. SessionID is the Pi session's id: a session name
-	// can be used again, an id cannot, so together they say which agent run
-	// made each decision.
-	Session   string `json:"session"`
-	SessionID string `json:"session_id"`
-	Phase     string `json:"phase"`
-	Decision  string `json:"decision"`
-	Evidence  string `json:"evidence"`
-	Result    string `json:"result"`
-	// Line is the entry's line number in the log, from 1. The log only grows,
-	// so a line number names an entry for good.
-	Line int `json:"-"`
-}
-
-// Log is an effort with its entries. Bad lists the line numbers, from 1, of
-// the lines that are not entries.
+// Log is an effort with its events. Bad lists the line numbers, from 1, of
+// the lines that are not events.
 type Log struct {
 	Effort
-	Entries []Entry
-	Bad     []int
+	Events []Event
+	Bad    []int
+}
+
+// Find returns the event that ref names: its id, or a prefix of at least
+// MinRef characters that only its id starts with.
+func (l Log) Find(ref string) (Event, error) {
+	if len(ref) < MinRef {
+		return Event{}, fmt.Errorf("event %q: give at least %d characters of its id", ref, MinRef)
+	}
+	var found []Event
+	for _, e := range l.Events {
+		if strings.HasPrefix(e.ID, ref) {
+			found = append(found, e)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return Event{}, fmt.Errorf("no event %s in %s", ref, l.File)
+	case 1:
+		return found[0], nil
+	}
+	return Event{}, fmt.Errorf("%s names %d events of %s; give more of the id", ref, len(found), l.File)
 }
 
 // parseFile reads a log's file name: "2026-12-10-new-service.jsonl".
@@ -122,9 +126,9 @@ func (s *Store) List() ([]Effort, error) {
 		if err != nil {
 			return nil, err
 		}
-		e.Entries = len(log.Entries)
-		if len(log.Entries) > 0 {
-			e.Last = log.Entries[len(log.Entries)-1].TS
+		e.Events = len(log.Events)
+		if len(log.Events) > 0 {
+			e.Last = log.Events[len(log.Events)-1].TS
 		}
 		out = append(out, e)
 	}
@@ -426,50 +430,14 @@ func read(e Effort) (Log, error) {
 		if len(line) == 0 {
 			continue
 		}
-		entry := Entry{Line: n}
-		if err := json.Unmarshal(line, &entry); err != nil {
+		var event Event
+		if err := json.Unmarshal(line, &event); err != nil {
 			log.Bad = append(log.Bad, n)
 			continue
 		}
-		log.Entries = append(log.Entries, entry)
+		log.Events = append(log.Events, event)
 	}
 	return log, sc.Err()
-}
-
-// Columns are the titles of Cells, in order.
-var Columns = []string{"#", "TIME", "SESSION", "PHASE", "DECISION", "EVIDENCE", "RESULT"}
-
-// Cells are an entry's columns as text that is safe to draw in a terminal: an
-// agent wrote it, so escape sequences, control characters and line breaks are
-// removed. The time is in loc.
-func (e Entry) Cells(loc *time.Location) []string {
-	return []string{
-		strconv.Itoa(e.Line), e.TS.In(loc).Format("01-02 15:04"), clean(e.Session),
-		clean(e.Phase), clean(e.Decision), clean(e.Evidence), clean(e.Result),
-	}
-}
-
-// yamlEntry is an entry as YAML shows it: the JSON fields in their order,
-// after the line number that names it.
-type yamlEntry struct {
-	Line      int       `yaml:"line"`
-	TS        time.Time `yaml:"ts"`
-	Session   string    `yaml:"session"`
-	SessionID string    `yaml:"session_id"`
-	Phase     string    `yaml:"phase"`
-	Decision  string    `yaml:"decision"`
-	Evidence  string    `yaml:"evidence"`
-	Result    string    `yaml:"result"`
-}
-
-// YAML is the entry in full as YAML. An agent wrote the text, so escape
-// sequences and control characters are removed; line breaks stay. The time
-// is in loc.
-func (e Entry) YAML(loc *time.Location) (string, error) {
-	return encodeYAML(yamlEntry{
-		Line: e.Line, TS: e.TS.In(loc), Session: cleanText(e.Session), SessionID: cleanText(e.SessionID),
-		Phase: cleanText(e.Phase), Decision: cleanText(e.Decision), Evidence: cleanText(e.Evidence), Result: cleanText(e.Result),
-	})
 }
 
 // YAML is the effort as the list shows it, in full, as YAML.
@@ -486,10 +454,10 @@ func (e Effort) YAML(loc *time.Location) (string, error) {
 		Name     string    `yaml:"name"`
 		File     string    `yaml:"file"`
 		Created  string    `yaml:"created"`
-		Entries  int       `yaml:"entries"`
-		Last     time.Time `yaml:"last_entry,omitempty"`
+		Events   int       `yaml:"events"`
+		Last     time.Time `yaml:"last_event,omitempty"`
 		Sessions []string  `yaml:"sessions"`
-	}{e.Name, e.File, e.Created, e.Entries, last, sessions})
+	}{e.Name, e.File, e.Created, e.Events, last, sessions})
 }
 
 func encodeYAML(v any) (string, error) {
@@ -514,19 +482,19 @@ func cleanText(s string) string {
 const ContainerDir = "~/efforts"
 
 // Feedback is the message that gives an agent the user's one-time note on
-// some lines of a log. It names the lines and the log rather than copying
+// some events of a log. It names the events and the log rather than copying
 // them: the log is the source of truth, and the agent reads it there.
-func Feedback(e Effort, lines []int, note string) string {
-	nums := make([]string, len(lines))
-	for i, n := range lines {
-		nums[i] = strconv.Itoa(n)
+func Feedback(e Effort, ids []string, note string) string {
+	short := make([]string, len(ids))
+	for i, id := range ids {
+		short[i] = Short(id)
 	}
-	noun := "line"
-	if len(lines) > 1 {
-		noun = "lines"
+	noun := "event"
+	if len(ids) > 1 {
+		noun = "events"
 	}
 	return fmt.Sprintf("Feedback on effort %s, %s %s of %s/%s: %s",
-		e.Name, noun, strings.Join(nums, ", "), ContainerDir, e.File, clean(note))
+		e.Name, noun, strings.Join(short, ", "), ContainerDir, e.File, clean(note))
 }
 
 // clean keeps a cell to one line of printable text.

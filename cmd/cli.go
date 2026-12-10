@@ -61,6 +61,7 @@ func (a *App) open(flag string) error {
 	home := a.env("HOME")
 	a.tau = tau.Open(tau.Options{
 		Home:          home,
+		User:          cmp.Or(a.env("USER"), filepath.Base(home)),
 		TauHome:       cmp.Or(a.env("TAU_HOME"), filepath.Join(home, ".tau")),
 		Repo:          tau.RepoDir(a.env("TAU_REPO")),
 		ContainerName: cmp.Or(a.env("TAU_CONTAINER"), "tau"),
