@@ -9,11 +9,11 @@ package profile
 import (
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"os"
 	"path/filepath"
-	"regexp"
-	"sort"
+	"slices"
+
+	"github.com/ossyrian/tau/internal/name"
 )
 
 // Default is the profile that uses the tau home directly.
@@ -26,9 +26,6 @@ const (
 	uidBase  = 2000  // first uid a named profile can get
 	uidRange = 20000 // named profiles get uids in [uidBase, uidBase+uidRange)
 )
-
-// A name becomes a directory and, with a prefix, a Linux user name (32 chars).
-var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
 
 // reserved names would collide with users that exist in the image.
 var reserved = map[string]bool{"root": true, "pi": true}
@@ -68,25 +65,17 @@ func (s Set) SecretsDir() string { return filepath.Join(s.Root, "secrets") }
 
 // Get returns the named profile without checking that it exists. An empty
 // name means the default profile.
-func (s Set) Get(name string) (Profile, error) {
-	if name == "" || name == Default {
+func (s Set) Get(n string) (Profile, error) {
+	if n == "" || n == Default {
 		return Profile{Name: Default, Dir: s.Root, User: DefaultUser, UID: 1000}, nil
 	}
-	if !namePattern.MatchString(name) {
-		return Profile{}, fmt.Errorf("profile name must be lowercase letters, digits and - (starting with a letter, at most 24): %q", name)
+	if !name.User.MatchString(n) {
+		return Profile{}, fmt.Errorf("profile name must be lowercase letters, digits and - (starting with a letter, at most 24): %q", n)
 	}
-	if reserved[name] {
-		return Profile{}, fmt.Errorf("profile name %q is reserved", name)
+	if reserved[n] {
+		return Profile{}, fmt.Errorf("profile name %q is reserved", n)
 	}
-	return Profile{Name: name, Dir: filepath.Join(s.profilesDir(), name), User: "p-" + name, UID: uidFor(name)}, nil
-}
-
-// uidFor maps a name to a stable uid, so a profile keeps its files' owner
-// across rebuilds and hosts.
-func uidFor(name string) int {
-	h := fnv.New32a()
-	h.Write([]byte(name))
-	return uidBase + int(h.Sum32()%uidRange)
+	return Profile{Name: n, Dir: filepath.Join(s.profilesDir(), n), User: "p-" + n, UID: name.UID(n, uidBase, uidRange)}, nil
 }
 
 // Select returns the named profile and requires it to exist.
@@ -123,7 +112,7 @@ func (s Set) List() ([]Profile, error) {
 			names = append(names, e.Name())
 		}
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	byUID := map[int]string{}
 	for _, n := range names {
 		p, err := s.Get(n)

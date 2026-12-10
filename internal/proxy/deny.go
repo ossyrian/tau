@@ -5,6 +5,7 @@ package proxy
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -24,14 +25,7 @@ func Check(rules, args []string) error {
 
 func contains(args, words []string) bool {
 	for i := 0; i+len(words) <= len(args); i++ {
-		ok := true
-		for j, w := range words {
-			if !same(args[i+j], w) {
-				ok = false
-				break
-			}
-		}
-		if ok {
+		if slices.EqualFunc(args[i:i+len(words)], words, same) {
 			return true
 		}
 	}

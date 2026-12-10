@@ -39,7 +39,7 @@ func TestWorkspacesRejectUnknownKeys(t *testing.T) {
 
 func TestSaveWorkspacesKeepsTheRestOfTheFile(t *testing.T) {
 	dir := writeBase(t, "# my config\npackages:\n  a: {script: echo a}  # keep\n")
-	if err := SaveWorkspaces(dir, Workspaces{Mode: WorkspaceShared}); err != nil {
+	if err := SaveWorkspaceMode(dir, WorkspaceShared); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(filepath.Join(dir, "config.yaml"))
@@ -53,7 +53,7 @@ func TestSaveWorkspacesKeepsTheRestOfTheFile(t *testing.T) {
 	if err != nil || w.Mode != WorkspaceShared {
 		t.Errorf("round trip: %+v %v", w, err)
 	}
-	if err := SaveWorkspaces(dir, Workspaces{Mode: WorkspaceIsolated}); err != nil {
+	if err := SaveWorkspaceMode(dir, WorkspaceIsolated); err != nil {
 		t.Fatal(err)
 	}
 	if w, _ := LoadWorkspaces(dir); w.Mode != WorkspaceIsolated {
@@ -63,7 +63,7 @@ func TestSaveWorkspacesKeepsTheRestOfTheFile(t *testing.T) {
 
 func TestSaveWorkspacesRefusesABadMode(t *testing.T) {
 	dir := writeBase(t, "")
-	if err := SaveWorkspaces(dir, Workspaces{Mode: "x"}); err == nil {
+	if err := SaveWorkspaceMode(dir, "x"); err == nil {
 		t.Error("bad mode written")
 	}
 }
@@ -148,7 +148,7 @@ func TestAddLiveCreatesTheSectionAndRefusesABadEntry(t *testing.T) {
 
 func TestSaveWorkspacesModeKeepsTheLiveEntries(t *testing.T) {
 	dir := writeBase(t, "workspaces:\n  live:\n    proj: /src/proj\n")
-	if err := SaveWorkspaces(dir, Workspaces{Mode: WorkspaceShared}); err != nil {
+	if err := SaveWorkspaceMode(dir, WorkspaceShared); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := LoadWorkspaces(dir)

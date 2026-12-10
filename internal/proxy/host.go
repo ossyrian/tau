@@ -3,7 +3,6 @@ package proxy
 import (
 	"fmt"
 	"path"
-	"strconv"
 
 	"maps"
 	"slices"
@@ -42,23 +41,10 @@ func (h Host) Used() []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// Check makes sure every defined proxy can have a server: a name that works as
-// a user name, a package that exists, and a uid of its own.
-func (h Host) Check() error {
-	names := h.Proxies.Names()
-	for _, n := range names {
-		if !ValidName(n) {
-			return fmt.Errorf("proxy %q cannot have a server: the name must start with a letter, then lowercase letters, digits or -", n)
-		}
-		def := h.Proxies.Defs[n]
-		if def.Package != "" {
-			if _, ok := h.Proxies.Packages[def.Package]; !ok {
-				return fmt.Errorf("proxy %q: package %q is not declared", n, def.Package)
-			}
-		}
-	}
-	return CheckUIDs(names)
-}
+// Check makes sure every defined proxy has a uid of its own. The config
+// already checked that each name works as a user name and that each package
+// is declared.
+func (h Host) Check() error { return CheckUIDs(h.Proxies.Names()) }
 
 // NeedsSharedGroup is true when the proxy's user must reach the shared workspace.
 func (h Host) NeedsSharedGroup(name string) bool {
@@ -69,27 +55,26 @@ func (h Host) NeedsSharedGroup(name string) bool {
 // secrets, and which uid may call it. With mint, the proxy's env_from runs and
 // its result is sent as the minted credentials. Without it Minted stays nil,
 // which tells a running server to keep the credentials it holds.
-func (h Host) Bootstrap(name string, mint bool) (Bootstrap, error) {
+func (h Host) Bootstrap(name string, mint bool) (Config, error) {
 	def, ok := h.Proxies.Defs[name]
 	if !ok {
-		return Bootstrap{}, fmt.Errorf("no proxy %q", name)
+		return Config{}, fmt.Errorf("no proxy %q", name)
 	}
 	spec, err := h.spec(name, def, mint)
 	if err != nil {
-		return Bootstrap{}, err
+		return Config{}, err
 	}
-	b := Bootstrap{Proxies: map[string]Spec{name: spec}, Users: map[string][]string{}, Roots: map[string][]string{}}
+	b := Config{Proxies: map[string]Spec{name: spec}, Users: map[int][]string{}, Roots: map[int][]string{}}
 	for _, m := range h.Members {
-		if !hasName(m.Active, name) {
+		if !slices.Contains(m.Active, name) {
 			continue
 		}
 		if def.InAgentDirectory() && !m.SharedWorkspace {
 			continue // its workspace is private to it, so the proxy cannot reach it
 		}
-		uid := strconv.Itoa(m.Profile.UID)
-		b.Users[uid] = []string{name}
+		b.Users[m.Profile.UID] = []string{name}
 		if def.InAgentDirectory() {
-			b.Roots[uid] = []string{SharedWorkspacePath}
+			b.Roots[m.Profile.UID] = []string{SharedWorkspacePath}
 		}
 	}
 	return b, nil
@@ -102,7 +87,7 @@ func (h Host) spec(name string, def config.Proxy, mint bool) (Spec, error) {
 	}
 	s := Spec{
 		AgentCommand: def.AgentCommand, Description: def.Description, Deny: def.Deny,
-		InWorkspace: def.InAgentDirectory(), Env: MergeEnv(stored, nil),
+		InWorkspace: def.InAgentDirectory(), Env: envMap(stored),
 	}
 	if def.Package != "" {
 		prefix := PackagePrefix(def.Package)
@@ -116,7 +101,7 @@ func (h Host) spec(name string, def config.Proxy, mint bool) (Spec, error) {
 		if err != nil {
 			return Spec{}, fmt.Errorf("proxy %q: %w", name, err)
 		}
-		s.Minted = MergeEnv(minted, nil)
+		s.Minted = envMap(minted)
 	}
 	return s, nil
 }

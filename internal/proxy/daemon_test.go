@@ -8,8 +8,7 @@ import (
 )
 
 func TestBootstrapRejectsAUserThatIsNotANumber(t *testing.T) {
-	b := Bootstrap{Users: map[string][]string{"pi": {"aws"}}}
-	if _, err := b.Config(); err == nil {
+	if _, err := ReadBootstrap(strings.NewReader(`{"users":{"pi":["aws"]}}`)); err == nil {
 		t.Error("accepted a user name where a uid is needed")
 	}
 }

@@ -5,19 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/ossyrian/tau/internal/envfile"
+	"github.com/ossyrian/tau/internal/name"
 )
 
 // Var is one secret or setting of a proxy.
 type Var = envfile.Var
-
-var (
-	proxyName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
-	keyName   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-)
 
 // Secrets keeps each proxy's variables in <Dir>/<proxy>.env on the host. The
 // files are mode 0600 and never leave the host except over the server's stdin.
@@ -29,7 +24,7 @@ type Secrets struct {
 }
 
 func (s *Secrets) path(proxy string) (string, error) {
-	if !proxyName.MatchString(proxy) {
+	if !name.Package.MatchString(proxy) {
 		return "", fmt.Errorf("proxy name %q must be lowercase letters, digits, . _ -", proxy)
 	}
 	return filepath.Join(s.Dir, proxy+".env"), nil
@@ -68,14 +63,11 @@ func (s *Secrets) Unset(proxy, key string) (bool, error) {
 // Mask hides all of a value but its last four characters.
 var Mask = envfile.Mask
 
-// MergeEnv combines stored variables with minted ones. Minted values win, so
-// a fresh credential replaces a stale stored one.
-func MergeEnv(stored, minted []Var) map[string]string {
+// envMap turns variables into a map. A later variable wins over an earlier
+// one with the same key.
+func envMap(vars []Var) map[string]string {
 	out := map[string]string{}
-	for _, v := range stored {
-		out[v.Key] = v.Value
-	}
-	for _, v := range minted {
+	for _, v := range vars {
 		out[v.Key] = v.Value
 	}
 	return out
@@ -88,7 +80,7 @@ func ParseMinted(out string) []Var {
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "export "))
 		k, v, ok := strings.Cut(line, "=")
-		if !ok || !keyName.MatchString(k) {
+		if !ok || !name.Var.MatchString(k) {
 			continue
 		}
 		vars = append(vars, Var{Key: k, Value: v})

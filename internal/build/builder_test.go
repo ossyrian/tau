@@ -38,7 +38,7 @@ func cfgWith(t *testing.T, yaml string) *config.Config {
 	t.Helper()
 	home := t.TempDir()
 	os.WriteFile(filepath.Join(home, "config.yaml"), []byte(yaml), 0o644)
-	c, err := config.Load(home, nil)
+	c, err := config.Load(home)
 	if err != nil {
 		t.Fatal(err)
 	}

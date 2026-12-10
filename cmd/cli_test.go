@@ -105,7 +105,7 @@ func TestBuildRunsDockerWithTheAssembledDockerfile(t *testing.T) {
 func TestBuildLabelMatchesConfigHashOfThePlan(t *testing.T) {
 	h := newHarness(t, goodBase, "")
 	h.app.Run([]string{"build"})
-	c, _ := config.Load(h.home, nil)
+	c, _ := config.Load(h.home)
 	entries, _ := c.Resolve()
 	if want := build.LabelConfigHash + "=" + build.ConfigHash(entries); !strings.Contains(strings.Join(h.docker[0], " "), want) {
 		t.Errorf("label not from the resolved plan: %v", h.docker[0])
@@ -374,7 +374,7 @@ func TestBuildUsesWhatIsOnDiskAfterResolve(t *testing.T) {
 	// plan from a fresh read, not from the Config it passed to the screen.
 	h := newHarness(t, "packages:\n  a: {script: sa}\n", "packages:\n  a: {script: sa}\n  r: {script: sr}\n")
 	h.app.Resolve = func(c *config.Config) error {
-		other, err := config.Load(h.home, nil)
+		other, err := config.Load(h.home)
 		if err != nil {
 			return err
 		}

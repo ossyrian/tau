@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ossyrian/tau/internal/config"
@@ -68,29 +70,21 @@ func (s *Store) SetActive(name string, on bool) error {
 	if err != nil {
 		return err
 	}
-	active := append([]string{}, p.Active...)
-	idx := -1
-	for i, n := range active {
-		if n == name {
-			idx = i
-		}
-	}
+	idx := slices.Index(p.Active, name)
 	switch {
 	case on && idx >= 0:
 		return fmt.Errorf("%s is already active", name)
 	case !on && idx < 0:
 		return fmt.Errorf("%s is not active", name)
 	case on:
-		active = append(active, name)
+		p.Active = append(slices.Clone(p.Active), name)
 	default:
-		active = append(active[:idx], active[idx+1:]...)
+		p.Active = slices.Delete(slices.Clone(p.Active), idx, idx+1)
 	}
-	next := p
-	next.Active = active
-	if err := next.CheckActive(); err != nil {
+	if err := p.CheckActive(); err != nil {
 		return err
 	}
-	if err := config.SaveProxiesActive(s.Dir, active); err != nil {
+	if err := config.SaveProxiesActive(s.Dir, p.Active); err != nil {
 		return err
 	}
 	verb := "deactivating " + name
@@ -134,17 +128,19 @@ func (s *Store) UnsetVar(name, key string) (bool, error) {
 // Reload sends the current proxies and variables to the running servers.
 func (s *Store) Reload() error {
 	if s.Servers == nil {
-		return fmt.Errorf("proxy servers are not available")
+		return errNoServers
 	}
 	return s.Servers.Reload()
 }
+
+var errNoServers = errors.New("proxy servers are not available")
 
 // Refresh mints fresh credentials for the named proxies and sends them to the
 // servers. With no names it refreshes every active proxy. Every name must be a
 // proxy this profile can see; the refresh reaches every profile that uses it.
 func (s *Store) Refresh(names []string) error {
 	if s.Servers == nil {
-		return fmt.Errorf("proxy servers are not available")
+		return errNoServers
 	}
 	for _, n := range names {
 		if _, err := s.defined(n); err != nil {

@@ -53,7 +53,7 @@ func setup(t *testing.T, base, runtime string) (string, *config.Config) {
 	if err := os.WriteFile(filepath.Join(dir, "config.runtime.yaml"), []byte(runtime), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c, err := config.Load(dir, nil)
+	c, err := config.Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestEmptyDriftIsDoneImmediately(t *testing.T) {
 
 func mustLoad(t *testing.T, dir string) *config.Config {
 	t.Helper()
-	c, err := config.Load(dir, nil)
+	c, err := config.Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

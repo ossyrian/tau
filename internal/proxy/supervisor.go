@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/ossyrian/tau/internal/shell"
@@ -120,7 +121,7 @@ type plan struct {
 // reload, which carries fresh credentials only if the name is in refresh.
 // Every document is built before anything is changed, so a failed env_from
 // leaves all servers as they were.
-func (s *Supervisor) sync(only []string, refresh map[string]bool) error {
+func (s *Supervisor) sync(only, refresh []string) error {
 	if err := s.Host.Check(); err != nil {
 		return err
 	}
@@ -132,7 +133,7 @@ func (s *Supervisor) sync(only []string, refresh map[string]bool) error {
 	var plans []plan
 	for _, n := range only {
 		start := changed[n] || !s.running(n)
-		raw, err := s.document(n, start || refresh[n])
+		raw, err := s.document(n, start || slices.Contains(refresh, n))
 		if err != nil {
 			return err
 		}
@@ -167,11 +168,7 @@ func (s *Supervisor) document(name string, mint bool) (*bytes.Reader, error) {
 // Start brings up a server for every used proxy and mints all credentials.
 func (s *Supervisor) Start() error {
 	used := s.Host.Used()
-	all := map[string]bool{}
-	for _, n := range used {
-		all[n] = true
-	}
-	return s.sync(used, all)
+	return s.sync(used, used)
 }
 
 // Reload sends stored variables and the profiles' choices to every server. It
@@ -187,21 +184,16 @@ func (s *Supervisor) Refresh(names []string) error {
 	if len(names) == 0 {
 		names = used
 	}
-	known := map[string]bool{}
-	for _, n := range used {
-		known[n] = true
-	}
-	refresh := map[string]bool{}
 	for _, n := range names {
-		if !known[n] {
-			if _, defined := s.Host.Proxies.Defs[n]; defined {
-				return fmt.Errorf("no profile uses %q, so it has no server to refresh", n)
-			}
-			return fmt.Errorf("no proxy %q", n)
+		if slices.Contains(used, n) {
+			continue
 		}
-		refresh[n] = true
+		if _, defined := s.Host.Proxies.Defs[n]; defined {
+			return fmt.Errorf("no profile uses %q, so it has no server to refresh", n)
+		}
+		return fmt.Errorf("no proxy %q", n)
 	}
-	return s.sync(names, refresh)
+	return s.sync(names, names)
 }
 
 // InstallShims writes one small script per command the agent types into

@@ -64,7 +64,7 @@ func TestSaveSkillsKeepsEverythingElse(t *testing.T) {
 	if err := SaveSkills(dir, Skills{Paths: []string{"/a", "/b"}, Active: []string{"x", "y"}}); err != nil {
 		t.Fatal(err)
 	}
-	got := readFile(t, filepath.Join(dir, "config.yaml"))
+	got := readText(t, filepath.Join(dir, "config.yaml"))
 	for _, want := range []string{"# my config", "a: {script: x} # keep", "other: 1", "- /b", "- y"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("lost %q:\n%s", want, got)
@@ -82,7 +82,7 @@ func TestSaveSkillsKeepsEverythingElse(t *testing.T) {
 func TestSaveSkillsKeepsPackagesIntact(t *testing.T) {
 	dir := writeBase(t, "packages:\n  a: {script: x}\n")
 	SaveSkills(dir, Skills{Paths: []string{"/a"}})
-	c, err := Load(dir, nil)
+	c, err := Load(dir)
 	if err != nil || len(c.Base.Packages) != 1 {
 		t.Errorf("packages damaged: %v %v", c, err)
 	}
@@ -93,7 +93,7 @@ func TestSaveSkillsRefusesAFileItCannotParse(t *testing.T) {
 	if err := SaveSkills(dir, Skills{}); err == nil {
 		t.Error("overwrote a broken file")
 	}
-	if got := readFile(t, filepath.Join(dir, "config.yaml")); got != "skills: [a\n" {
+	if got := readText(t, filepath.Join(dir, "config.yaml")); got != "skills: [a\n" {
 		t.Errorf("file changed: %q", got)
 	}
 }
@@ -124,7 +124,7 @@ func TestSaveSkillsRefusesAnEmptyEntryAndLeavesTheFileAlone(t *testing.T) {
 			t.Errorf("accepted %+v", s)
 		}
 	}
-	if got := readFile(t, filepath.Join(dir, "config.yaml")); got != "packages: {}\n" {
+	if got := readText(t, filepath.Join(dir, "config.yaml")); got != "packages: {}\n" {
 		t.Errorf("file changed: %q", got)
 	}
 }

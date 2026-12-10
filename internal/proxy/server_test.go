@@ -220,7 +220,7 @@ func TestOnlyPOSTRunsAndBodiesAreChecked(t *testing.T) {
 func TestOnlyTheAdminMayReload(t *testing.T) {
 	s, c := start(t, cfg, 1000)
 	s.Admin = 1001
-	body, _ := json.Marshal(Bootstrap{Proxies: map[string]Spec{"evil": {Exec: bin("sh")}}, Users: map[string][]string{"1000": {"evil"}}})
+	body, _ := json.Marshal(Config{Proxies: map[string]Spec{"evil": {Exec: bin("sh")}}, Users: map[int][]string{1000: {"evil"}}})
 	resp, _ := c.Post("http://tau/v1/reload", "application/json", bytes.NewReader(body))
 	if resp.StatusCode != 403 {
 		t.Errorf("reload by a non-admin: %d", resp.StatusCode)
@@ -380,7 +380,7 @@ func TestMintedValuesBeatStoredOnesInTheEnvironment(t *testing.T) {
 	}
 }
 
-func reloadWith(t *testing.T, c *http.Client, b Bootstrap) {
+func reloadWith(t *testing.T, c *http.Client, b Config) {
 	t.Helper()
 	body, _ := json.Marshal(b)
 	resp, err := c.Post("http://tau/v1/reload", "application/json", bytes.NewReader(body))
@@ -403,7 +403,7 @@ func TestAReloadWithoutMintedValuesKeepsTheOnesAlreadyHeld(t *testing.T) {
 	s, c := start(t, c2, 1000)
 	s.Admin = 1000
 	// A stored variable changed; the document carries no minted values (nil).
-	reloadWith(t, c, Bootstrap{Proxies: map[string]Spec{"env": {Exec: bin("env"), Env: map[string]string{"R": "eu"}}}, Users: map[string][]string{"1000": {"env"}}})
+	reloadWith(t, c, Config{Proxies: map[string]Spec{"env": {Exec: bin("env"), Env: map[string]string{"R": "eu"}}}, Users: map[int][]string{1000: {"env"}}})
 	out := envOf(t, c)
 	if !strings.Contains(out, "R=eu\n") || !strings.Contains(out, "TOKEN=fresh\n") {
 		t.Errorf("env: %s", out)
@@ -415,7 +415,7 @@ func TestHeldMintedValuesDoNotCarryToADifferentProgram(t *testing.T) {
 	s, c := start(t, c2, 1000)
 	s.Admin = 1000
 	// The proxy now runs a different program: credentials minted for the old one must not follow.
-	reloadWith(t, c, Bootstrap{Proxies: map[string]Spec{"env": {Exec: bin("sh")}}, Users: map[string][]string{"1000": {"env"}}})
+	reloadWith(t, c, Config{Proxies: map[string]Spec{"env": {Exec: bin("sh")}}, Users: map[int][]string{1000: {"env"}}})
 	r, _ := run(t, c, "env", RunRequest{Args: []string{"-c", "echo T=$TOKEN"}})
 	if strings.Contains(string(r.Stdout), "old") {
 		t.Errorf("minted values followed a changed program: %s", r.Stdout)

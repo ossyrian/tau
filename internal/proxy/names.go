@@ -2,9 +2,9 @@ package proxy
 
 import (
 	"fmt"
-	"hash/fnv"
 	"path"
-	"regexp"
+
+	"github.com/ossyrian/tau/internal/name"
 )
 
 // Names of the container users and the directories that hold the sockets.
@@ -30,13 +30,6 @@ const (
 	SharedWorkspacePath = "/srv/shared/workspace"
 )
 
-// A proxy name becomes part of a user name, which Debian limits to 32
-// characters with no dots, so the pattern is tighter than for other names.
-var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
-
-// ValidName reports whether name can be a proxy's name.
-func ValidName(name string) bool { return namePattern.MatchString(name) }
-
 // UserFor is the container user a proxy's server runs as. Each proxy has its
 // own, so one proxy's secrets are not in the memory another can read.
 func UserFor(name string) string { return "tx-" + name }
@@ -53,11 +46,7 @@ func PackagePrefix(pkg string) string { return path.Join(PackageDir, pkg) }
 
 // UIDFor is a proxy's uid, stable across runs and apart from profile uids
 // (2000-21999) and the fixed ones.
-func UIDFor(name string) int {
-	h := fnv.New32a()
-	h.Write([]byte(name))
-	return 30000 + int(h.Sum32()%20000)
-}
+func UIDFor(n string) int { return name.UID(n, 30000, 20000) }
 
 // CheckUIDs fails if two names map to the same uid.
 func CheckUIDs(names []string) error {

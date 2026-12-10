@@ -2,17 +2,19 @@ package proxy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -43,14 +45,15 @@ type Spec struct {
 	Minted map[string]string `json:"minted"`
 }
 
-// Config is what the server was started with.
+// Config is what the server runs with. The host sends it on the server's
+// stdin at start and in each reload.
 type Config struct {
-	Proxies map[string]Spec
+	Proxies map[string]Spec `json:"proxies"`
 	// Users maps a caller's uid to the proxies it may use.
-	Users map[int][]string
+	Users map[int][]string `json:"users"`
 	// Roots maps a caller's uid to the directories its workspace calls may
 	// run in.
-	Roots map[int][]string
+	Roots map[int][]string `json:"roots"`
 }
 
 // RunRequest is a call to a proxy.
@@ -203,7 +206,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 			out = append(out, Listing{Name: n, AgentCommand: p.AgentCommand, Description: p.Description})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	slices.SortFunc(out, func(a, b Listing) int { return strings.Compare(a.Name, b.Name) })
 	reply(w, http.StatusOK, out)
 }
 
@@ -215,16 +218,13 @@ func (s *Server) reload(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusForbidden, RunResponse{Error: "only the proxy's own user may reload it"})
 		return
 	}
-	b, err := ReadBootstrap(http.MaxBytesReader(w, r.Body, maxBootstrap))
-	if err == nil {
-		var cfg Config
-		if cfg, err = b.Config(); err == nil {
-			s.SetConfig(cfg)
-			reply(w, http.StatusOK, RunResponse{})
-			return
-		}
+	cfg, err := ReadBootstrap(http.MaxBytesReader(w, r.Body, maxBootstrap))
+	if err != nil {
+		reply(w, http.StatusBadRequest, RunResponse{Error: err.Error()})
+		return
 	}
-	reply(w, http.StatusBadRequest, RunResponse{Error: err.Error()})
+	s.SetConfig(cfg)
+	reply(w, http.StatusOK, RunResponse{})
 }
 
 // maxRequest bounds a request body: arguments plus stdin.
@@ -238,7 +238,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec, ok := s.config().Proxies[name]
-	if !ok || !hasName(allowed, name) {
+	if !ok || !slices.Contains(allowed, name) {
 		reply(w, http.StatusForbidden, RunResponse{Error: fmt.Sprintf("proxy %q is not available to you", name)})
 		return
 	}
@@ -270,15 +270,6 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, res)
 }
 
-func hasName(l []string, s string) bool {
-	for _, x := range l {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
 // exec runs the command with the proxy's environment and nothing else. There
 // is no shell: the arguments reach the program as they are.
 func (s *Server) exec(ctx context.Context, spec Spec, req RunRequest, workdir string) (RunResponse, error) {
@@ -289,10 +280,7 @@ func (s *Server) exec(ctx context.Context, spec Spec, req RunRequest, workdir st
 		return RunResponse{}, err
 	}
 	defer os.RemoveAll(private)
-	dir := workdir
-	if dir == "" {
-		dir = private
-	}
+	dir := cmp.Or(workdir, private)
 
 	ctx, cancel := context.WithTimeout(ctx, s.Timeout)
 	defer cancel()
@@ -327,24 +315,13 @@ func (s *Server) exec(ctx context.Context, spec Spec, req RunRequest, workdir st
 }
 
 func (s *Server) environ(spec Spec, private string) []string {
-	path := spec.Path
-	if path == "" {
-		path = s.Path
+	env := []string{"PATH=" + cmp.Or(spec.Path, s.Path), "HOME=" + private, "TMPDIR=" + private, "LANG=C.UTF-8"}
+	merged := maps.Clone(spec.Env)
+	if merged == nil {
+		merged = map[string]string{}
 	}
-	env := []string{"PATH=" + path, "HOME=" + private, "TMPDIR=" + private, "LANG=C.UTF-8"}
-	merged := make(map[string]string, len(spec.Env)+len(spec.Minted))
-	for k, v := range spec.Env {
-		merged[k] = v
-	}
-	for k, v := range spec.Minted {
-		merged[k] = v
-	}
-	keys := make([]string, 0, len(merged))
-	for k := range merged {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	maps.Copy(merged, spec.Minted)
+	for _, k := range slices.Sorted(maps.Keys(merged)) {
 		env = append(env, k+"="+merged[k])
 	}
 	return env

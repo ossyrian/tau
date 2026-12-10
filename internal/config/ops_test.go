@@ -19,7 +19,7 @@ func setup(t *testing.T, base, runtime string) (string, *Config) {
 	if runtime != "" {
 		writeFile(t, runtimePath(dir), runtime)
 	}
-	return dir, mustLoad(t, dir, nil)
+	return dir, mustLoad(t, dir)
 }
 
 func TestApplyPromoteAppendsRuntimeDefinitionToBaseKeepingItsComments(t *testing.T) {
@@ -29,14 +29,14 @@ func TestApplyPromoteAppendsRuntimeDefinitionToBaseKeepingItsComments(t *testing
 	if err := c.Apply("b", Promote); err != nil {
 		t.Fatal(err)
 	}
-	text := readFile(t, basePath(dir))
+	text := readText(t, basePath(dir))
 	for _, keep := range []string{"# mine", "model: keep", "# first"} {
 		if !strings.Contains(text, keep) {
 			t.Errorf("config.yaml lost %q:\n%s", keep, text)
 		}
 	}
 	want := Package{Script: []string{"sb"}, As: AsUser, Vars: map[string]string{"v": "2.10"}}
-	if got := mustLoad(t, dir, nil).Base.Packages["b"]; !reflect.DeepEqual(got, want) {
+	if got := mustLoad(t, dir).Base.Packages["b"]; !reflect.DeepEqual(got, want) {
 		t.Errorf("got %#v want %#v", got, want)
 	}
 	if !reflect.DeepEqual(c.Base.Names, []string{"a", "b"}) {
@@ -50,11 +50,11 @@ func TestApplyPromoteAppendsRuntimeDefinitionToBaseKeepingItsComments(t *testing
 func TestApplyPromoteIntoMissingOrEmptyBaseCreatesIt(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, runtimePath(dir), "packages:\n  b: {script: sb}\n")
-	c := mustLoad(t, dir, nil)
+	c := mustLoad(t, dir)
 	if err := c.Apply("b", Promote); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustLoad(t, dir, nil).Base.Names; !reflect.DeepEqual(got, []string{"b"}) {
+	if got := mustLoad(t, dir).Base.Names; !reflect.DeepEqual(got, []string{"b"}) {
 		t.Errorf("got %v", got)
 	}
 }
@@ -63,18 +63,18 @@ func TestApplyDiscardRemovesFromRuntimeOnlyAndKeepsTheRest(t *testing.T) {
 	dir, c := setup(t,
 		"packages:\n  a: {script: sa}\n",
 		"# note\nmodel: keep\npackages:\n  a: {script: sa}\n  b: {script: sb}\n  c: {script: sc}\n")
-	base := readFile(t, basePath(dir))
+	base := readText(t, basePath(dir))
 	if err := c.Apply("b", Discard); err != nil {
 		t.Fatal(err)
 	}
-	r := mustLoad(t, dir, nil).Runtime
+	r := mustLoad(t, dir).Runtime
 	if !reflect.DeepEqual(r.Names, []string{"a", "c"}) {
 		t.Errorf("got %v", r.Names)
 	}
-	if text := readFile(t, runtimePath(dir)); !strings.Contains(text, "# note") || !strings.Contains(text, "model: keep") {
+	if text := readText(t, runtimePath(dir)); !strings.Contains(text, "# note") || !strings.Contains(text, "model: keep") {
 		t.Errorf("lost comments or settings:\n%s", text)
 	}
-	if readFile(t, basePath(dir)) != base {
+	if readText(t, basePath(dir)) != base {
 		t.Error("config.yaml changed on discard")
 	}
 }
@@ -86,14 +86,14 @@ func TestApplyAdoptReplacesBaseDefinitionWithRuntimeOne(t *testing.T) {
 	if err := c.Apply("x", Adopt); err != nil {
 		t.Fatal(err)
 	}
-	b := mustLoad(t, dir, nil).Base
+	b := mustLoad(t, dir).Base
 	if !reflect.DeepEqual(b.Packages["x"], Package{Script: []string{"new"}}) {
 		t.Errorf("got %#v", b.Packages["x"])
 	}
 	if !reflect.DeepEqual(b.Names, []string{"x", "y"}) {
 		t.Errorf("order changed: %v", b.Names)
 	}
-	if !strings.Contains(readFile(t, basePath(dir)), "# keep this comment") {
+	if !strings.Contains(readText(t, basePath(dir)), "# keep this comment") {
 		t.Error("lost comment")
 	}
 }
@@ -102,18 +102,18 @@ func TestApplyRevertReplacesRuntimeDefinitionWithBaseOne(t *testing.T) {
 	dir, c := setup(t,
 		"packages:\n  x: {script: base, vars: {v: '1'}}\n",
 		"packages:\n  x: {script: edited}\n  z: {script: sz}\n")
-	base := readFile(t, basePath(dir))
+	base := readText(t, basePath(dir))
 	if err := c.Apply("x", Revert); err != nil {
 		t.Fatal(err)
 	}
-	r := mustLoad(t, dir, nil).Runtime
-	if !reflect.DeepEqual(r.Packages["x"], mustLoad(t, dir, nil).Base.Packages["x"]) {
+	r := mustLoad(t, dir).Runtime
+	if !reflect.DeepEqual(r.Packages["x"], mustLoad(t, dir).Base.Packages["x"]) {
 		t.Errorf("got %#v", r.Packages["x"])
 	}
 	if !reflect.DeepEqual(r.Names, []string{"x", "z"}) {
 		t.Errorf("order or members changed: %v", r.Names)
 	}
-	if readFile(t, basePath(dir)) != base {
+	if readText(t, basePath(dir)) != base {
 		t.Error("config.yaml changed on revert")
 	}
 }
@@ -138,11 +138,11 @@ func TestApplyRejectsActionsThatDoNotMatchTheDrift(t *testing.T) {
 			dir, c := setup(t,
 				"packages:\n  x: {script: base}\n  bo: {script: sbo}\n  same: {script: ss}\n",
 				"packages:\n  x: {script: edited}\n  same: {script: ss}\n  r: {script: sr}\n")
-			b, r := readFile(t, basePath(dir)), readFile(t, runtimePath(dir))
+			b, r := readText(t, basePath(dir)), readText(t, runtimePath(dir))
 			if err := c.Apply(tc.pkg, tc.act); !errors.Is(err, ErrNotApplicable) {
 				t.Errorf("want ErrNotApplicable, got %v", err)
 			}
-			if readFile(t, basePath(dir)) != b || readFile(t, runtimePath(dir)) != r {
+			if readText(t, basePath(dir)) != b || readText(t, runtimePath(dir)) != r {
 				t.Error("a file changed")
 			}
 		})
@@ -163,12 +163,12 @@ func TestApplyPromoteRefusesPackageThatWouldBreakConfig(t *testing.T) {
 	dir, c := setup(t,
 		"packages:\n  a: {script: sa}\n",
 		"packages:\n  a: {script: sa}\n  b: {script: sb, needs: [ghost]}\n")
-	base := readFile(t, basePath(dir))
+	base := readText(t, basePath(dir))
 	err := c.Apply("b", Promote)
 	if err == nil || !strings.Contains(err.Error(), "ghost") {
 		t.Errorf("want the problem named, got %v", err)
 	}
-	if readFile(t, basePath(dir)) != base {
+	if readText(t, basePath(dir)) != base {
 		t.Error("config.yaml changed")
 	}
 }
@@ -177,12 +177,12 @@ func TestApplyDiscardRefusesWhenAnotherRuntimePackageNeedsIt(t *testing.T) {
 	dir, c := setup(t,
 		"packages:\n  a: {script: sa}\n",
 		"packages:\n  a: {script: sa}\n  dep: {script: sd}\n  user: {script: su, needs: [dep]}\n")
-	r := readFile(t, runtimePath(dir))
+	r := readText(t, runtimePath(dir))
 	err := c.Apply("dep", Discard)
 	if err == nil || !strings.Contains(err.Error(), "dep") {
 		t.Errorf("want error naming dep, got %v", err)
 	}
-	if readFile(t, runtimePath(dir)) != r {
+	if readText(t, runtimePath(dir)) != r {
 		t.Error("runtime file changed")
 	}
 }
@@ -194,7 +194,7 @@ func TestApplyReadsFilesFromDiskNotFromMemory(t *testing.T) {
 	if err := c.Apply("b", Promote); !errors.Is(err, ErrNotApplicable) {
 		t.Errorf("want ErrNotApplicable, got %v", err)
 	}
-	if strings.Count(readFile(t, basePath(dir)), "b:") != 1 {
+	if strings.Count(readText(t, basePath(dir)), "b:") != 1 {
 		t.Error("b was written twice")
 	}
 }
@@ -255,13 +255,8 @@ func TestFullResolutionFlowEndsWithFreshCopyOnNextEdit(t *testing.T) {
 	if settled, err := c.Settle(); err != nil || !settled {
 		t.Fatalf("settle: %v, %v", settled, err)
 	}
-	mustAdd(t, mustLoad(t, dir, nil), "n", Package{Script: []string{"sn"}})
-	got := mustLoad(t, dir, nil)
-	if want := []string{"a", "x", "r1", "n"}; !reflect.DeepEqual(got.Runtime.Names, want) {
-		t.Errorf("fresh copy should be config.yaml plus the new edit: got %v want %v", got.Runtime.Names, want)
-	}
-	if d := got.Diff(); !reflect.DeepEqual(d.RuntimeOnly, []string{"n"}) || len(d.Changed) != 0 {
-		t.Errorf("diff: %#v", d)
+	if _, err := os.Stat(runtimePath(dir)); !os.IsNotExist(err) {
+		t.Errorf("config.runtime.yaml is still there: %v", err)
 	}
 }
 

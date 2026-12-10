@@ -7,15 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/ossyrian/tau/internal/name"
 )
 
 // Var is one KEY=value line.
 type Var struct{ Key, Value string }
-
-var keyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // parseLine returns the variable on a line, if it holds one.
 func parseLine(line string) (Var, bool) {
@@ -25,7 +24,7 @@ func parseLine(line string) (Var, bool) {
 	}
 	k, v, ok := strings.Cut(line, "=")
 	k = strings.TrimSpace(k)
-	if !ok || !keyPattern.MatchString(k) {
+	if !ok || !name.Var.MatchString(k) {
 		return Var{}, false
 	}
 	return Var{k, strings.TrimSpace(v)}, true
@@ -62,7 +61,7 @@ func List(path string) ([]Var, error) {
 // Set gives key the value. It replaces the key's first line in place, drops
 // repeats, and keeps comments. A new key goes at the end.
 func Set(path, key, value string) error {
-	if !keyPattern.MatchString(key) {
+	if !name.Var.MatchString(key) {
 		return fmt.Errorf("invalid name %q: use letters, digits and _, not starting with a digit", key)
 	}
 	if strings.ContainsAny(value, "\r\n\x00") || !utf8.ValidString(value) {
@@ -103,7 +102,7 @@ func Unset(path, key string) (bool, error) {
 		return out
 	})
 	if !removed {
-		return false, err // nothing changed, and a missing file stays missing
+		return false, err
 	}
 	return true, err
 }
@@ -112,7 +111,7 @@ func Unset(path, key string) (bool, error) {
 // create the file when fn would leave it unchanged and the file is absent.
 func edit(path string, fn func([]string) []string) error {
 	data, err := os.ReadFile(path)
-	mode := os.FileMode(0o600) // secrets live here
+	mode := os.FileMode(0o600)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		data = nil

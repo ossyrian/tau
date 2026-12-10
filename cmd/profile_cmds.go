@@ -31,7 +31,7 @@ func (a *App) profilesCmd() *cobra.Command {
 			if p.Name == profile.Default {
 				return errors.New("the default profile owns the shared workspace; set the mode on another profile")
 			}
-			if err := config.SaveWorkspaces(p.Dir, config.Workspaces{Mode: args[1]}); err != nil {
+			if err := config.SaveWorkspaceMode(p.Dir, args[1]); err != nil {
 				return err
 			}
 			a.out().Done("workspaces "+args[1], p.Name, "tau build, then tau restart")

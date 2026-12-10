@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 )
@@ -25,28 +26,18 @@ type Skills struct {
 	Active []string
 }
 
-type skillsDoc struct {
-	Skills *struct {
-		Paths  *[]string `yaml:"paths"`
-		Active []string  `yaml:"active"`
-	} `yaml:"skills"`
-}
-
 // LoadSkills reads the skills section of config.yaml in dir. A missing file,
 // section or "paths" key gives DefaultSkillPath.
 func LoadSkills(dir string) (Skills, error) {
-	path := filepath.Join(dir, BaseFile)
-	data, _, _, err := readOptional(path)
+	var doc struct {
+		Skills *struct {
+			Paths  *[]string `yaml:"paths"`
+			Active []string  `yaml:"active"`
+		} `yaml:"skills"`
+	}
+	path, _, err := readSections(dir, &doc)
 	if err != nil {
 		return Skills{}, err
-	}
-	return parseSkills(path, data)
-}
-
-func parseSkills(source string, data []byte) (Skills, error) {
-	var doc skillsDoc
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return Skills{}, fmt.Errorf("%s: %w", source, err)
 	}
 	out := Skills{Paths: []string{DefaultSkillPath}}
 	if doc.Skills == nil {
@@ -56,63 +47,42 @@ func parseSkills(source string, data []byte) (Skills, error) {
 		out.Paths = *doc.Skills.Paths
 	}
 	out.Active = doc.Skills.Active
-	for _, l := range [][]string{out.Paths, out.Active} {
-		for _, v := range l {
-			if v == "" {
-				return Skills{}, fmt.Errorf("%s: skills has an empty entry", source)
-			}
-		}
+	if err := out.check(); err != nil {
+		return Skills{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return out, nil
 }
 
-// SaveSkills writes the skills section of config.yaml in dir. Everything else
-// in the file, including comments, is kept.
-func SaveSkills(dir string, s Skills) error {
-	path := filepath.Join(dir, BaseFile)
-	data, mode, _, err := readOptional(path)
-	if err != nil {
-		return err
+func (s Skills) check() error {
+	if slices.Contains(s.Paths, "") || slices.Contains(s.Active, "") {
+		return errors.New("skills has an empty entry")
 	}
-	out, err := editRoot(data, func(root *yaml.Node) error {
-		sk := findKey(root, "skills")
-		switch {
-		case sk == nil:
-			sk = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-			root.Content = append(root.Content, scalar("skills"), sk)
-		case isNull(sk) || (sk.Kind == yaml.MappingNode && len(sk.Content) == 0):
-			*sk = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		case sk.Kind != yaml.MappingNode:
-			return errors.New("skills must be a mapping")
-		}
-		setList(sk, "paths", s.Paths)
-		setList(sk, "active", s.Active)
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	if _, err := parseSkills(path, out); err != nil {
-		return fmt.Errorf("refusing to write %s: %w", path, err)
-	}
-	return writeAtomic(path, out, mode)
+	return nil
 }
 
-// setList sets key in the mapping m to a list, keeping the key's comments and
-// its position when it already exists.
-func setList(m *yaml.Node, key string, vals []string) {
-	seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-	for _, v := range vals {
-		seq.Content = append(seq.Content, str(v))
+// SaveSkills writes the skills section of config.yaml in dir.
+func SaveSkills(dir string, s Skills) error {
+	if err := s.check(); err != nil {
+		return err
 	}
-	if len(vals) == 0 {
-		seq.Style = yaml.FlowStyle
+	return editSection(dir, "skills", func(sec *yaml.Node) error {
+		setKey(sec, "paths", list(s.Paths))
+		setKey(sec, "active", list(s.Active))
+		return nil
+	})
+}
+
+// readSections decodes the config.yaml in dir into doc, a struct that names
+// the sections it wants. A missing file decodes as empty. It returns the
+// file's path and contents for error messages and stricter checks.
+func readSections(dir string, doc any) (path string, data []byte, err error) {
+	path = filepath.Join(dir, BaseFile)
+	data, _, _, err = readFile(path)
+	if err != nil {
+		return path, nil, err
 	}
-	if i := keyIndex(m, key); i >= 0 {
-		old := m.Content[i+1]
-		seq.HeadComment, seq.LineComment, seq.FootComment = old.HeadComment, old.LineComment, old.FootComment
-		m.Content[i+1] = seq
-		return
+	if err := yaml.Unmarshal(data, doc); err != nil {
+		return path, nil, fmt.Errorf("%s: %w", path, err)
 	}
-	m.Content = append(m.Content, scalar(key), seq)
+	return path, data, nil
 }

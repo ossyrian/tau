@@ -145,7 +145,7 @@ func (f *fakeAPI) RemoveWorkspace(name string) (workspace.Entry, error) {
 	return workspace.Entry{Name: name}, f.rec("rmws:" + name)
 }
 
-func (f *fakeAPI) LoadConfig() (*config.Config, error) { return config.Load(f.home, nil) }
+func (f *fakeAPI) LoadConfig() (*config.Config, error) { return config.Load(f.home) }
 func (f *fakeAPI) Build(noCache bool, out io.Writer) error {
 	if noCache {
 		f.rec("build:nocache")

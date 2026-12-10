@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
+	"strings"
 )
 
 // socketsIn lists the proxy socket paths under root, in name order.
@@ -16,12 +17,10 @@ func socketsIn(root string) []string {
 	}
 	var out []string
 	for _, e := range entries {
-		if !e.IsDir() {
-			continue
+		if e.IsDir() {
+			out = append(out, filepath.Join(root, e.Name(), "sock"))
 		}
-		out = append(out, filepath.Join(root, e.Name(), "sock"))
 	}
-	sort.Strings(out)
 	return out
 }
 
@@ -55,7 +54,7 @@ func ListAll(root string) []Listing {
 		}
 		all = append(all, list...)
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].AgentCommand < all[j].AgentCommand })
+	slices.SortFunc(all, func(a, b Listing) int { return strings.Compare(a.AgentCommand, b.AgentCommand) })
 	return all
 }
 

@@ -3,12 +3,14 @@
 package session
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -72,9 +74,7 @@ func Path(home string) string {
 // RandomName returns 8 lowercase hex characters.
 func RandomName() string {
 	var b [4]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err) // the OS random source failed; nothing sensible to do
-	}
+	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
 
@@ -119,9 +119,7 @@ func (m *Manager) Create(name string) (string, error) {
 	if err := m.needRunning(); err != nil {
 		return "", err
 	}
-	if name == "" {
-		name = m.Rand()
-	}
+	name = cmp.Or(name, m.Rand())
 	if !namePattern.MatchString(name) {
 		return "", fmt.Errorf("session name must be [a-zA-Z0-9_-] (no . or :): %q", name)
 	}
@@ -182,7 +180,7 @@ func (m *Manager) shareEnv(vars []string) error {
 	if out, err := m.tmux("show-environment", "-g", envKeysVar); err == nil {
 		_, old, _ := strings.Cut(strings.TrimSpace(out), "=")
 		for _, k := range strings.Split(old, ",") {
-			if k != "" && !contains(keys, k) {
+			if k != "" && !slices.Contains(keys, k) {
 				if _, err := m.tmux("set-environment", "-g", "-u", k); err != nil {
 					return err
 				}
@@ -198,15 +196,6 @@ func (m *Manager) shareEnv(vars []string) error {
 	}
 	_, err := m.tmux("set-environment", "-g", "--", envKeysVar, strings.Join(keys, ","))
 	return err
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 type row struct {

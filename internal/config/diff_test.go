@@ -105,16 +105,16 @@ func TestCompareReportsAllThreeKindsInDeclarationOrder(t *testing.T) {
 func TestConfigDiffUsesFilesOnDisk(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "config.yaml"), "packages:\n  a: {script: s}\n")
-	c := mustLoad(t, dir, nil)
+	c := mustLoad(t, dir)
 	if d := c.Diff(); !reflect.DeepEqual(d, Diff{}) {
 		t.Errorf("before any runtime edit: %#v", d)
 	}
-	mustAdd(t, c, "b", Package{Script: []string{"t"}})
-	if d := c.Diff(); !reflect.DeepEqual(d.RuntimeOnly, []string{"b"}) {
-		t.Errorf("after AddRuntime: %#v", d)
+	writeFile(t, filepath.Join(dir, "config.runtime.yaml"), "packages:\n  a: {script: s}\n  b: {script: t}\n")
+	if d := mustLoad(t, dir).Diff(); !reflect.DeepEqual(d.RuntimeOnly, []string{"b"}) {
+		t.Errorf("after a runtime edit: %#v", d)
 	}
 	writeFile(t, filepath.Join(dir, "config.yaml"), "packages:\n  a: {script: s}\n  late: {script: l}\n  b: {script: t}\n")
-	d := mustLoad(t, dir, nil).Diff()
+	d := mustLoad(t, dir).Diff()
 	if !reflect.DeepEqual(d.BaseOnly, []string{"late"}) || len(d.RuntimeOnly) != 0 {
 		t.Errorf("after the user promoted b and added late: %#v", d)
 	}

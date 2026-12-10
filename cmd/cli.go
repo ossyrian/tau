@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"path/filepath"
 	"strings"
 	"time"
@@ -38,8 +37,6 @@ type App struct {
 	NoColor bool
 	// Now is the clock for "3 hours ago"; nil means time.Now.
 	Now func() time.Time
-	// Catalog holds the shipped package definitions; may be nil.
-	Catalog fs.FS
 	// Docker runs `docker <args>` with dockerfile on stdin.
 	Docker func(args []string, dockerfile string) error
 	// Resolve shows the drift-resolution screen for c.
@@ -178,7 +175,7 @@ func (a *App) allProfiles() ([]profile.Profile, error) {
 }
 
 func (a *App) load() (*config.Config, error) {
-	return config.Load(a.configDir(), a.Catalog)
+	return config.Load(a.configDir())
 }
 
 // defaultTag is the image tag: TAU_IMAGE, else tau:latest.
@@ -248,7 +245,7 @@ func (a *App) settleAll(ignore bool) ([]build.ProfileConfig, error) {
 }
 
 func (a *App) settle(p profile.Profile, ignore bool) (*config.Config, error) {
-	c, err := config.Load(p.Dir, a.Catalog)
+	c, err := config.Load(p.Dir)
 	if err != nil {
 		return nil, fmt.Errorf("profile %q: %w", p.Name, err)
 	}
@@ -267,7 +264,7 @@ func (a *App) settle(p profile.Profile, ignore bool) (*config.Config, error) {
 	if err := a.Resolve(c); err != nil {
 		return nil, err
 	}
-	if c, err = config.Load(p.Dir, a.Catalog); err != nil {
+	if c, err = config.Load(p.Dir); err != nil {
 		return nil, err
 	}
 	if c.Diff().NeedsResolution() {

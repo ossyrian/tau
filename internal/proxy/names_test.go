@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -35,18 +36,21 @@ func TestProxyUIDCollisionsAreReported(t *testing.T) {
 	if err := CheckUIDs([]string{"aws", "git"}); err != nil {
 		t.Errorf("distinct proxies refused: %v", err)
 	}
-	// Find two names that collide, then check the error names both.
-	seen := map[int]string{}
-	var a, b string
-	for i := 0; i < 100000 && b == ""; i++ {
-		n := "p" + strings.Repeat("x", i%7) + itoa(i)
-		if prev, ok := seen[UIDFor(n)]; ok {
-			a, b = prev, n
-		}
-		seen[UIDFor(n)] = n
-	}
+	a, b := collidingNames()
 	err := CheckUIDs([]string{a, b})
 	if err == nil || !strings.Contains(err.Error(), a) || !strings.Contains(err.Error(), b) {
 		t.Errorf("got %v for %q %q", err, a, b)
+	}
+}
+
+// collidingNames finds two proxy names that map to one uid.
+func collidingNames() (string, string) {
+	seen := map[int]string{}
+	for i := 0; ; i++ {
+		n := "p" + strings.Repeat("x", i%7) + strconv.Itoa(i)
+		if prev, ok := seen[UIDFor(n)]; ok {
+			return prev, n
+		}
+		seen[UIDFor(n)] = n
 	}
 }

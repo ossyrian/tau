@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"strings"
 
 	"github.com/ossyrian/tau/internal/build"
@@ -82,7 +81,6 @@ type Core struct {
 	// Profile is the profile this Core acts on.
 	Profile profile.Profile
 	Home    string // the profile's directory (holds config.yaml)
-	Catalog fs.FS  // shipped package definitions; may be nil
 	EnvFile string
 
 	Life   Lifecycle
@@ -151,7 +149,7 @@ func (c *Core) Status() Status {
 
 // LoadConfig reads the profile's config.yaml and config.runtime.yaml.
 func (c *Core) LoadConfig() (*config.Config, error) {
-	return config.Load(c.Home, c.Catalog)
+	return config.Load(c.Home)
 }
 
 // plan works out the build of every profile. The image holds them all, so one
@@ -163,7 +161,7 @@ func (c *Core) plan() (build.Plan, error) {
 	}
 	var cfgs []build.ProfileConfig
 	for _, p := range profiles {
-		cfg, err := config.Load(p.Dir, c.Catalog)
+		cfg, err := config.Load(p.Dir)
 		if err != nil {
 			return build.Plan{}, fmt.Errorf("profile %q: %w", p.Name, err)
 		}
@@ -202,7 +200,7 @@ func (c *Core) Build(noCache bool, out io.Writer) error {
 		return err
 	}
 	for _, p := range profiles {
-		cfg, err := config.Load(p.Dir, c.Catalog)
+		cfg, err := config.Load(p.Dir)
 		if err != nil {
 			return fmt.Errorf("profile %q: %w", p.Name, err)
 		}

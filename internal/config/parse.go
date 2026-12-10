@@ -2,9 +2,11 @@ package config
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/ossyrian/tau/internal/name"
 	"gopkg.in/yaml.v3"
 )
 
@@ -55,19 +57,19 @@ func (p parser) packages(layer *Layer, n *yaml.Node) error {
 	}
 	for i := 0; i < len(n.Content); i += 2 {
 		key, val := n.Content[i], n.Content[i+1]
-		name := key.Value
-		if !namePattern.MatchString(name) {
-			return p.errf(key, "invalid package name %q (use lowercase letters, digits, '.', '_', '-')", name)
+		pkgName := key.Value
+		if !name.Package.MatchString(pkgName) {
+			return p.errf(key, "invalid package name %q (use lowercase letters, digits, '.', '_', '-')", pkgName)
 		}
-		if _, dup := layer.Packages[name]; dup {
-			return p.errf(key, "package %q is defined twice", name)
+		if _, dup := layer.Packages[pkgName]; dup {
+			return p.errf(key, "package %q is defined twice", pkgName)
 		}
-		pkg, err := p.pkg(name, val)
+		pkg, err := p.pkg(pkgName, val)
 		if err != nil {
 			return err
 		}
-		layer.Names = append(layer.Names, name)
-		layer.Packages[name] = pkg
+		layer.Names = append(layer.Names, pkgName)
+		layer.Packages[pkgName] = pkg
 	}
 	return nil
 }
@@ -155,7 +157,7 @@ func (p parser) strMap(field string, n *yaml.Node) (map[string]string, error) {
 	out := make(map[string]string, len(n.Content)/2)
 	for i := 0; i < len(n.Content); i += 2 {
 		key, val := n.Content[i], n.Content[i+1]
-		if !keyPattern.MatchString(key.Value) {
+		if !name.Var.MatchString(key.Value) {
 			return nil, p.errf(key, "invalid %s name %q", field, key.Value)
 		}
 		if val.Kind != yaml.ScalarNode || isNull(val) {
@@ -173,11 +175,4 @@ func isNull(n *yaml.Node) bool {
 	return n.Kind == yaml.ScalarNode && n.Tag == "!!null"
 }
 
-func fieldList() string {
-	names := make([]string, 0, len(packageFields))
-	for f := range packageFields {
-		names = append(names, f)
-	}
-	sort.Strings(names)
-	return strings.Join(names, ", ")
-}
+func fieldList() string { return strings.Join(slices.Sorted(maps.Keys(packageFields)), ", ") }

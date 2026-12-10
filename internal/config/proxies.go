@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
+	"github.com/ossyrian/tau/internal/name"
 	"gopkg.in/yaml.v3"
 )
 
@@ -87,19 +89,10 @@ type Proxies struct {
 }
 
 // Names lists the defined proxies in name order.
-func (p Proxies) Names() []string { return sortedNames(p.Defs) }
+func (p Proxies) Names() []string { return slices.Sorted(maps.Keys(p.Defs)) }
 
 // PackageNames lists the hidden packages in name order.
-func (p Proxies) PackageNames() []string { return sortedNames(p.Packages) }
-
-func sortedNames[V any](m map[string]V) []string {
-	names := make([]string, 0, len(m))
-	for n := range m {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
-}
+func (p Proxies) PackageNames() []string { return slices.Sorted(maps.Keys(p.Packages)) }
 
 // stringOrList reads a YAML string or list of strings.
 type stringOrList []string
@@ -143,9 +136,6 @@ type proxiesDoc struct {
 	Active   []string                   `yaml:"active"`
 }
 
-// A proxy name becomes part of a container user name, which allows no dots.
-var proxyNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
-
 var agentCommandPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 
 // LoadProxies reads the proxies section of the default profile's config.yaml
@@ -157,28 +147,24 @@ func LoadProxies(dir string) (Proxies, error) { return LoadProxiesWith(dir, nil)
 // is the default profile itself, which may define them. Any other profile only
 // chooses from the inherited ones.
 func LoadProxiesWith(dir string, inherited *Proxies) (Proxies, error) {
-	path := filepath.Join(dir, BaseFile)
-	data, _, _, err := readOptional(path)
+	var top struct {
+		Proxies yaml.Node `yaml:"proxies"`
+	}
+	path, _, err := readSections(dir, &top)
 	if err != nil {
 		return Proxies{}, err
 	}
-	out, err := parseProxies(data, inherited)
+	out, err := parseProxies(&top.Proxies, inherited)
 	if err != nil {
 		return Proxies{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return out, nil
 }
 
-func parseProxies(data []byte, inherited *Proxies) (Proxies, error) {
-	var top struct {
-		Proxies yaml.Node `yaml:"proxies"`
-	}
-	if err := yaml.Unmarshal(data, &top); err != nil {
-		return Proxies{}, err
-	}
+func parseProxies(section *yaml.Node, inherited *Proxies) (Proxies, error) {
 	var doc proxiesDoc
-	if top.Proxies.Kind != 0 && !isNull(&top.Proxies) {
-		raw, err := yaml.Marshal(&top.Proxies)
+	if section.Kind != 0 && !isNull(section) {
+		raw, err := yaml.Marshal(section)
 		if err != nil {
 			return Proxies{}, err
 		}
@@ -194,12 +180,8 @@ func parseProxies(data []byte, inherited *Proxies) (Proxies, error) {
 	}
 	out := Proxies{Packages: map[string]ProxyPackage{}, Defs: map[string]Proxy{}, Active: doc.Active}
 	if inherited != nil {
-		for n, pk := range inherited.Packages {
-			out.Packages[n] = pk
-		}
-		for n, d := range inherited.Defs {
-			out.Defs[n] = d
-		}
+		maps.Copy(out.Packages, inherited.Packages)
+		maps.Copy(out.Defs, inherited.Defs)
 	}
 	for name, d := range doc.Packages {
 		pk, err := d.pkg(name)
@@ -251,29 +233,29 @@ func (p Proxies) CheckActive() error {
 	return nil
 }
 
-func (d proxyPackageDoc) pkg(name string) (ProxyPackage, error) {
-	if !namePattern.MatchString(name) {
-		return ProxyPackage{}, fmt.Errorf("proxy package name %q must be lowercase letters, digits, . _ -", name)
+func (d proxyPackageDoc) pkg(pkgName string) (ProxyPackage, error) {
+	if !name.Package.MatchString(pkgName) {
+		return ProxyPackage{}, fmt.Errorf("proxy package name %q must be lowercase letters, digits, . _ -", pkgName)
 	}
 	if len(d.Script) == 0 {
-		return ProxyPackage{}, fmt.Errorf("proxy package %q has no script", name)
+		return ProxyPackage{}, fmt.Errorf("proxy package %q has no script", pkgName)
 	}
 	for _, s := range d.Script {
 		if s == "" {
-			return ProxyPackage{}, fmt.Errorf("proxy package %q: script has an empty entry", name)
+			return ProxyPackage{}, fmt.Errorf("proxy package %q: script has an empty entry", pkgName)
 		}
 	}
 	for k := range d.Vars {
-		if !keyPattern.MatchString(k) {
-			return ProxyPackage{}, fmt.Errorf("proxy package %q: invalid vars name %q", name, k)
+		if !name.Var.MatchString(k) {
+			return ProxyPackage{}, fmt.Errorf("proxy package %q: invalid vars name %q", pkgName, k)
 		}
 	}
 	return ProxyPackage{Script: d.Script, Check: d.Check, Vars: d.Vars}, nil
 }
 
-func (d proxyDoc) proxy(name string) (Proxy, error) {
-	if !proxyNamePattern.MatchString(name) {
-		return Proxy{}, fmt.Errorf("proxy name %q must start with a letter, then lowercase letters, digits or -, at most 24 characters long", name)
+func (d proxyDoc) proxy(proxyName string) (Proxy, error) {
+	if !name.User.MatchString(proxyName) {
+		return Proxy{}, fmt.Errorf("proxy name %q must start with a letter, then lowercase letters, digits or -, at most 24 characters long", proxyName)
 	}
 	p := Proxy{
 		Package: d.Package, Binary: d.Binary, SystemBinary: d.SystemBinary, AgentCommand: d.AgentCommand,
@@ -283,20 +265,20 @@ func (d proxyDoc) proxy(name string) (Proxy, error) {
 		p.RunsIn = EmptyDirectory
 	}
 	if p.RunsIn != EmptyDirectory && p.RunsIn != AgentDirectory {
-		return Proxy{}, fmt.Errorf("proxy %q: runs_in must be %q or %q, got %q", name, EmptyDirectory, AgentDirectory, p.RunsIn)
+		return Proxy{}, fmt.Errorf("proxy %q: runs_in must be %q or %q, got %q", proxyName, EmptyDirectory, AgentDirectory, p.RunsIn)
 	}
 	if p.AgentCommand == "" {
-		return Proxy{}, fmt.Errorf("proxy %q: agent_command is required", name)
+		return Proxy{}, fmt.Errorf("proxy %q: agent_command is required", proxyName)
 	}
 	if !agentCommandPattern.MatchString(p.AgentCommand) {
-		return Proxy{}, fmt.Errorf("proxy %q: agent_command %q must be a bare name the agent can type", name, p.AgentCommand)
+		return Proxy{}, fmt.Errorf("proxy %q: agent_command %q must be a bare name the agent can type", proxyName, p.AgentCommand)
 	}
-	if err := p.checkBinary(name); err != nil {
+	if err := p.checkBinary(proxyName); err != nil {
 		return Proxy{}, err
 	}
 	for _, rule := range p.Deny {
 		if len(strings.Fields(rule)) == 0 {
-			return Proxy{}, fmt.Errorf("proxy %q: deny has an empty rule", name)
+			return Proxy{}, fmt.Errorf("proxy %q: deny has an empty rule", proxyName)
 		}
 	}
 	return p, nil
@@ -327,21 +309,8 @@ func (p Proxy) checkBinary(name string) error {
 // SaveProxiesActive writes proxies.active in the config.yaml in dir. Everything
 // else in the file, including comments and the definitions, is kept.
 func SaveProxiesActive(dir string, active []string) error {
-	path := filepath.Join(dir, BaseFile)
-	data, mode, _, err := readOptional(path)
-	if err != nil {
-		return err
-	}
-	out, err := editRoot(data, func(root *yaml.Node) error {
-		sec := ensureMapping(root, "proxies")
-		if sec == nil {
-			return errors.New("proxies must be a mapping")
-		}
-		setList(sec, "active", active)
+	return editSection(dir, "proxies", func(sec *yaml.Node) error {
+		setKey(sec, "active", list(active))
 		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	return writeAtomic(path, out, mode)
 }

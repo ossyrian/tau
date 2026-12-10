@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -56,8 +57,6 @@ func newHost(t *testing.T) Host {
 	return Host{Proxies: proxies(), Members: members(t), Secrets: fakeSecrets(t, nil)}
 }
 
-func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
-
 func TestOnlyProxiesSomeProfileUsesNeedAServer(t *testing.T) {
 	h := newHost(t)
 	if got := h.Used(); !reflect.DeepEqual(got, []string{"aws-dev", "aws-prod", "git", "tf"}) {
@@ -93,11 +92,11 @@ func TestEachProfileMayCallOnlyTheProxiesItChose(t *testing.T) {
 	h := newHost(t)
 	prod, _ := h.Bootstrap("aws-prod", false)
 	work := prof(t, "work")
-	if !reflect.DeepEqual(prod.Users, map[string][]string{itoa(work.UID): {"aws-prod"}}) {
+	if !reflect.DeepEqual(prod.Users, map[int][]string{work.UID: {"aws-prod"}}) {
 		t.Errorf("prod users %v", prod.Users)
 	}
 	dev, _ := h.Bootstrap("aws-dev", false)
-	if !reflect.DeepEqual(dev.Users, map[string][]string{"1000": {"aws-dev"}}) {
+	if !reflect.DeepEqual(dev.Users, map[int][]string{1000: {"aws-dev"}}) {
 		t.Errorf("dev users %v", dev.Users)
 	}
 }
@@ -106,13 +105,13 @@ func TestAnAgentDirectoryProxyIsCallableOnlyByProfilesWithTheSharedWorkspace(t *
 	h := newHost(t)
 	git, _ := h.Bootstrap("git", false)
 	work := prof(t, "work") // isolated workspace, chose git
-	if _, ok := git.Users[itoa(work.UID)]; ok {
+	if _, ok := git.Users[work.UID]; ok {
 		t.Errorf("an isolated profile may call git: %v", git.Users)
 	}
-	if !reflect.DeepEqual(git.Users["1000"], []string{"git"}) {
+	if !reflect.DeepEqual(git.Users[1000], []string{"git"}) {
 		t.Errorf("users %v", git.Users)
 	}
-	if !reflect.DeepEqual(git.Roots["1000"], []string{SharedWorkspacePath}) {
+	if !reflect.DeepEqual(git.Roots[1000], []string{SharedWorkspacePath}) {
 		t.Errorf("roots %v", git.Roots)
 	}
 	if !git.Proxies["git"].InWorkspace {
@@ -212,25 +211,6 @@ func TestShimScriptCallsTheProxyWithoutAShellExpansionOfArguments(t *testing.T) 
 	}
 }
 
-func TestCheckRefusesPackagelessNamesThatCannotBeUsers(t *testing.T) {
-	h := newHost(t)
-	if err := h.Check(); err != nil {
-		t.Errorf("good config refused: %v", err)
-	}
-	h.Proxies.Defs["Bad_Name"] = config.Proxy{SystemBinary: "/bin/x", AgentCommand: "x"}
-	if err := h.Check(); err == nil || !strings.Contains(err.Error(), "Bad_Name") {
-		t.Errorf("got %v", err)
-	}
-}
-
-func TestCheckRefusesAProxyWhosePackageIsMissing(t *testing.T) {
-	h := newHost(t)
-	delete(h.Proxies.Packages, "aws-cli")
-	if err := h.Check(); err == nil || !strings.Contains(err.Error(), "aws-cli") {
-		t.Errorf("got %v", err)
-	}
-}
-
 func TestAProfileThatNamesAProxyNobodyDefinedGetsNoServerForIt(t *testing.T) {
 	h := newHost(t)
 	h.Members = append(h.Members, Member{Profile: prof(t, "ghostly"), Active: []string{"ghost"}})
@@ -245,7 +225,7 @@ func TestCheckRefusesTwoProxiesThatShareAUID(t *testing.T) {
 	seen := map[int]string{}
 	var a, b string
 	for i := 0; i < 200000 && b == ""; i++ {
-		n := "p" + strings.Repeat("x", i%5) + itoa(i)
+		n := "p" + strings.Repeat("x", i%5) + strconv.Itoa(i)
 		if prev, ok := seen[UIDFor(n)]; ok {
 			a, b = prev, n
 		}

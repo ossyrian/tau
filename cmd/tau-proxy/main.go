@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ossyrian/tau/internal/name"
 	"github.com/ossyrian/tau/internal/proxy"
 )
 
@@ -25,11 +27,11 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: tau-proxy serve|reload|up NAME, tau-proxy call COMMAND -- ARGS, tau-proxy list")
+		return errors.New("usage: tau-proxy serve|reload|up NAME, tau-proxy call COMMAND -- ARGS, tau-proxy list")
 	}
 	switch args[0] {
 	case "serve", "reload", "up":
-		if len(args) < 2 || !proxy.ValidName(args[1]) {
+		if len(args) < 2 || !name.User.MatchString(args[1]) {
 			return fmt.Errorf("usage: tau-proxy %s NAME", args[0])
 		}
 		switch args[0] {
@@ -48,11 +50,7 @@ func run(args []string) error {
 }
 
 func serve(name string) error {
-	b, err := proxy.ReadBootstrap(os.Stdin)
-	if err != nil {
-		return err
-	}
-	cfg, err := b.Config()
+	cfg, err := proxy.ReadBootstrap(os.Stdin)
 	if err != nil {
 		return err
 	}
@@ -100,7 +98,7 @@ func list() error {
 // typed. It finds the one proxy this caller has for it.
 func call(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: tau-proxy call COMMAND -- ARGS")
+		return errors.New("usage: tau-proxy call COMMAND -- ARGS")
 	}
 	command, rest := args[0], args[1:]
 	if len(rest) > 0 && rest[0] == "--" {

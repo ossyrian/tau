@@ -24,14 +24,6 @@ func TestBadNamesAreRefused(t *testing.T) {
 	}
 }
 
-func TestMergeEnvPutsMintedValuesOverStoredOnes(t *testing.T) {
-	got := MergeEnv([]Var{{Key: "A", Value: "stored"}, {Key: "B", Value: "only-stored"}}, []Var{{Key: "A", Value: "minted"}, {Key: "C", Value: "only-minted"}})
-	want := map[string]string{"A": "minted", "B": "only-stored", "C": "only-minted"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v", got)
-	}
-}
-
 func TestParseMintedReadsKeyValueLinesAndExportPrefix(t *testing.T) {
 	out := "export AWS_ACCESS_KEY_ID=AKIA\nAWS_SECRET_ACCESS_KEY=abc=def\n\n# comment\nnot a pair\nexport  X = 1\n"
 	got := ParseMinted(out)

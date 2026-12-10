@@ -5,9 +5,12 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/ossyrian/tau/internal/config"
 )
 
 // fakeDocker records `docker exec` calls and their stdin.
@@ -70,19 +73,19 @@ func callsAs(f *fakeDocker, user string) []string {
 }
 
 // docFor returns the document written to a proxy's pipe or sent to its reload.
-func docFor(t *testing.T, f *fakeDocker, name string) (Bootstrap, bool) {
+func docFor(t *testing.T, f *fakeDocker, name string) (Config, bool) {
 	t.Helper()
 	for i, c := range f.calls {
 		j := strings.Join(c, " ")
 		if strings.Contains(j, "-u "+UserFor(name)+" ") && (strings.Contains(j, "cat >") || strings.Contains(j, "tau-proxy reload")) {
-			var b Bootstrap
+			var b Config
 			if err := json.Unmarshal([]byte(f.stdin[i]), &b); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
 			return b, true
 		}
 	}
-	return Bootstrap{}, false
+	return Config{}, false
 }
 
 func launched(f *fakeDocker, name string) bool {
@@ -152,7 +155,7 @@ func TestUsersAreMadeBeforeAnyServerStarts(t *testing.T) {
 			t.Errorf("setup script lacks %q:\n%s", want, script)
 		}
 	}
-	if !strings.Contains(script, itoa(UIDFor("aws-dev"))) {
+	if !strings.Contains(script, strconv.Itoa(UIDFor("aws-dev"))) {
 		t.Errorf("the uid is not fixed:\n%s", script)
 	}
 }
@@ -468,9 +471,11 @@ func TestShimsAreWrittenOncePerAgentCommand(t *testing.T) {
 func TestCheckRunsBeforeAnythingHappens(t *testing.T) {
 	f := &fakeDocker{}
 	s := supervisor(t, f)
-	delete(s.Host.Proxies.Packages, "aws-cli")
+	a, b := collidingNames()
+	s.Host.Proxies.Defs[a] = config.Proxy{SystemBinary: "/bin/a", AgentCommand: a}
+	s.Host.Proxies.Defs[b] = config.Proxy{SystemBinary: "/bin/b", AgentCommand: b}
 	if err := s.Start(); err == nil {
-		t.Error("a missing package was accepted")
+		t.Error("two proxies with one uid were accepted")
 	}
 	if len(f.calls) != 0 {
 		t.Errorf("docker was called: %v", f.calls)
