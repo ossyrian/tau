@@ -194,7 +194,7 @@ func TestClickFindsTheRightRowAfterTheTableHasScrolled(t *testing.T) {
 		keys[i] = fmt.Sprintf("row-%02d", i)
 	}
 	p := newTestPicker(60, 6, keys...) // 5 body lines
-	for i := 0; i < 12; i++ {
+	for range 12 {
 		p.Update(key("down"))
 	}
 	for line := 1; line <= 5; line++ {

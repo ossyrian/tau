@@ -167,7 +167,7 @@ func TestTheSessionsListShowsEachSessionsEffort(t *testing.T) {
 	m := newRoot(t, f)
 	open(t, m, "sessions")
 	var header, mainRow string
-	for _, l := range strings.Split(screen(m), "\n") {
+	for l := range strings.SplitSeq(screen(m), "\n") {
 		switch {
 		case strings.Contains(l, "EFFORT"):
 			header = l
