@@ -25,6 +25,5 @@ To reach a session you did not spawn, such as the user's `main`, use `session_li
 ## Delegation
 
 - Put the text to process in `text`. Long and multi-line text is safe.
-- Do not have a subagent spawn its own subagents.
 - For a job longer than 3 minutes, raise `timeoutMs`, or send with `wait: false` and collect with `subagent_wait`.
 - When a subagent goes wrong mid-run, correct it with `subagent_send` and `steer: true`. To catch that without polling, register a pattern with `subagent_alert_add`.

@@ -22,7 +22,7 @@ import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { STATE_DIR, ensureStateDir, genId } from "./state.ts";
+import { STATE_DIR, ensureStateDir, genId, refuseNestedSubagent } from "./state.ts";
 import { type BeaconEvent, cap, readBeaconEvents, removeBeacon, spill } from "./beacon-store.ts";
 import {
 	type SubagentRecord,
@@ -214,6 +214,8 @@ async function createSession(opts: CreateOptions, ctx: ExtensionContext): Promis
 	if (!isTmuxAvailable()) {
 		throw new Error("Not running inside tmux. Subagent sessions need the tau tmux server.");
 	}
+	const nested = refuseNestedSubagent();
+	if (nested) throw new Error(nested);
 	rejectCredentialOverrides(opts.extraArgs ?? []);
 	const resolvedModel = await resolveModel(opts.model, ctx);
 	ensureStateDir();

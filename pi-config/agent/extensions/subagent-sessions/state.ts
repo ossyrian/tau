@@ -21,3 +21,9 @@ export function ensureStateDir(): void {
 export function genId(): string {
 	return Math.random().toString(16).slice(2, 10).padStart(8, "0");
 }
+
+/** Why this session may not start a subagent, or undefined. A subagent's env carries PI_SUBAGENT_ID. */
+export function refuseNestedSubagent(env: Readonly<Record<string, string | undefined>> = process.env): string | undefined {
+	if (!env.PI_SUBAGENT_ID) return undefined;
+	return "You are a subagent, and a subagent does not start subagents. Do the work yourself, or report back to the session that started you.";
+}
