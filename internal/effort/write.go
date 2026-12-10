@@ -70,19 +70,16 @@ var legacyLineRef = regexp.MustCompile(`\bline (\d+)\b`)
 type Migrated struct {
 	// Decisions is how many lines became decided events.
 	Decisions int
-	// Starts is how many start lines were dropped: every event names the
-	// session that wrote it, so they hold nothing more.
+	// Starts is how many start lines were dropped.
 	Starts int
 	// Backup is the log as it was.
 	Backup string
 }
 
-// Migrate rewrites the named effort's log from the lines of the time before
-// events had types: each decision becomes a decided event with a new id, and
-// "line N" in its evidence becomes the event that line became. Lines that are
-// events already stay as they are. It refuses a log with a line that is
-// neither, and keeps the old log next to the new one. It is the one time a
-// log is rewritten.
+// Migrate rewrites a log written before events had types. Each decision
+// becomes a decided event with a new id, and "line N" in its evidence names
+// that line's event. Events stay as they are. It refuses a log with a line
+// that is neither, and keeps the old log as Backup.
 func (s *Store) Migrate(effortName string) (Migrated, error) {
 	e, err := s.Get(effortName)
 	if err != nil {
@@ -148,8 +145,8 @@ func (s *Store) Migrate(effortName string) (Migrated, error) {
 	return m, os.Rename(tmp, e.Path)
 }
 
-// unchanged refuses a log that an agent appended to after Migrate read its
-// size bytes: renaming over it would lose the event.
+// unchanged refuses a log that grew past size bytes after Migrate read it.
+// Renaming over that log would lose the new event.
 func unchanged(e Effort, size int) error {
 	st, err := os.Stat(e.Path)
 	if err != nil {

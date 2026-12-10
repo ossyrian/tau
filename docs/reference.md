@@ -169,9 +169,9 @@ is an effort log, through `effort_log`.
 An effort's log is `~/.tau/efforts/<YYYY-MM-DD>-<name>.jsonl` on the host and
 `~/efforts/` in the container, per profile. The date is the day the effort started.
 The name is lowercase words joined by hyphens. Each line is one event, a JSON object.
-Every event is fully formed: it holds every field of its type, and no other. `TAXONOMY`
-in the `efforts` extension's `core.ts` defines the types, and a Go test checks that tau
-reads and writes the same fields.
+Every event holds every field of its type and no other field. `TAXONOMY` in the
+`efforts` extension's `core.ts` defines the types. A Go test checks that tau reads and
+writes the same fields.
 
 Every event has these fields:
 
@@ -183,8 +183,8 @@ Every event has these fields:
 | `actor` | who wrote it: `{"kind":"agent","session":…,"session_id":…}` or `{"kind":"human","user":…}` |
 
 An agent's `session` is the tmux session, the name `--to` takes. Its `session_id` is
-the Pi session id: a name can be used again, an id cannot. A human's `user` is
-`$USER` on the host.
+the Pi session id. A tmux session name can be used again, and a Pi session id cannot.
+A human's `user` is `$USER` on the host.
 
 | Type | Actor | Fields |
 |---|---|---|
@@ -202,8 +202,8 @@ characters, and takes any prefix of at least 4 characters that names only one ev
 A line that is not a fully formed event shows as one that is not an event.
 `tau efforts migrate NAME` rewrites a log from before events had types, once: each
 decision becomes a `decided` event with a new id, `line N` in its evidence becomes
-`event ID`, and the start lines go, since every event names the session that wrote
-it. The old log stays next to it as `<file>.pre-migrate`.
+`event ID`, and the start lines go. Every event names the session that wrote it, so a
+start line adds nothing. The old log stays next to it as `<file>.pre-migrate`.
 
 What enforces the rules:
 

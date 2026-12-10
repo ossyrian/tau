@@ -15,8 +15,7 @@ import (
 )
 
 // The types of event. TAXONOMY in pi-config/agent/extensions/efforts/core.ts
-// is the source of these names and of every event's fields; a test checks
-// that this file matches it.
+// defines them and their fields. A test checks that this file matches it.
 const (
 	Decided   = "decided"
 	Annotated = "annotated"
@@ -52,29 +51,26 @@ var (
 	verdicts = []string{Good, Bad, Neutral}
 )
 
-// Event is one line of a log. Every event holds every field of its type:
-// none is optional, so each one reads on its own.
+// Event is one line of a log. Every event holds every field of its type.
 type Event struct {
 	ID    string
 	TS    time.Time
 	Type  string
 	Actor Actor
-	// Phase, Decision, Evidence and Result are a decided event's: a decision
-	// and the artifact that shows it, never the reasoning. A reason that
-	// matters belongs in code, a test or a commit, which the evidence names.
+	// Phase, Decision, Evidence and Result belong to a decided event.
 	Phase, Decision, Evidence, Result string
 	// Event is the id of the event an annotation is about.
 	Event string
-	// Verdict is an annotation's: Good, Bad or Neutral.
+	// Verdict is an annotation's Good, Bad or Neutral.
 	Verdict string
-	// Comment is an annotation's, which may be empty, or a comment's on the
-	// effort as a whole.
+	// Comment belongs to an annotation, where it may be empty, or to a
+	// comment on the effort.
 	Comment string
 }
 
-// Actor is who wrote an event. An agent is the tmux session the user gives
-// tau to reach it and the Pi session's id: a session name can be used again,
-// an id cannot. A human is the host user.
+// Actor is who wrote an event. An agent is a tmux session and a Pi session
+// id. A tmux session name can be used again, and a Pi session id cannot. A
+// human is the host user.
 type Actor struct {
 	Kind, Session, SessionID, User string
 }
@@ -87,7 +83,7 @@ func (a Actor) Name() string {
 	return a.User
 }
 
-// Short is how tau shows an event's id, as git shows a commit's.
+// Short is the first 8 characters of an event's id, which tau shows.
 func Short(id string) string { return id[:min(len(id), 8)] }
 
 // MinRef is the shortest prefix of an id that names an event.
@@ -280,10 +276,9 @@ func exactKeys(raw map[string]json.RawMessage, want []string) error {
 // Columns are the titles of Cells, in order.
 var Columns = []string{"ID", "TIME", "BY", "TYPE", "PHASE", "WHAT", "EVIDENCE", "RESULT"}
 
-// Cells are an event's columns as text that is safe to draw in a terminal:
-// an agent wrote it, so escape sequences, control characters and line breaks
-// are removed. The time is in loc. An annotation's WHAT is its verdict and
-// comment, and its EVIDENCE the event it is about.
+// Cells are an event's columns, with escape sequences, control characters
+// and line breaks removed. The time is in loc. An annotation's WHAT is its
+// verdict and comment, and its EVIDENCE is the event it is about.
 func (e Event) Cells(loc *time.Location) []string {
 	cells := []string{Short(e.ID), e.TS.In(loc).Format("01-02 15:04"), clean(e.Actor.Name()), e.Type}
 	switch e.Type {

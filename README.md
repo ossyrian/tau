@@ -91,7 +91,7 @@ with the `effort_log` tool. The tool refuses when no effort applies, and agents 
 edit or delete an event. `--effort` with a name that
 matches no effort offers the efforts like it, or a new one. Feedback goes to one
 session, or to a new session when you leave out `--to`. Tau does not write feedback to
-the log; annotations and comments are how you add to it. An event is named by its
+the log. You add to the log with annotations and comments. An event is named by its
 id, or by any prefix of at least 4 characters that names only it. Killing a session ends its effort, and a new session of the same name starts
 on none. Recreating or stopping the container ends every session's effort. After 20
 model calls with changes and no log line, the agent gets a reminder. It tells the
@@ -132,8 +132,8 @@ it. Click the selected row again for `enter`. The wheel scrolls the pane under t
 pointer.
 
 In efforts, the list of efforts is above and the selected effort's log is below. In
-the log, `g`, `b` and `n` annotate the event under the cursor as good, bad or neutral,
-with a comment that a neutral annotation needs. `c` comments on the effort. `x` or
+the log, `g`, `b` and `n` annotate the event under the cursor as good, bad or neutral.
+A neutral annotation needs a comment. `c` comments on the effort. `x` or
 `space` marks an event and `f` writes feedback on the marked events, or on the event
 under the cursor. Then you choose the session to send it to, or a new one. In the list, `n` starts an effort, `a` puts a session on it and `u` takes one off.
 In either pane, `e` shows the row under the cursor in full, as YAML, in a floating

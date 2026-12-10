@@ -26,11 +26,9 @@ const PHASE = /^[a-z][a-z0-9-]{0,23}$/;
 const LIMITS = { decision: 160, evidence: 200, result: 80 } as const;
 
 /**
- * What an effort log's events hold. Every event has the envelope's fields,
- * its actor has the fields of its kind, and it has every field of its type:
- * none is optional. Agents write decided events through effort_log; tau
- * writes the human ones. internal/effort reads and writes the same fields,
- * and its tests check them against this.
+ * The fields of an effort log's events. Every event has the envelope's
+ * fields, its actor's fields and every field of its type. A test in
+ * internal/effort checks that tau uses the same fields.
  */
 export const TAXONOMY = {
 	envelope: ["id", "ts", "type", "actor"],
