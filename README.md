@@ -1,23 +1,26 @@
 # Tau
 
-(This project is meant to be an exercise in isolating sensitive information from an agent at the harness level. It is a work-in-progress; I don't (yet) claim a full hardened security model in this project.)
+Tau is an experiment in keeping secrets away from an agent with the container and
+processes around it, not with the agent's instructions. It is a work in progress. I
+don't claim that its security model is hardened yet.
 
 Tau runs the [Pi](https://pi.dev) coding agent in a Docker container. It is a Go
 binary with a CLI (`tau`) and a terminal UI (`tau -i`). Pi does the agent work. Tau
 builds the container, mounts your files into it, and keeps credentials out of the
 agent's reach.
 
-Requirements: Docker with BuildKit, Go to build the binary, rsync for workspaces.
+Requirements: Docker with BuildKit, Go to build the binary, and rsync for workspaces.
 
 ## Why it works this way
 
-- **A container.** The agent can break its own environment and you recreate it. Only
-  mounted directories persist.
+- **A container.** If the agent breaks its environment, you recreate the container.
+  Only mounted directories persist.
 - **Credentials live in proxies.** If the agent holds a token, the token ends up in
-  its context. A credentialed CLI (`aws`, `gh`, `linear`, `slack`) is a *proxy*: a
-  server running as a separate OS user holds the credential. The agent types the
-  command as usual, a shim forwards it, and the agent gets the output. Use scoped
-  credentials. Tau does not stop an agent that runs code as the proxy user on purpose.
+  its context. So a CLI that needs credentials, such as `aws`, `gh`, `linear` or
+  `slack`, is a *proxy*. A server that runs as a separate OS user holds the
+  credential. The agent types the command as usual, a shim forwards it, and the agent
+  gets the output. Use scoped credentials. Tau does not stop an agent that runs code
+  as the proxy user on purpose.
 - **Profiles.** A profile is an OS user in the same container with its own Pi config,
   skills, environment, sessions and proxy choices. Use one for prod credentials and
   another for dev.
@@ -25,8 +28,8 @@ Requirements: Docker with BuildKit, Go to build the binary, rsync for workspaces
   proxies. `tau build` turns it into the image. `config.runtime.yaml` is meant to hold
   packages added after the build, and `tau packages diff` compares it to `config.yaml`.
   Nothing writes it yet.
-- **Pi stays Pi.** Tau does not wrap its behaviour. It ships a few extensions and
-  skills (`pi-config/`) and copies them into `~/.tau/pi/` on start.
+- **Pi runs unchanged.** Tau does not wrap Pi. It ships a few extensions and skills
+  in `pi-config/` and copies them into `~/.tau/pi/` on start.
 
 ## Use
 
@@ -47,46 +50,52 @@ Run `tau -h` for the other commands:
 |---|---|
 | `packages` | list, diff and resolve installed packages |
 | `skills` | choose which host skills the agent loads |
-| `workspace` | add a project as a copy, or `--live` to mount the real directory |
-| `profile` | create profiles and set their workspace mode |
-| `proxy` | list, activate, deactivate, refresh and reload proxies; set their variables |
-| `env` | set the profile's environment variables |
+| `workspaces` | add a project as a copy, or `--live` to mount the real directory |
+| `profiles` | create profiles and set their workspace mode |
+| `proxies` | list, activate, deactivate, refresh and reload proxies, and set their variables |
 
 `tau workspaces cd NAME` and `tau workspaces add` print the host path, so
 `cd "$(tau workspaces cd NAME)"` changes your shell's directory.
 
 ## The terminal UI
 
-`tau -i` shows the menu ("tau") on the left and the chosen section on the right.
-Sections with a list have two panes: the list above, and details below.
+`tau -i` shows the menu on the left and the chosen section on the right. A section
+with a list has two panes. The list is above, and the details are below.
 
 | Keys | Does |
 |---|---|
 | `tab`, `shift+tab` | move the focus through the menu and each pane |
 | `h` `l` or `←` `→` | move between the menu and the main area |
 | `j` `k` or `↓` `↑` | move the cursor, scroll the detail pane, or pick a section in the menu |
-| `1`–`9` | open a section |
+| `1` to `9` | open a section |
 | `/` | filter a list; `esc` clears it |
 | `enter` | act on the selected row (attach, edit, open variables) |
 | `q`, `ctrl+c` | quit |
 
-The mouse works too. Click a menu item to open it, and a row to select it; click
-the selected row again for `enter`. The wheel scrolls the pane under the pointer.
-In sessions, the list takes a third of the height and the selected session's screen
-two thirds, in the colours the session draws, refreshed four times a second. The
-screen pane starts in normal mode, where the keys above navigate. `ctrl+i` there
-starts insert mode: every key you type, and any text you paste, goes to the session
-(`enter`, arrows, `tab`, `ctrl+c` and the rest). `ctrl+n` returns to normal mode.
+You can also use the mouse. Click a menu item to open it, and click a row to select
+it. Click the selected row again for `enter`. The wheel scrolls the pane under the
+pointer.
+
+In sessions, the list takes a third of the height. The selected session's screen takes
+the other two thirds, in the colours the session draws, and refreshes four times a
+second. The screen pane starts in normal mode, where the keys above navigate. `ctrl+i`
+there starts insert mode. In insert mode, every key you type and any text you paste go
+to the session, including `enter`, the arrows, `tab` and `ctrl+c`. `ctrl+n` returns to
+normal mode.
 Insert mode also ends when the focus leaves the pane. A terminal that cannot tell
 `ctrl+i` from `tab` will not start insert mode. `enter` in the list still attaches.
 
-Each section lists its own keys on the bottom line. Common ones: `x` or `space`
-toggles a skill, `t` or `space` toggles a proxy, `e` opens a skill in `$EDITOR`
-(or edits a variable), `d` kills a session or deletes, `n` is new.
+Each section lists its own keys on the bottom line. The common keys are:
+
+- `x` or `space` toggles a skill, and `t` or `space` toggles a proxy.
+- `e` opens a skill in `$EDITOR`, or edits a variable.
+- `d` kills a session or deletes the selected item.
+- `n` creates a new item.
 
 ## Files
 
-Everything per user is under `~/.tau/` (`TAU_HOME`). Nothing there is tracked.
+All per-user state is under `~/.tau/`, or under `$TAU_HOME` when it is set. Git does
+not track any of it.
 
 | Host | Container | Holds |
 |---|---|---|
@@ -102,18 +111,20 @@ Everything per user is under `~/.tau/` (`TAU_HOME`). Nothing there is tracked.
 ## Pasting images
 
 Press Ctrl+V in an attached session, as in Pi on its own. The container has no
-clipboard, so `tau` copies the image on your clipboard to `~/.tau/share/clipboard/image.png`
-(`osascript` on macOS, `wl-paste` or `xclip` on Linux) just before Pi sees the key. An `xclip`
-stand-in in the image gives that file to Pi. The file is removed when you detach.
+clipboard. So just before Pi sees the key, `tau` copies the image on your clipboard to
+`~/.tau/share/clipboard/image.png`. It uses `osascript` on macOS, and `wl-paste` or
+`xclip` on Linux. An `xclip` stand-in in the image gives that file to Pi. `tau`
+deletes the file when you detach.
 
-This works only when you attach through `tau` (`tau new`, `tau attach`, or the
-terminal UI), not through a raw `docker exec` or `tmux attach`. A new image needs `tau build`
+This works only when you attach through `tau new`, `tau attach` or the terminal UI. It
+does not work through `docker exec` or `tmux attach`. A new image needs `tau build`
 and `tau restart`.
 
 ## Colours
 
-Sessions run with `COLORTERM=truecolor`, so Pi sends 24-bit colour. Without it Pi drops
-to 256 colours, and soft themes such as Everforest blur into a few shades.
+Sessions run with `COLORTERM=truecolor`, so Pi sends 24-bit colour. Without it, Pi uses
+256 colours, and the close shades of a low-contrast theme such as Everforest become
+the same colour.
 
 Tau ships two Pi additions in `pi-config/agent`:
 
@@ -162,12 +173,14 @@ proxies:
 `git` and `gh` are proxies. The `GITHUB_TOKEN`, git identity and credential helper live
 in `~/.tau/secrets/git.env` and `gh.env`, and the container has no token of its own.
 Both proxies run in the workspace, so they work only there. Scope the token to the repos
-the agent should reach and protect the branches. The agent pushes a branch and opens a PR. You merge it. The
-`git-guard` extension blocks git in `~/share`, PR merges, `--no-verify`, changes to
-`core.hooksPath` and `pre-commit install`, which catches accidents only. Branch protection is the real limit.
+the agent should reach, and protect the branches. The agent pushes a branch and opens a
+PR. You merge it.
+
+The `git-guard` extension blocks git in `~/share`, PR merges, `--no-verify`, changes to
+`core.hooksPath` and `pre-commit install`. It stops accidents, not an agent that works
+around it. Branch protection on GitHub enforces the limit.
 
 ## Not ported yet
 
 These still exist only in the old bash script (`git show HEAD:tau`): `gitconfig`
-and `migrate`. `docs/reference.md` has the detailed
-reference.
+and `migrate`. `docs/reference.md` has the detailed reference.
