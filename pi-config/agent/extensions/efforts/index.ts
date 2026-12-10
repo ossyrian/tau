@@ -9,9 +9,8 @@
  *
  * When an effort applies, the system prompt names it and its log, the footer
  * shows it, effort_log appends to the log, and a reminder follows a long
- * stretch of work with no log line. The guard keeps the log append-only and
- * TAU_EFFORT_FROM out of the agent's hands. The tau-efforts skill says when
- * to log.
+ * stretch of work with no decision logged. The guard keeps the log
+ * append-only and TAU_EFFORT_FROM out of the agent's hands.
  */
 
 import * as fs from "node:fs";
@@ -161,7 +160,7 @@ export default function (pi: ExtensionAPI) {
 		pi.sendMessage(
 			{
 				customType: "effort-reminder",
-				content: `${REMIND_EVERY} model calls have passed since the last line in the log of the effort ${effortName(file)}. If the work since then holds a decision the log lacks, log it with its evidence. A decision is something a later session needs to know, such as a fork chosen, a unit finished with its check, a pivot or revert, or a blocker. A routine step is not one, even when it was the last thing you did. If nothing qualifies, carry on without logging.`,
+				content: `${REMIND_EVERY} model calls have passed since this session last logged a decision to the effort ${effortName(file)}. If the work since then holds a decision the log lacks, log it with its evidence. A decision is something a later session needs to know, such as a fork chosen, a unit finished with its check, a pivot or revert, or a blocker. A routine step is not one, even when it was the last thing you did. If nothing qualifies, carry on without logging.`,
 				display: true,
 			},
 			{ deliverAs: "steer" },

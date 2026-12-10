@@ -111,7 +111,7 @@ func (a *App) effortsCmd() *cobra.Command {
 
 	annotate := &cobra.Command{
 		Use: "annotate EFFORT EVENT good|bad|neutral [COMMENT...]", Short: "write your verdict on an event to an effort's log",
-		Long: "Write your verdict on an event to an effort's log, with a comment. EVENT is the ID in tau efforts show. A neutral verdict needs a comment. Every later session reads it in the log.",
+		Long: "Write your verdict on an event to an effort's log, with a comment. EVENT is the ID in tau efforts show. A neutral verdict needs a comment. To have a session act on it, send the session feedback.",
 		Args: cobra.MinimumNArgs(3),
 		RunE: func(_ *cobra.Command, args []string) error {
 			verdict, ok := map[string]string{"good": effort.Good, "bad": effort.Bad, "neutral": effort.Neutral}[args[2]]
@@ -129,7 +129,7 @@ func (a *App) effortsCmd() *cobra.Command {
 
 	comment := &cobra.Command{
 		Use: "comment EFFORT COMMENT...", Short: "write your comment on an effort to its log",
-		Long: "Write your comment on an effort as a whole to its log. Every later session reads it in the log.",
+		Long: "Write your comment on an effort as a whole to its log. To have a session act on it, send the session feedback.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
 			e, err := a.p.Efforts.Comment(args[0], strings.Join(args[1:], " "))

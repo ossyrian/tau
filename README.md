@@ -65,7 +65,8 @@ sessions and repos. Its log, `~/.tau/efforts/<date>-<name>.jsonl`, is the single
 source of truth for it. Each line is one event, and every event has an id. An agent
 records a decision as a `decided` event. You record your verdict on an event, `good`,
 `bad` or neutral, as an `annotated` event, and a remark on the whole effort as a
-`commented` event. Every later session reads them in the log. A decision holds no
+`commented` event. They are your record for judging the work. To have a session act on
+one, send it feedback. A decision holds no
 reasoning. A reason belongs in code, a test or a commit, and the evidence points at it.
 
 ```bash
@@ -95,7 +96,7 @@ the log. You add to the log with annotations and comments. You name an event by
 its id, or by any prefix of at least 4 characters that names only it. Agents and the
 messages tau sends them use the full id. Killing a session ends its effort, and a new session of the same name starts
 on none. Recreating or stopping the container ends every session's effort. After 20
-model calls with changes and no log line, the agent gets a reminder. It tells the
+model calls with changes and no decision logged, the agent gets a reminder. It tells the
 agent to log any decision the log lacks, and not to log a routine step.
 
 ## The terminal UI

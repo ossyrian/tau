@@ -233,8 +233,8 @@ What enforces the rules:
   off the sessions started from it too. This holds however the subagent was
   started, through `subagent-sessions` or a plain `tmux new-session`. The guard blocks
   `bash` commands that name `TAU_EFFORT_FROM`.
-- **Reminder.** When 20 model calls pass with no log line, and the session wrote,
-  edited or ran a command that is not a read since its last line, the extension tells
+- **Reminder.** When 20 model calls pass with no decision logged by the session, and it wrote,
+  edited or ran a command that is not a read since then, the extension tells
   the agent to log any decision the log lacks, meaning something a later session needs
   to know. A routine step is not one, even the last one. When nothing qualifies, the
   agent carries on without logging.
@@ -257,8 +257,8 @@ the kernel enforces is the profile: give work that must stay apart its own profi
 
 The system prompt names the agent's effort and the log's path, and tells it to read the
 log and record decisions with `effort_log`. The `effort_log` description and
-the reminder say when to log. The `tau-efforts` skill says how to treat what you wrote
-in the log. The Pi footer shows the effort as the `effort` status, and a
+the reminder say when to log. The `tau-efforts` skill says how to log what the agent did about
+your feedback. The Pi footer shows the effort as the `effort` status, and a
 custom footer reads that status from `footerData`. `tau efforts feedback`, and `f` in
 the terminal UI, type one message into a session, or start a new session with the
 message as its first prompt. The message names the events and the log. Tau does not
