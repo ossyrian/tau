@@ -35,7 +35,8 @@ COPY tools/md2html/ /opt/tau/tools/md2html/
 # pi itself
 RUN npm install -g --ignore-scripts --no-fund --no-audit @earendil-works/pi-coding-agent
 
-# in-container tmux
+# in-container tmux. RGB makes tmux pass 24-bit colour to the outer terminal;
+# COLORTERM tells programs in a pane (Pi) that they may send it.
 RUN mkdir -p /etc/tau && \
     printf '%s\n' \
       'set -g status off' \
@@ -44,6 +45,7 @@ RUN mkdir -p /etc/tau && \
       'set -g detach-on-destroy on' \
       'set -g default-terminal "tmux-256color"' \
       'set -ga terminal-features ",*:RGB"' \
+      'set-environment -g COLORTERM truecolor' \
       'set -g extended-keys on' \
       'set -g extended-keys-format csi-u' \
       > /etc/tau/tmux.conf

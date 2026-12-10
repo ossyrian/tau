@@ -102,6 +102,22 @@ This works only when you attach through `tau` (`tau new`, `tau attach`, or the
 terminal UI), not through a raw `docker exec` or `tmux attach`. A new image needs `tau build`
 and `tau restart`.
 
+## Colours
+
+Sessions run with `COLORTERM=truecolor`, so Pi sends 24-bit colour. Without it Pi drops
+to 256 colours, and soft themes such as Everforest blur into a few shades.
+
+Tau ships two Pi additions in `pi-config/agent`:
+
+- `themes/everforest-dark-shiki.json`: Everforest, with code coloured as Shiki's
+  `everforest-dark` colours it. Pick it with `"theme": "everforest-dark-shiki"` in Pi's
+  `settings.json`.
+- `extensions/bash-highlight.ts`: colours the command in each `bash` tool call in the
+  theme's syntax colours. Pi draws it in one colour.
+
+Pi highlights code with highlight.js and gives a theme 9 syntax colours, so the match with
+Shiki is close but not exact.
+
 ## Proxies
 
 Define a proxy once in the default profile's `config.yaml`. Each profile lists the
