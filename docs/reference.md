@@ -153,7 +153,7 @@ tau            # with -i / on a terminal: the interactive interface
 | `~/share/` | ✅ Yes | File dropbox to the host (host `~/.tau/share`) — the way to hand files back |
 | `~/.treehouse/` | ✅ Yes | Treehouse worktree pools (host `~/.tau/treehouse`) |
 | `~/efforts/` | ✅ Yes | Effort logs (host `~/.tau/efforts`) |
-| `~/.effort/` | ✅ Yes, read-only | The effort each session works on (host `~/.tau/.effort`); only `tau` writes it |
+| `~/.effort/` | ✅ Yes | The effort each session works on (host `~/.tau/.effort`); written by `/effort` and `tau` |
 | `/tmp/`, `/home/pi` (rest) | ❌ No | Lost on restart |
 
 All host-side state lives under `~/.tau/` on the user's machine (`~/.tau/pi`,
@@ -185,10 +185,16 @@ the lines, and feedback names lines by those numbers.
 
 What enforces the rules:
 
-- **Who chooses the effort.** `tau` writes `~/.tau/.effort/<session>`, holding the
-  log's file name and the time tmux created the session. The container mounts that
-  directory read-only. `tau new --effort`, `tau efforts activate` and the terminal UI
-  write it. `tau kill` removes a session's file. Recreating or stopping the container
+- **Who chooses the effort.** `~/.tau/.effort/<session>` holds the log's file name,
+  or `""` for no effort, and the time tmux created the session. You write it with
+  `/effort NAME` and `/effort off` in Pi, `tau new --effort`, `tau efforts activate` and
+  `deactivate`, or the terminal UI. The agent cannot type a slash command, so `/effort`
+  is yours alone. A `tool_call` guard blocks the agent's `write`, `edit` and `bash`
+  commands that would change the directory, and `bash` commands that type `/effort`
+  into another session with `tmux send-keys`. `subagent-sessions` sends a message that
+  starts with `/effort` as a file to read, so it never runs as a command. The guard
+  matches commands by pattern, so a command written to get around it can still change
+  a file. `tau kill` removes a session's file. Recreating or stopping the container
   removes them all, since every session ends then.
 - **One session, for good.** An assignment holds only for a session with the recorded
   name and creation time. tmux keeps a session's creation time through a rename and
@@ -198,7 +204,8 @@ What enforces the rules:
   its own session, as `name@created`, at the front of `TAU_EFFORT_FROM` in its process
   environment, and sets tmux's `update-environment` option so tmux copies the variable
   into every session that one of Pi's commands starts. A session's effort is the first
-  one in that chain that the user assigned. This holds however the subagent was
+  choice in that chain. A choice of no effort counts, so turning a session off turns
+  off the sessions started from it too. This holds however the subagent was
   started, through `subagent-sessions` or a plain `tmux new-session`. The guard blocks
   `bash` commands that name `TAU_EFFORT_FROM`.
 - **Reminder.** When 20 model calls pass with no log line, and the session wrote,

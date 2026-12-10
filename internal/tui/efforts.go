@@ -432,7 +432,7 @@ func (s *effortsSection) act(e effort.Effort, session string) tea.Cmd {
 		})
 	case forDeactivate:
 		return run("deactivating "+e.Name, func() (string, error) {
-			_, _, err := prof.Efforts.Deactivate(session)
+			_, _, err := prof.DeactivateEffort(session)
 			return session + " works on no effort", err
 		})
 	}

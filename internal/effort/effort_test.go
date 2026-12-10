@@ -130,15 +130,41 @@ func TestActivateAssignsAnEffortToOneSessionUntilDeactivate(t *testing.T) {
 	if !slices.Equal(list[0].Sessions, []string{"main"}) {
 		t.Errorf("List gives the effort's sessions as %v", list[0].Sessions)
 	}
-	was, ok, err := s.Deactivate("main")
+	was, ok, err := s.Deactivate("main", mainAt)
 	if err != nil || !ok || was.Name != "svc" {
 		t.Errorf("deactivate %+v %v %v", was, ok, err)
 	}
 	if _, ok, _ := s.Of("main", mainAt); ok {
 		t.Error("still active")
 	}
-	if _, ok, err := s.Deactivate("main"); ok || err != nil {
+	if _, ok, err := s.Deactivate("main", mainAt); ok || err != nil {
 		t.Errorf("deactivating a session with none: %v %v", ok, err)
+	}
+	if list, _ := s.List(); len(list[0].Sessions) != 0 {
+		t.Errorf("a deactivated session is listed on the effort: %v", list[0].Sessions)
+	}
+}
+
+func TestADeactivatedSubagentInheritsNoEffortAndAForgottenOneDoes(t *testing.T) {
+	s := newStore(t)
+	s.New("svc")
+	s.Activate("svc", "main", mainAt)
+	chain := "main@1700000000"
+	if got, _, _ := s.For("sa-1", laterAt, chain); got.Name != "svc" {
+		t.Fatalf("sa-1 does not inherit: %q", got.Name)
+	}
+	s.Deactivate("sa-1", laterAt)
+	if got, ok, _ := s.For("sa-1", laterAt, chain); ok {
+		t.Errorf("a deactivated subagent still works on its spawner's effort %q", got.Name)
+	}
+	if got, _, _ := s.For("sa-1", laterAt.Add(time.Second), chain); got.Name != "svc" {
+		t.Error("deactivating sa-1 reached a later session of the same name")
+	}
+	if err := s.Forget("sa-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.For("sa-1", laterAt, chain); got.Name != "svc" {
+		t.Errorf("a forgotten subagent does not inherit again: %q", got.Name)
 	}
 }
 

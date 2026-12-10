@@ -23,6 +23,8 @@ import {
 	chainFor,
 	checkEntry,
 	ensureTmuxCarriesChain,
+	findLog,
+	LOG_FILE,
 	effortName,
 	effortsDir,
 	type EntryInput,
@@ -34,6 +36,7 @@ import {
 	rowsFor,
 	stateDir,
 	tmuxIdentity,
+	writeChoice,
 } from "./core.ts";
 
 const HOME = os.homedir();
@@ -55,7 +58,7 @@ function reply(text: string, isError = false) {
 }
 
 const NO_EFFORT =
-	"No effort applies to this session. Only the user assigns one, with `tau efforts activate EFFORT SESSION` or `tau new --effort`. Do not log, and do not ask to.";
+	"No effort applies to this session. Only the user assigns one, with /effort in Pi, `tau efforts activate EFFORT SESSION` or `tau new --effort`. Do not log, and do not ask to.";
 
 export default function (pi: ExtensionAPI) {
 	let shown: string | undefined;
@@ -76,6 +79,51 @@ export default function (pi: ExtensionAPI) {
 		if (timer) clearInterval(timer);
 		timer = setInterval(() => showStatus(ctx), STATUS_POLL_MS);
 		timer.unref?.();
+	});
+
+	/** The names of the efforts in ~/efforts, newest first. */
+	const effortNames = (): string[] => {
+		try {
+			return fs
+				.readdirSync(effortsDir(HOME))
+				.filter((f) => LOG_FILE.test(f))
+				.sort()
+				.reverse()
+				.map(effortName);
+		} catch {
+			return [];
+		}
+	};
+
+	pi.registerCommand("effort", {
+		description: "Show, set or turn off the effort this session works on: /effort, /effort NAME, /effort off",
+		getArgumentCompletions: (prefix: string) => {
+			const items = ["off", ...effortNames()].filter((n) => n.startsWith(prefix)).map((n) => ({ value: n, label: n }));
+			return items.length > 0 ? items : null;
+		},
+		handler: async (args: string, ctx: ExtensionContext) => {
+			const arg = args.trim();
+			if (!own) return ctx.ui.notify("/effort works only in a tau session.", "error");
+			if (arg === "") {
+				const file = currentLog();
+				const current = file ? `This session works on ${effortName(file)}.` : "This session works on no effort.";
+				const names = effortNames();
+				return ctx.ui.notify(`${current} Efforts: ${names.length ? names.join(", ") : "none yet; tau efforts new NAME starts one"}.`, "info");
+			}
+			let log = "";
+			if (arg !== "off") {
+				const found = findLog(effortsDir(HOME), arg);
+				if (!found) return ctx.ui.notify(`No effort ${arg}. tau efforts new ${arg} starts one.`, "error");
+				log = found;
+			}
+			try {
+				writeChoice(stateDir(HOME), own, log);
+			} catch (e) {
+				return ctx.ui.notify(`Cannot write ~/.effort: ${(e as Error).message}. tau restart gives the container the efforts mounts.`, "error");
+			}
+			showStatus(ctx);
+			ctx.ui.notify(log ? `This session and the sessions it starts work on ${arg}.` : "This session and the sessions it starts work on no effort.", "info");
+		},
 	});
 
 	pi.on("session_shutdown", () => {

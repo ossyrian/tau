@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { assignedLog, chainFor, checkEntry, effortName, guardBash, guardPath, LogReminder, parseIdentity, resolveLog, rowsFor } from "./core.ts";
+import { assignedLog, chainFor, checkEntry, effortName, findLog, guardBash, guardPath, LogReminder, parseIdentity, resolveLog, rowsFor, writeChoice } from "./core.ts";
 
 const HOME = "/home/pi";
 const entry = { phase: "infra", decision: "one region", evidence: "infra/main.tf:4", result: "applied" };
@@ -38,6 +38,30 @@ describe("assignedLog and resolveLog", () => {
 	it("prefers the nearest assignment", () => assert.equal(resolveLog(dir, "sa-9@900,main@100"), "2026-12-10-docs.jsonl"));
 	it("gives nothing when the spawner is gone", () => assert.equal(resolveLog(dir, "sa-1@200,main@99"), undefined));
 	it("names the effort", () => assert.equal(effortName("2026-12-10-new-service.jsonl"), "new-service"));
+});
+
+describe("writeChoice, the /effort command", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "effort-"));
+	const logs = fs.mkdtempSync(path.join(os.tmpdir(), "efforts-"));
+	fs.writeFileSync(path.join(logs, "2026-12-10-new-service.jsonl"), "");
+	const main = { name: "main", created: 100 };
+	it("finds an effort's log by name", () => {
+		assert.equal(findLog(logs, "new-service"), "2026-12-10-new-service.jsonl");
+		assert.equal(findLog(logs, "ghost"), undefined);
+		assert.equal(findLog(logs, "../x"), undefined);
+	});
+	it("sets the session's effort", () => {
+		writeChoice(dir, main, "2026-12-10-new-service.jsonl");
+		assert.equal(resolveLog(dir, "main@100"), "2026-12-10-new-service.jsonl");
+		assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "main"), "utf8")), { log: "2026-12-10-new-service.jsonl", created: 100 });
+	});
+	it("turns it off, and the session's subagents with it", () => {
+		writeChoice(dir, { name: "sa-1", created: 200 }, "");
+		assert.equal(resolveLog(dir, "sa-1@200,main@100"), undefined);
+		assert.equal(resolveLog(dir, "sa-2@300,sa-1@200,main@100"), undefined);
+		assert.equal(resolveLog(dir, "main@100"), "2026-12-10-new-service.jsonl");
+	});
+	it("leaves no temporary file behind", () => assert.deepEqual(fs.readdirSync(dir).sort(), ["main", "sa-1"]));
 });
 
 describe("LogReminder", () => {
@@ -129,14 +153,20 @@ describe("guards", () => {
 		{ command: "echo hi > /tmp/x", blocked: false },
 		{ command: "TAU_EFFORT_FROM=main@1 tmux new-session -d", blocked: true },
 		{ command: "env -u TAU_EFFORT_FROM pi", blocked: true },
+		{ command: "cat ~/.effort/main", blocked: false },
+		{ command: "echo '{}' > ~/.effort/main", blocked: true },
+		{ command: "rm /home/pi/.effort/main", blocked: true },
+		{ command: "tmux send-keys -t sa-1 '/effort svc' Enter", blocked: true },
+		{ command: "tmux send-keys -t sa-1 'run the tests' Enter", blocked: false },
 	];
 	for (const { command, blocked } of bash) {
 		it(`${blocked ? "blocks" : "allows"} ${command}`, () => {
 			const reason = guardBash(command, HOME);
 			assert.equal(reason !== undefined, blocked);
-			if (blocked) assert.match(reason ?? "", /effort_log|Only the user/);
+			if (blocked) assert.match(reason ?? "", /effort_log|Only the user|\/effort/);
 		});
 	}
 	it("blocks writing or editing a log", () => assert.match(guardPath("~/efforts/x.jsonl", HOME) ?? "", /append-only/));
+	it("blocks writing the effort state", () => assert.match(guardPath("~/.effort/main", HOME) ?? "", /\/effort/));
 	it("allows other paths", () => assert.equal(guardPath("/workspace/repo/a.go", HOME), undefined));
 });

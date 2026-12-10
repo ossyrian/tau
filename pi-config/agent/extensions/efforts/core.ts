@@ -76,24 +76,61 @@ export function chainFor(own: Identity | undefined, inherited: string | undefine
 
 /** The log file the user assigned to the session id names, or undefined. */
 export function assignedLog(dir: string, id: Identity): string | undefined {
+	return choiceFor(dir, id) || undefined;
+}
+
+/**
+ * The choice the user made for the session id names: a log file, "" for no
+ * effort, or undefined when no choice was made for that session.
+ */
+function choiceFor(dir: string, id: Identity): string | undefined {
 	let state: { log?: unknown; created?: unknown };
 	try {
 		state = JSON.parse(fs.readFileSync(path.join(dir, id.name), "utf8"));
 	} catch {
 		return undefined;
 	}
-	if (typeof state.log !== "string" || !LOG_FILE.test(state.log) || state.created !== id.created) return undefined;
+	if (state.created !== id.created || typeof state.log !== "string") return undefined;
+	if (state.log !== "" && !LOG_FILE.test(state.log)) return undefined;
 	return state.log;
 }
 
-/** The log of the nearest session in chain that the user assigned an effort to, or undefined. */
+/**
+ * The log of the nearest choice in chain, or undefined. A choice of no effort
+ * counts, so a session turned off, and every session started from it, works on
+ * none.
+ */
 export function resolveLog(dir: string, chain: string): string | undefined {
 	for (const link of chain.split(",")) {
 		const id = parseIdentity(link);
-		const log = id && assignedLog(dir, id);
-		if (log) return log;
+		const choice = id && choiceFor(dir, id);
+		if (choice !== undefined) return choice || undefined;
 	}
 	return undefined;
+}
+
+/** The log file of the effort named name in dir, or undefined. */
+export function findLog(dir: string, name: string): string | undefined {
+	let files: string[];
+	try {
+		files = fs.readdirSync(dir);
+	} catch {
+		return undefined;
+	}
+	return files.find((f) => LOG_FILE.exec(f)?.[1] === name);
+}
+
+/**
+ * Writes the user's choice for the session id names: a log file, or "" for no
+ * effort. It renames a new file over the old one, so a reader never sees half
+ * of it. Only the /effort command calls it; the guard keeps the agent's tools
+ * away from the state directory.
+ */
+export function writeChoice(dir: string, id: Identity, log: string): void {
+	fs.mkdirSync(dir, { recursive: true });
+	const tmp = path.join(dir, `.session-${process.pid}-${Date.now()}`);
+	fs.writeFileSync(tmp, JSON.stringify({ log, created: id.created }) + "\n", { mode: 0o644 });
+	fs.renameSync(tmp, path.join(dir, id.name));
 }
 
 export function effortName(file: string): string {
@@ -172,11 +209,18 @@ export function guardBash(command: string, home: string): string | undefined {
 	if (command.includes("TAU_EFFORT_FROM")) {
 		return "TAU_EFFORT_FROM is set by tau and tmux: a session started from this one works on its effort. Only the user changes which effort a session works on.";
 	}
-	if (!mentionsLogs(command, home)) return undefined;
-	if (/(^|[^<0-9&])>{1,2}|\b(sed|perl)\s+(-\w*\s+)*-i|\b(rm|mv|cp|truncate|tee|dd|install|ln)\b/.test(command)) {
-		return `${APPEND_ONLY} Read a log with cat or jq; record a decision with effort_log.`;
-	}
+	if (command.includes("send-keys") && command.includes("/effort")) return STATE_REASON;
+	if (!CHANGES.test(command)) return undefined;
+	if (mentionsState(command, home)) return STATE_REASON;
+	if (mentionsLogs(command, home)) return `${APPEND_ONLY} Read a log with cat or jq; record a decision with effort_log.`;
 	return undefined;
+}
+
+const CHANGES = /(^|[^<0-9&])>{1,2}|\b(sed|perl)\s+(-\w*\s+)*-i|\b(rm|mv|cp|truncate|tee|dd|install|ln|touch|chmod)\b/;
+const STATE_REASON = "~/.effort holds the effort the user chose for each session. Only the user changes it, with /effort in Pi or with tau.";
+
+function mentionsState(text: string, home: string): boolean {
+	return [`${home}/.effort`, "~/.effort", "$HOME/.effort", "${HOME}/.effort"].some((p) => text.includes(p)) || /(^|\s)cd\s+[^;&|]*\.effort\b/.test(text);
 }
 
 /** How many model calls may pass without a log line before a reminder. */
@@ -221,6 +265,8 @@ export class LogReminder {
 /** Why the write or edit tool may not touch target, or undefined. */
 export function guardPath(target: string, home: string): string | undefined {
 	const resolved = path.resolve(target.replace(/^~(?=\/|$)/, home));
-	if (resolved === effortsDir(home) || resolved.startsWith(effortsDir(home) + path.sep)) return APPEND_ONLY;
+	const within = (dir: string) => resolved === dir || resolved.startsWith(dir + path.sep);
+	if (within(effortsDir(home))) return APPEND_ONLY;
+	if (within(stateDir(home))) return STATE_REASON;
 	return undefined;
 }

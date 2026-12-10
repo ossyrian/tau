@@ -208,7 +208,7 @@ func (s *Store) assignments() (map[string][]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ok {
+		if ok && a.Log != "" {
 			out[a.Log] = append(out[a.Log], de.Name())
 		}
 	}
@@ -222,16 +222,24 @@ func checkSession(session string) error {
 	return nil
 }
 
-// Of returns the effort the user assigned to the session named session that
-// tmux created at created. A session whose effort's log is gone works on
-// none.
-func (s *Store) Of(session string, created time.Time) (Effort, bool, error) {
+// decided reads the choice made for the session named session that tmux
+// created at created: an effort, or none when the assignment's Log is "".
+// It is false when no choice was made for that session.
+func (s *Store) decided(session string, created time.Time) (assignment, bool, error) {
 	if err := checkSession(session); err != nil {
-		return Effort{}, false, err
+		return assignment{}, false, err
 	}
 	a, ok, err := s.assigned(session)
 	if err != nil || !ok || a.Created != created.Unix() {
-		return Effort{}, false, err
+		return assignment{}, false, err
+	}
+	return a, true, nil
+}
+
+// effortOf is the effort an assignment names. None, or a gone log, is none.
+func (s *Store) effortOf(a assignment) (Effort, bool, error) {
+	if a.Log == "" {
+		return Effort{}, false, nil
 	}
 	list, err := s.List()
 	if err != nil {
@@ -244,14 +252,27 @@ func (s *Store) Of(session string, created time.Time) (Effort, bool, error) {
 	return list[i], true, nil
 }
 
-// For returns the effort a session works on: the one the user assigned to
-// it, else the nearest one in chain. The chain is the session's
-// TAU_EFFORT_FROM, the sessions it was started from, nearest first, as
-// name@created. A link that is malformed or names a gone session holds no
-// effort.
+// Of returns the effort the user chose for the session named session that
+// tmux created at created.
+func (s *Store) Of(session string, created time.Time) (Effort, bool, error) {
+	a, ok, err := s.decided(session, created)
+	if err != nil || !ok {
+		return Effort{}, false, err
+	}
+	return s.effortOf(a)
+}
+
+// For returns the effort a session works on: the nearest choice the user made
+// for it or for a session it was started from. chain is the session's
+// TAU_EFFORT_FROM, those sessions nearest first, as name@created. A choice of
+// no effort counts, so a deactivated session's subagents work on none. A
+// malformed link, or one that names a gone session, holds no choice.
 func (s *Store) For(session string, created time.Time, chain string) (Effort, bool, error) {
-	if e, ok, err := s.Of(session, created); ok || err != nil {
-		return e, ok, err
+	if a, ok, err := s.decided(session, created); ok || err != nil {
+		if err != nil {
+			return Effort{}, false, err
+		}
+		return s.effortOf(a)
 	}
 	for link := range strings.SplitSeq(chain, ",") {
 		n, at, ok := strings.Cut(link, "@")
@@ -259,8 +280,11 @@ func (s *Store) For(session string, created time.Time, chain string) (Effort, bo
 		if !ok || err != nil || checkSession(n) != nil {
 			continue
 		}
-		if e, ok, err := s.Of(n, time.Unix(unix, 0)); ok || err != nil {
-			return e, ok, err
+		if a, ok, err := s.decided(n, time.Unix(unix, 0)); ok || err != nil {
+			if err != nil {
+				return Effort{}, false, err
+			}
+			return s.effortOf(a)
 		}
 	}
 	return Effort{}, false, nil
@@ -295,25 +319,7 @@ func (s *Store) Activate(effort, session string, created time.Time) (Effort, err
 	if err != nil {
 		return Effort{}, err
 	}
-	if err := os.MkdirAll(s.StateDir, 0o755); err != nil {
-		return Effort{}, err
-	}
-	data, err := json.Marshal(assignment{Log: e.File, Created: created.Unix()})
-	if err != nil {
-		return Effort{}, err
-	}
-	tmp, err := os.CreateTemp(s.StateDir, ".session-*")
-	if err != nil {
-		return Effort{}, err
-	}
-	_, werr := tmp.Write(append(data, '\n'))
-	cerr := tmp.Close()
-	if err := errors.Join(werr, cerr, os.Chmod(tmp.Name(), 0o644)); err != nil {
-		os.Remove(tmp.Name())
-		return Effort{}, err
-	}
-	if err := os.Rename(tmp.Name(), filepath.Join(s.StateDir, session)); err != nil {
-		os.Remove(tmp.Name())
+	if err := s.write(session, assignment{Log: e.File, Created: created.Unix()}); err != nil {
 		return Effort{}, err
 	}
 	e.Sessions = append(slices.DeleteFunc(e.Sessions, func(x string) bool { return x == session }), session)
@@ -321,28 +327,54 @@ func (s *Store) Activate(effort, session string, created time.Time) (Effort, err
 	return e, nil
 }
 
-// Deactivate leaves session working on no effort of its own. It reports the
-// effort the user had assigned to it.
-func (s *Store) Deactivate(session string) (Effort, bool, error) {
-	if err := checkSession(session); err != nil {
-		return Effort{}, false, err
+// write puts a in session's state file by renaming a new file over it, so a
+// reader never sees half of it.
+func (s *Store) write(session string, a assignment) error {
+	if err := os.MkdirAll(s.StateDir, 0o755); err != nil {
+		return err
 	}
-	a, ok, err := s.assigned(session)
-	if err != nil || !ok {
-		return Effort{}, false, err
+	data, err := json.Marshal(a)
+	if err != nil {
+		return err
 	}
-	if err := os.Remove(filepath.Join(s.StateDir, session)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return Effort{}, false, err
+	tmp, err := os.CreateTemp(s.StateDir, ".session-*")
+	if err != nil {
+		return err
 	}
-	list, err := s.List()
+	_, werr := tmp.Write(append(data, '\n'))
+	cerr := tmp.Close()
+	if err := errors.Join(werr, cerr, os.Chmod(tmp.Name(), 0o644)); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(s.StateDir, session)); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+// Deactivate makes the session named session that tmux created at created
+// work on no effort, even one it would take from the session it was started
+// from. It reports the effort the session had chosen.
+func (s *Store) Deactivate(session string, created time.Time) (Effort, bool, error) {
+	was, ok, err := s.Of(session, created)
 	if err != nil {
 		return Effort{}, false, err
 	}
-	if i := slices.IndexFunc(list, func(e Effort) bool { return e.File == a.Log }); i >= 0 {
-		return list[i], true, nil
+	return was, ok, s.write(session, assignment{Created: created.Unix()})
+}
+
+// Forget removes session's state file, for a session that ended: a later
+// session of the same name starts with no choice made.
+func (s *Store) Forget(session string) error {
+	if err := checkSession(session); err != nil {
+		return err
 	}
-	_, gone, _ := parseFile(a.Log)
-	return Effort{Name: gone, File: a.Log}, true, nil
+	if err := os.Remove(filepath.Join(s.StateDir, session)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // Matches are the names of the efforts like query, the best first: those that

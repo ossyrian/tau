@@ -141,23 +141,22 @@ func TestNewWithAnUnknownEffortOffAProgramSuggestsInstead(t *testing.T) {
 	}
 }
 
-func TestOnlyTheUserActivatesAndDeactivatesASessionsEffort(t *testing.T) {
+func TestActivateAndDeactivateChooseASessionsEffort(t *testing.T) {
 	h := newHarness(t, "", "")
 	h.docker.Start()
 	h.docker.AddSession("pi", "main")
 	newEffort(t, h)
-	state := filepath.Join(h.home, ".effort", "main")
 	if code := h.app.Run([]string{"efforts", "activate", "svc", "main"}); code != 0 {
 		t.Fatal(h.err)
 	}
-	if _, err := os.Stat(state); err != nil {
-		t.Fatalf("activate wrote nothing: %v", err)
+	if got := assignedLog(t, h, "main"); !strings.HasSuffix(got, "-svc.jsonl") {
+		t.Fatalf("activate: main works on %q", got)
 	}
 	if code := h.app.Run([]string{"efforts", "deactivate", "main"}); code != 0 {
 		t.Fatal(h.err)
 	}
-	if _, err := os.Stat(state); err == nil {
-		t.Error("deactivate left the state file")
+	if got := assignedLog(t, h, "main"); got != "" {
+		t.Errorf("deactivate: main still works on %q", got)
 	}
 }
 

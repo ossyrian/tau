@@ -2,6 +2,7 @@ package tau
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,7 +63,7 @@ func TestANewSessionWorksOnItsEffortAndAKilledOneOnNone(t *testing.T) {
 	if _, err := p.KillSession("main"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, _ := p.Efforts.Deactivate("main"); ok {
+	if _, err := os.Stat(filepath.Join(p.Profile.EffortState(), "main")); err == nil {
 		t.Error("a killed session left its state file")
 	}
 }
@@ -96,6 +97,26 @@ func TestANewSessionNeverInheritsAGoneSessionsEffort(t *testing.T) {
 	}
 	if got := worksOn(t, f, "default/main"); got != "" {
 		t.Errorf("the new main inherited the old main's effort %q", got)
+	}
+}
+
+func TestADeactivatedSessionsSubagentsWorkOnNoEffort(t *testing.T) {
+	f := newFixture(t, "")
+	f.docker.Start()
+	p := f.profile("")
+	effortWithLog(t, p)
+	f.docker.AddSession("pi", "main")
+	p.ActivateEffort("svc", "main")
+	main := f.docker.State.Sessions["pi"][0]
+	f.docker.State.Sessions["pi"] = append(f.docker.State.Sessions["pi"],
+		dockertest.Session{Name: "sa-1", Created: main.Created + 5, EffortFrom: "main@" + strconv.FormatInt(main.Created, 10)})
+	if was, ok, err := p.DeactivateEffort("main"); err != nil || !ok || was.Name != "svc" {
+		t.Fatalf("deactivate %+v %v %v", was, ok, err)
+	}
+	for _, key := range []string{"default/main", "default/sa-1"} {
+		if got := worksOn(t, f, key); got != "" {
+			t.Errorf("%s works on %q after main was deactivated", key, got)
+		}
 	}
 }
 

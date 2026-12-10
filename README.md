@@ -76,11 +76,15 @@ tau efforts show new-service         # the log as a table; # is the line number
 tau efforts feedback new-service --lines 4,7 --to main "use the org template"
 ```
 
-Only you choose which session works on which effort. An agent cannot. A session
-started from one that works on an effort, such as a subagent, works on it too, however
-it was started. The session's Pi footer shows its effort, and `tau list` and the
-terminal UI show each session's effort, or `—` for none. Agents append to the log with the `effort_log` tool. The tool refuses when no
-effort applies, and agents cannot edit or delete a line. `--effort` with a name that
+Inside a Pi session, `/effort NAME` puts that session on an effort, `/effort off` takes
+it off, and `/effort` shows the current one. Only you choose which session works on
+which effort. The agent cannot type a slash command, and a guard stops its tools from
+changing the choice. A session started from one that works on an effort, such as a
+subagent, works on it too, however it was started. Turning a session off turns off the
+sessions started from it. The session's Pi footer shows its effort, and `tau list` and
+the terminal UI show each session's effort, or `—` for none. Agents append to the log
+with the `effort_log` tool. The tool refuses when no effort applies, and agents cannot
+edit or delete a line. `--effort` with a name that
 matches no effort offers the efforts like it, or a new one. Feedback goes to one
 session, or to a new session when you leave out `--to`. Tau does not write feedback to
 the log. Killing a session ends its effort, and a new session of the same name starts
@@ -155,7 +159,7 @@ not track any of it.
 | `scripts/` | `~/scripts` | the agent's scripts |
 | `share/` | `~/share` | files the agent gives you |
 | `efforts/` | `~/efforts` | effort logs |
-| `.effort/` | `~/.effort`, read-only | the effort each session works on |
+| `.effort/` | `~/.effort` | the effort each session works on |
 | `treehouse/` | `~/.treehouse` | git worktree pools |
 | `secrets/` | | proxy secrets, never mounted |
 | `profiles/NAME/` | | the same layout for another profile |

@@ -71,7 +71,7 @@ func (a *App) effortsCmd() *cobra.Command {
 	}}
 
 	deactivate := &cobra.Command{Use: "deactivate SESSION", Short: "have a session work on no effort", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
-		was, ok, err := a.p.Efforts.Deactivate(args[0])
+		was, ok, err := a.p.DeactivateEffort(args[0])
 		if err != nil {
 			return err
 		}

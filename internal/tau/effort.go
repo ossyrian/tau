@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ossyrian/tau/internal/effort"
 	"github.com/ossyrian/tau/internal/session"
@@ -50,15 +51,34 @@ func (t *Tau) clearEfforts() error {
 // effort. The assignment holds for that session only: a session renamed to
 // its name, or started later under it, does not get it.
 func (p *Profile) ActivateEffort(effortName, sessionName string) (effort.Effort, error) {
-	infos, err := p.Sessions.Sessions()
+	created, err := p.created(sessionName)
 	if err != nil {
 		return effort.Effort{}, err
 	}
+	return p.Efforts.Activate(effortName, sessionName, created)
+}
+
+// DeactivateEffort makes the running session named session work on no
+// effort, not even its spawner's. It reports the effort it had.
+func (p *Profile) DeactivateEffort(sessionName string) (effort.Effort, bool, error) {
+	created, err := p.created(sessionName)
+	if err != nil {
+		return effort.Effort{}, false, err
+	}
+	return p.Efforts.Deactivate(sessionName, created)
+}
+
+// created is when tmux created the running session named sessionName.
+func (p *Profile) created(sessionName string) (time.Time, error) {
+	infos, err := p.Sessions.Sessions()
+	if err != nil {
+		return time.Time{}, err
+	}
 	i := slices.IndexFunc(infos, func(in session.Info) bool { return in.Name == sessionName })
 	if i < 0 {
-		return effort.Effort{}, fmt.Errorf("no session %q in profile %s", sessionName, p.Name)
+		return time.Time{}, fmt.Errorf("no session %q in profile %s", sessionName, p.Name)
 	}
-	return p.Efforts.Activate(effortName, sessionName, infos[i].Created)
+	return infos[i].Created, nil
 }
 
 // NewSession starts a session that works on effortName, or on no effort when
@@ -75,10 +95,9 @@ func (p *Profile) NewSession(name, effortName string) (string, error) {
 		return "", err
 	}
 	if effortName == "" {
-		_, _, err = p.Efforts.Deactivate(created)
-	} else {
-		_, err = p.ActivateEffort(effortName, created)
+		return created, p.Efforts.Forget(created)
 	}
+	_, err = p.ActivateEffort(effortName, created)
 	return created, err
 }
 
@@ -89,8 +108,7 @@ func (p *Profile) KillSession(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, _, err = p.Efforts.Deactivate(killed)
-	return killed, err
+	return killed, p.Efforts.Forget(killed)
 }
 
 // SendFeedback gives the agent in session the user's one-time note on some

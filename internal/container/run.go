@@ -68,7 +68,7 @@ func memberArgs(m Member, homeOf string, warn io.Writer) []string {
 		"-v", p.Share() + ":" + home + "/share",
 		"-v", p.PiDir() + ":" + home + "/.pi",
 		"-v", p.Efforts() + ":" + home + "/efforts",
-		"-v", p.EffortState() + ":" + home + "/.effort:ro",
+		"-v", p.EffortState() + ":" + home + "/.effort",
 	}
 	if m.Workspace != "" {
 		a = append(a, "-v", m.Workspace+":"+m.WorkspaceDest)

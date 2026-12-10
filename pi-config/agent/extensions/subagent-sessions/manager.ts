@@ -322,9 +322,18 @@ async function createSession(opts: CreateOptions, ctx: ExtensionContext): Promis
 	return record;
 }
 
+/**
+ * Whether text must go through a file rather than be typed. A message typed as
+ * "/effort ..." would run as the user's /effort command in the other Pi, and
+ * only the user chooses a session's effort.
+ */
+function needsFile(text: string): boolean {
+	return /[\n\r\t]/.test(text) || Buffer.byteLength(text, "utf8") > 1000 || /^\s*\/effort\b/.test(text);
+}
+
 /** Type the message line into the subagent's pane and submit with Enter. */
 function sendKeysToPane(r: SubagentRecord, text: string): { inputPath?: string } {
-	const useFile = /[\n\r\t]/.test(text) || Buffer.byteLength(text, "utf8") > 1000;
+	const useFile = needsFile(text);
 	let line: string;
 	let inputPath: string | undefined;
 	if (useFile) {
@@ -416,7 +425,7 @@ function readOutput(r: SubagentRecord, raw: boolean): string {
 // subagents another parent created) — they have no beacon channel back to us,
 // so this is the coarse tmux transport, not the clean subagent path.
 function sendKeysToSession(sessionName: string, text: string): void {
-	const useFile = /[\n\r\t]/.test(text) || Buffer.byteLength(text, "utf8") > 1000;
+	const useFile = needsFile(text);
 	let line = text;
 	if (useFile) {
 		const scratch = path.join(STATE_DIR, `msg-${sanitizeTmuxName(sessionName)}-${Date.now()}.md`);

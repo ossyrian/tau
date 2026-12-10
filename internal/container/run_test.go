@@ -71,7 +71,7 @@ func TestRunArgsMountEveryProfileUnderItsOwnHome(t *testing.T) {
 		{"-v", w.Treehouse() + ":/home/p-work/.treehouse"},
 		{"-v", w.Workspace() + ":/home/p-work/workspace"},
 		{"-v", w.Efforts() + ":/home/p-work/efforts"},
-		{"-v", w.EffortState() + ":/home/p-work/.effort:ro"},
+		{"-v", w.EffortState() + ":/home/p-work/.effort"},
 	} {
 		if !has(a, seq...) {
 			t.Errorf("missing %v", seq)
@@ -133,8 +133,9 @@ func TestRunArgsOptionalFilesOnlyWhenPresent(t *testing.T) {
 	}
 }
 
-// TestRunArgsMountReadOnlyOnlyWhatTheAgentMustNotChange: the git identity,
-// and the effort each session works on, which only the user chooses.
+// TestRunArgsMountReadOnlyOnlyWhatTheAgentMustNotChange: the git identity.
+// The effort state is writable, so /effort in Pi can change it; the efforts
+// extension's guard keeps the agent's tools away from it.
 func TestRunArgsMountReadOnlyOnlyWhatTheAgentMustNotChange(t *testing.T) {
 	s := baseSpec(t)
 	p := s.Profiles[0].Profile
@@ -146,9 +147,7 @@ func TestRunArgsMountReadOnlyOnlyWhatTheAgentMustNotChange(t *testing.T) {
 			ro = append(ro, v)
 		}
 	}
-	want := []string{p.GitConfig() + ":/home/pi/.gitconfig:ro", p.EffortState() + ":/home/pi/.effort:ro"}
-	slices.Sort(ro)
-	slices.Sort(want)
+	want := []string{p.GitConfig() + ":/home/pi/.gitconfig:ro"}
 	if !slices.Equal(ro, want) {
 		t.Errorf("read-only mounts %v, want %v", ro, want)
 	}
