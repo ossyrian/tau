@@ -1,0 +1,10 @@
+repos:
+  - repo: local
+    hooks:
+      - id: make-test-vet
+        name: make test vet
+        # Git exports GIT_DIR and GIT_INDEX_FILE to hooks; tests that make their own repos must not see them.
+        entry: sh -c 'unset $(git rev-parse --local-env-vars); make test vet'
+        language: system
+        pass_filenames: false
+        always_run: true
