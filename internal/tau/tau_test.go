@@ -180,9 +180,9 @@ func TestSessionsAndPreviewsCoverEveryProfile(t *testing.T) {
 	if err != nil || len(infos) != 2 || infos[0].Profile != "default" || infos[1].Profile != "work" {
 		t.Fatalf("got %+v %v", infos, err)
 	}
-	prev, err := f.tau.Preview(5)
-	if err != nil || len(prev) != 2 || prev["work/main"][0] != "screen of main" {
-		t.Errorf("got %q %v", prev, err)
+	snap, screens, err := f.tau.Snapshot(5)
+	if err != nil || len(snap) != 2 || snap[1].Profile != "work" || len(screens) != 2 || screens["work/main"][0] != "screen of main" {
+		t.Errorf("got %+v %q %v", snap, screens, err)
 	}
 }
 

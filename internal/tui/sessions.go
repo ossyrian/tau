@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,12 +29,6 @@ const (
 // so the session has drawn what was typed.
 var echoDelay = 100 * time.Millisecond
 
-type sessionsLoadedMsg struct {
-	infos   []session.Info
-	preview map[string][]string
-	err     error
-}
-
 // screenMsg is a fresh screen for one session. typed is true when it follows
 // a batch of input rather than a timed refresh.
 type screenMsg struct {
@@ -47,6 +42,7 @@ type screenMsg struct {
 // screen of the selected one, in colour, and takes typing while it has the focus.
 type sessions struct {
 	prof *tau.Profile
+	sup  *supervisor
 	*master
 	infos   []session.Info
 	preview map[string][]string
@@ -70,12 +66,12 @@ type sessions struct {
 	refreshing bool
 }
 
-func newSessions(prof *tau.Profile) section {
-	m := newMaster(true, "PROFILE", "NAME", "TYPE", "CREATED", "LAST ACTIVE")
+func newSessions(prof *tau.Profile, sup *supervisor) *sessions {
+	m := newMaster(true, "PROFILE", "NAME", "TYPE", "STATE", "CREATED", "LAST ACTIVE")
 	m.split = splitThirds
 	m.det.follow = true
 	return &sessions{
-		prof: prof, now: time.Now, master: m,
+		prof: prof, sup: sup, now: time.Now, master: m,
 		input: newInput("session name (empty for a random one)", 40),
 	}
 }
@@ -113,19 +109,50 @@ func (s *sessions) Keys() []bkey.Binding {
 	return append([]bkey.Binding{binding("enter", "enter", "attach"), binding("n", "n", "new"), binding("d", "d", "kill")}, keys...)
 }
 
-func (s *sessions) load() tea.Cmd {
-	prof := s.prof
-	return func() tea.Msg {
-		infos, err := prof.Tau.Sessions()
-		if err != nil {
-			return sessionsLoadedMsg{err: err}
-		}
-		pv, _ := prof.Tau.Preview(previewLines) // a failed preview is not worth hiding the list for
-		return sessionsLoadedMsg{infos: infos, preview: pv}
+// Enter loads nothing: the interface polls the sessions for every section.
+func (s *sessions) Enter() tea.Cmd { return nil }
+
+// Looking is the key of the session whose screen is on show, or "".
+func (s *sessions) Looking() string {
+	in, ok := s.selected()
+	if !ok || s.master.Panes() < 2 {
+		return ""
 	}
+	return tau.SessionKey(in)
 }
 
-func (s *sessions) Enter() tea.Cmd { return s.load() }
+// Animating is true while a session's screen is on show, so the interface
+// sends frames to keep it live.
+func (s *sessions) Animating() bool { return s.Looking() != "" }
+
+// selectSession puts the cursor on the session with key, clearing a filter
+// that hides it. It is false when there is no such session.
+func (s *sessions) selectSession(key string) bool {
+	find := func() int {
+		return slices.IndexFunc(s.master.pick.shown, func(r pickerRow) bool { return r.Key == key })
+	}
+	i := find()
+	if i < 0 && s.master.pick.Filtering() {
+		s.master.pick.clear()
+		i = find()
+	}
+	if i < 0 {
+		return false
+	}
+	s.master.pick.SetCursor(i)
+	return true
+}
+
+// stateText words what a session is doing for the STATE column.
+func stateText(sup *supervisor, key string, now time.Time) string {
+	switch sup.state(key) {
+	case working:
+		return "● working"
+	case waiting:
+		return "◆ waiting " + short(now.Sub(sup.since(key)))
+	}
+	return "idle"
+}
 
 func (s *sessions) selected() (session.Info, bool) {
 	r, ok := s.master.pick.Selected()
@@ -140,15 +167,20 @@ func (s *sessions) selected() (session.Info, bool) {
 	return session.Info{}, false
 }
 
-func (s *sessions) setData(m sessionsLoadedMsg) {
+func (s *sessions) setData(m snapshotMsg) {
 	s.err, s.loaded = m.err, true
-	s.infos, s.preview = m.infos, m.preview
+	s.infos, s.preview = m.infos, m.screens
+	s.refill()
+}
+
+// refill rebuilds the rows from the sessions and what each is doing.
+func (s *sessions) refill() {
 	now := s.now()
 	rows := make([]pickerRow, len(s.infos))
 	for i, in := range s.infos {
 		rows[i] = pickerRow{
 			Key:    tau.SessionKey(in),
-			Cells:  []string{in.Profile, in.Name, in.Kind, render.Ago(now, in.Created), render.Ago(now, in.Active)},
+			Cells:  []string{in.Profile, in.Name, in.Kind, stateText(s.sup, tau.SessionKey(in), now), render.Ago(now, in.Created), render.Ago(now, in.Active)},
 			Search: in.Profile + " " + in.Name, // by name and by profile
 		}
 	}
@@ -157,7 +189,7 @@ func (s *sessions) setData(m sessionsLoadedMsg) {
 
 func (s *sessions) Update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
-	case sessionsLoadedMsg:
+	case snapshotMsg:
 		s.setData(msg)
 		return nil
 	case screenMsg:
@@ -169,8 +201,6 @@ func (s *sessions) Update(msg tea.Msg) tea.Cmd {
 			return s.queue(session.Input{Text: msg.Content})
 		}
 		return nil
-	case reloadMsg, tickMsg:
-		return s.load()
 	case tea.MouseMsg:
 		return s.master.Update(msg)
 	case tea.KeyPressMsg:

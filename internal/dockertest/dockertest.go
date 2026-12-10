@@ -209,9 +209,9 @@ func (d *Docker) exec(out io.Writer, args []string) error {
 	case "tmux":
 		return d.tmux(out, user, argv[5:])
 	case "sh":
-		if len(argv) > 2 && strings.Contains(argv[2], "capture-pane") {
-			for _, n := range argv[4:] {
-				fmt.Fprintf(out, "@@@%s\n%s\n", n, d.screen(n))
+		if len(argv) > 2 && strings.Contains(argv[2], "list-sessions") {
+			for _, s := range d.State.Sessions[user] {
+				fmt.Fprintf(out, "@@@%s|%d|%d\n%s\n", s.Name, s.Created, s.Created, d.screen(s.Name))
 			}
 		}
 	case "tau-proxy":

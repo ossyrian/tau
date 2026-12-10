@@ -24,7 +24,7 @@ func Execute() {
 		NoColor:     os.Getenv("NO_COLOR") != "",
 		Docker:      dockercli.CLI{},
 		TUI: func(p *tau.Profile) error {
-			_, err := tea.NewProgram(tui.NewRoot(p)).Run()
+			_, err := tea.NewProgram(tui.NewRoot(p), tea.WithFilter(tui.NewFilter().Filter)).Run()
 			return err
 		},
 		Resolve: func(c *config.Config) error {

@@ -70,7 +70,20 @@ with a list has two panes. The list is above, and the details are below.
 | `1` to `9` | open a section |
 | `/` | filter a list; `esc` clears it |
 | `enter` | act on the selected row (attach, edit, open variables) |
+| `w` | open the next session that is waiting for you, with its screen focused |
+| `?` | show every key; press again to hide them |
 | `q`, `ctrl+c` | quit |
+
+`tau -i` watches every session's screen. A session is **working** while its screen
+changes. When it stops changing for 3 seconds after work, the agent has finished or
+wants an answer, and the session is **waiting**. Waiting sessions come first on home,
+have a badge on the sessions menu item and a STATE column, and are counted in the
+window title (`tau · 2 waiting`). If the window is in the background, the terminal
+bell rings. A session stops waiting when you look at its screen. To answer one, press
+`w`, then `ctrl+i`.
+
+Notices stay on the bottom line for 5 seconds (errors for 10). A confirmation opens
+in a box in the middle of the screen: `y` confirms, any other key cancels.
 
 You can also use the mouse. Click a menu item to open it, and click a row to select
 it. Click the selected row again for `enter`. The wheel scrolls the pane under the

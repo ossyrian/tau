@@ -2,10 +2,12 @@ package tui
 
 import (
 	"os/exec"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/ossyrian/tau/internal/container"
 	"github.com/ossyrian/tau/internal/relay"
+	"github.com/ossyrian/tau/internal/session"
 	"github.com/ossyrian/tau/internal/tau"
 )
 
@@ -13,10 +15,22 @@ import (
 type (
 	// statusMsg carries a fresh snapshot to every section.
 	statusMsg tau.Status
-	// tickMsg fires on a timer; the active section may refresh itself.
-	tickMsg struct{}
+	// tickMsg is the status timer. A timer from an older generation was
+	// replaced by a read made sooner, and is dropped.
+	tickMsg struct{ gen int }
+	// pollMsg is the sessions timer, with generations as tickMsg has.
+	pollMsg struct{ gen int }
+	// snapshotMsg carries every session and its screen to every section.
+	snapshotMsg struct {
+		infos   []session.Info
+		screens map[string][]string // by tau.SessionKey
+		err     error
+		at      time.Time
+	}
 	// frameMsg fires often; the active section may refresh something live.
 	frameMsg struct{}
+	// clearNoticeMsg ends the notice it was set for, unless another replaced it.
+	clearNoticeMsg struct{ seq int }
 	// runMsg asks the root to run fn in the background and show its notice.
 	runMsg struct {
 		label string

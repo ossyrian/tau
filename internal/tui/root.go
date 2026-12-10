@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
+	"image"
 	"time"
 
 	"charm.land/bubbles/v2/help"
@@ -16,21 +18,48 @@ import (
 	"github.com/ossyrian/tau/internal/theme"
 )
 
-// tickInterval is how often the status and the active section refresh.
-var tickInterval = 3 * time.Second
+// How often the interface asks docker for news. Each poll is rescheduled only
+// when the last one has answered, so a slow docker never has two of a kind
+// in flight. A blurred window polls rarely: nobody is watching.
+var (
+	// pollInterval is how often the sessions and their screens are read: one
+	// docker call per profile. It sets how soon a stopped agent is noticed.
+	pollInterval        = 2 * time.Second
+	blurredPollInterval = 10 * time.Second
+	// tickInterval is how often the container, image and skill status are
+	// read. They change when tau acts, and tau refreshes them then.
+	tickInterval        = 10 * time.Second
+	blurredTickInterval = 60 * time.Second
+	// frameInterval is how often the screen of the session on show is read,
+	// while one is on show and the window has the focus.
+	frameInterval = 250 * time.Millisecond
+)
 
-// frameInterval is how often the active section may redraw something live,
-// such as a session's screen. It is much shorter than tickInterval, so it must
-// only do cheap work.
-var frameInterval = 250 * time.Millisecond
+// How long a notice stays on the bottom line.
+const (
+	noticeTTL = 5 * time.Second
+	errorTTL  = 10 * time.Second
+)
+
+// repeatClick is how soon a click on the same cell counts as the tail of a
+// double click and is ignored, so it does not act on what the first one opened.
+const repeatClick = 400 * time.Millisecond
 
 // statusHeight is the status pane: three lines inside a border.
 const statusHeight = 5
 
+// bell rings the terminal: with the window in the background, the user may be
+// in another one and would not see the title change.
+var bell = tea.Raw("\a")
+
+var errNotRunning = errors.New("container not running — 'tau start' first")
+
 // Root is the interactive interface, laid out as lazygit is: a column of panes
 // on the left (status, then the list of sections), the active section's panes
-// on the right, and a help line under both. Each pane has its own border. All
-// sizes come from the terminal's, so the panes follow it as it is resized.
+// on the right, and a help line under both. All sizes come from the terminal.
+//
+// Root is the only bubbletea model. It polls docker, owns the supervisor that
+// tells which sessions wait for the user, and hands sections their data.
 type Root struct {
 	prof     *tau.Profile
 	sections []section
@@ -39,25 +68,36 @@ type Root struct {
 	focus    int // -1 the menu; 0 and up, a pane of the active section
 	w, h     int
 	status   tau.Status
+	sup      *supervisor
 
-	spin      spinner.Model
-	busy      string // label of the running background job; "" when idle
-	help      help.Model
-	notice    string
-	noticeErr bool
-	prompt    *confirmMsg
+	blurred             bool
+	polling, refreshing bool
+	pollGen, tickGen    int
+	framing             bool
+	lastClick           image.Point
+	lastClickAt         time.Time
+	spin                spinner.Model
+	busy                string // label of the running background job; "" when idle
+	help                help.Model
+	showAll             bool
+	notice              string
+	noticeErr           bool
+	noticeSeq           int
+	prompt              *confirmMsg
 }
 
 // NewRoot builds the interface on top of prof.
 func NewRoot(prof *tau.Profile) Root {
+	sup := newSupervisor()
 	m := Root{
 		prof:  prof,
+		sup:   sup,
 		focus: -1, // start on the menu, so j and k pick a section at once
 		nav:   newNav(),
 		spin:  newSpinner(),
 		help:  newHelp(80),
 		sections: []section{
-			newHome(prof), newSessions(prof), newSkills(prof), newPackages(prof),
+			newHome(prof, sup), newSessions(prof, sup), newSkills(prof), newPackages(prof),
 			newEnv(prof), newProxies(prof), newWorkspaces(prof),
 		},
 	}
@@ -65,21 +105,56 @@ func NewRoot(prof *tau.Profile) Root {
 	return m
 }
 
-func (m Root) refresh() tea.Cmd {
+// Init reads the status and the sessions at once and opens the first section.
+func (m Root) Init() tea.Cmd {
+	return tea.Batch(m.refresh(), m.poll(), m.sections[m.active].Enter())
+}
+
+// refresh reads the status now, unless a read is on its way.
+func (m *Root) refresh() tea.Cmd {
+	if m.refreshing {
+		return nil
+	}
+	m.refreshing, m.tickGen = true, m.tickGen+1
 	prof := m.prof
 	return func() tea.Msg { return statusMsg(prof.Status()) }
 }
 
-func tick() tea.Cmd {
-	return tea.Tick(tickInterval, func(time.Time) tea.Msg { return tickMsg{} })
+// poll reads every session and its screen now, unless a read is on its way.
+func (m *Root) poll() tea.Cmd {
+	if m.polling {
+		return nil
+	}
+	m.polling, m.pollGen = true, m.pollGen+1
+	prof := m.prof
+	return func() tea.Msg {
+		infos, screens, err := prof.Tau.Snapshot(previewLines)
+		if err != nil {
+			if st, e := prof.Tau.Container.State(); e == nil && !st.Running {
+				err = errNotRunning
+			}
+		}
+		return snapshotMsg{infos, screens, err, time.Now()}
+	}
 }
 
-func frame() tea.Cmd {
-	return tea.Tick(frameInterval, func(time.Time) tea.Msg { return frameMsg{} })
+func (m Root) interval(focused, blurred time.Duration) time.Duration {
+	if m.blurred {
+		return blurred
+	}
+	return focused
 }
 
-func (m Root) Init() tea.Cmd {
-	return tea.Batch(m.refresh(), m.sections[m.active].Enter(), tick(), frame())
+// show puts a notice on the bottom line until its time is up or another
+// replaces it.
+func (m *Root) show(text string, isErr bool) tea.Cmd {
+	m.noticeSeq++
+	m.notice, m.noticeErr = text, isErr
+	ttl, seq := noticeTTL, m.noticeSeq
+	if isErr {
+		ttl = errorTTL
+	}
+	return tea.Tick(ttl, func(time.Time) tea.Msg { return clearNoticeMsg{seq} })
 }
 
 // forwardAll sends msg to every section and gathers their commands.
@@ -95,13 +170,19 @@ func (m *Root) goTo(i int) tea.Cmd {
 	n := len(m.sections)
 	m.active = ((i % n) + n) % n
 	m.syncNav()
-	return m.sections[m.active].Enter()
+	cmd := m.sections[m.active].Enter()
+	if _, ok := m.sections[m.active].(*sessions); ok {
+		return tea.Batch(cmd, m.poll())
+	}
+	return cmd
 }
 
 // badge is the count beside a section name, or "".
 func (m Root) badge(name string) string {
 	n := 0
 	switch name {
+	case "sessions":
+		n = len(m.sup.waiting())
 	case "skills":
 		n = m.status.SkillsPending
 	case "packages":
@@ -123,11 +204,12 @@ func (m *Root) syncNav() {
 	m.nav.Select(m.active)
 }
 
-// Update handles a message, then points every section's focus at the right pane.
+// Update handles a message, then brings the rest of the state in line with
+// it: the focus, what the user is looking at, the frames and the prefetch.
 func (m Root) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	next.syncFocus()
-	return next, cmd
+	return next, tea.Batch(cmd, next.look(), next.frames(), next.prefetch())
 }
 
 // syncFocus keeps the focus on a pane that exists (a section can lose its
@@ -145,33 +227,114 @@ func (m *Root) syncFocus() {
 	}
 }
 
+// look acknowledges the waiting session whose screen the user has on show.
+func (m *Root) look() tea.Cmd {
+	s, ok := m.sections[m.active].(*sessions)
+	if !ok || m.blurred {
+		return nil
+	}
+	if key := s.Looking(); key != "" && m.sup.state(key) == waiting {
+		m.sup.acknowledge(key)
+		s.refill()
+		m.syncNav()
+	}
+	return nil
+}
+
+// frames starts the frame timer while the active section shows something
+// live and the window has the focus; it stops by itself otherwise.
+func (m *Root) frames() tea.Cmd {
+	a, ok := m.sections[m.active].(interface{ Animating() bool })
+	if m.framing || m.blurred || !ok || !a.Animating() {
+		return nil
+	}
+	m.framing = true
+	return tea.Tick(frameInterval, func(time.Time) tea.Msg { return frameMsg{} })
+}
+
+// prefetch lets the active section load the detail text around its cursor.
+func (m *Root) prefetch() tea.Cmd {
+	if p, ok := m.sections[m.active].(interface{ Prefetch() tea.Cmd }); ok {
+		return p.Prefetch()
+	}
+	return nil
+}
+
+func (m *Root) resize() {
+	left, _, rows := m.layout()
+	iw, _ := inner(left, rows)
+	m.nav.SetSize(iw, max(rows-statusHeight-2, 1))
+	m.help.SetWidth(m.w - 1)
+}
+
 func (m Root) update(msg tea.Msg) (Root, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
-		m.help.SetWidth(msg.Width - 1)
-		left, _, rows := m.layout()
-		iw, _ := inner(left, rows)
-		m.nav.SetSize(iw, rows-statusHeight-2)
+		m.resize()
+		return m, nil
+
+	case tea.FocusMsg:
+		m.blurred = false
+		return m, tea.Batch(m.refresh(), m.poll())
+
+	case tea.BlurMsg:
+		m.blurred = true
 		return m, nil
 
 	case statusMsg:
-		m.status = tau.Status(msg)
+		m.status, m.refreshing = tau.Status(msg), false
 		m.syncNav()
-		return m, m.forwardAll(msg)
+		gen := m.tickGen
+		next := tea.Tick(m.interval(tickInterval, blurredTickInterval), func(time.Time) tea.Msg { return tickMsg{gen} })
+		return m, tea.Batch(next, m.forwardAll(msg))
 
 	case tickMsg:
-		return m, tea.Batch(m.refresh(), tick(), m.sections[m.active].Update(msg))
+		if msg.gen != m.tickGen {
+			return m, nil
+		}
+		return m, m.refresh()
+
+	case snapshotMsg:
+		m.polling = false
+		var cmds []tea.Cmd
+		if msg.err == nil {
+			started := m.sup.observe(msg.at, msg.screens)
+			if len(started) > 0 && m.blurred {
+				cmds = append(cmds, bell)
+			}
+		}
+		m.syncNav()
+		gen := m.pollGen
+		cmds = append(cmds, m.forwardAll(msg),
+			tea.Tick(m.interval(pollInterval, blurredPollInterval), func(time.Time) tea.Msg { return pollMsg{gen} }))
+		return m, tea.Batch(cmds...)
+
+	case pollMsg:
+		if msg.gen != m.pollGen {
+			return m, nil
+		}
+		return m, m.poll()
 
 	case frameMsg:
-		return m, tea.Batch(frame(), m.sections[m.active].Update(msg))
+		m.framing = false
+		return m, m.sections[m.active].Update(msg)
+
+	case detailMsg:
+		msg.owner.take(msg)
+		return m, nil
+
+	case clearNoticeMsg:
+		if msg.seq == m.noticeSeq {
+			m.notice, m.noticeErr = "", false
+		}
+		return m, nil
 
 	case runMsg:
 		if m.busy != "" {
-			m.notice, m.noticeErr = "busy: "+m.busy+" is still running", true
-			return m, nil
+			return m, m.show("busy: "+m.busy+" is still running", true)
 		}
-		m.busy, m.notice, m.noticeErr = msg.label, "", false
+		m.busy, m.notice = msg.label, ""
 		fn := msg.fn
 		return m, tea.Batch(m.spin.Tick, func() tea.Msg {
 			notice, err := fn()
@@ -179,11 +342,15 @@ func (m Root) update(msg tea.Msg) (Root, tea.Cmd) {
 		})
 
 	case doneMsg:
-		m.busy, m.notice, m.noticeErr = "", msg.notice, msg.err != nil
-		if msg.err != nil {
-			m.notice = msg.err.Error()
+		m.busy = ""
+		var shown tea.Cmd
+		switch {
+		case msg.err != nil:
+			shown = m.show(msg.err.Error(), true)
+		case msg.notice != "":
+			shown = m.show(msg.notice, false)
 		}
-		return m, tea.Batch(m.refresh(), m.forwardAll(reloadMsg{}))
+		return m, tea.Batch(shown, m.refresh(), m.poll(), m.forwardAll(reloadMsg{}))
 
 	case spinner.TickMsg:
 		if m.busy == "" {
@@ -205,11 +372,11 @@ func (m Root) update(msg tea.Msg) (Root, tea.Cmd) {
 		return m, tea.ExecProcess(msg.cmd, done)
 
 	case execDoneMsg:
-		m.notice, m.noticeErr = "", false
+		var shown tea.Cmd
 		if msg.err != nil {
-			m.notice, m.noticeErr = msg.err.Error(), true
+			shown = m.show(msg.err.Error(), true)
 		}
-		return m, tea.Batch(m.refresh(), m.forwardAll(reloadMsg{}))
+		return m, tea.Batch(shown, m.refresh(), m.poll(), m.forwardAll(reloadMsg{}))
 
 	case tea.KeyPressMsg:
 		return m.key(msg)
@@ -240,10 +407,15 @@ func (m Root) key(msg tea.KeyPressMsg) (Root, tea.Cmd) {
 	if cur.Capturing() {
 		return m, cur.Update(msg)
 	}
-	m.notice, m.noticeErr = "", false
 	switch k {
 	case "q":
 		return m, tea.Quit
+	case "?":
+		m.showAll = !m.showAll
+		m.resize()
+		return m, nil
+	case "w":
+		return m.nextWaiting()
 	case "tab":
 		m.cycle(1)
 		return m, nil
@@ -266,6 +438,23 @@ func (m Root) key(msg tea.KeyPressMsg) (Root, tea.Cmd) {
 		return m, nil
 	}
 	return m, cur.Update(msg)
+}
+
+// nextWaiting opens the first session waiting for the user, with its screen
+// focused so ctrl+i answers it at once.
+func (m Root) nextWaiting() (Root, tea.Cmd) {
+	keys := m.sup.waiting()
+	if len(keys) == 0 {
+		return m, m.show("no session is waiting for you", false)
+	}
+	for i, s := range m.sections {
+		if ss, ok := s.(*sessions); ok && ss.selectSession(keys[0]) {
+			m.active, m.focus = i, 1
+			m.syncNav()
+			return m, nil
+		}
+	}
+	return m, nil
 }
 
 // cycle moves the focus d steps through the menu and the active section's
@@ -294,29 +483,40 @@ func (m Root) menuKey(msg tea.KeyPressMsg) (Root, tea.Cmd) {
 // mouse routes a click or wheel turn by where it lands: the menu, or the main
 // area. A click in the main area focuses the pane under it, then goes to the
 // section with coordinates relative to the section's top-left corner. A text
-// input or a confirmation owns the screen, so they ignore the mouse.
+// input or a confirmation owns the screen, so they ignore the mouse. A click
+// on the cell that just acted, within repeatClick, is the tail of a double
+// click and is ignored.
 func (m Root) mouse(msg tea.MouseMsg) (Root, tea.Cmd) {
 	if m.prompt != nil || m.sections[m.active].Capturing() || tooSmall(m.w, m.h) {
 		return m, nil
 	}
 	left, _, rows := m.layout()
 	at := msg.Mouse()
-	_, click := msg.(tea.MouseClickMsg)
-	if click && at.Button != tea.MouseLeft {
+	click, isClick := msg.(tea.MouseClickMsg)
+	if isClick && at.Button != tea.MouseLeft {
 		return m, nil
+	}
+	if isClick {
+		cell := image.Pt(click.X, click.Y)
+		if cell == m.lastClick && time.Since(m.lastClickAt) < repeatClick {
+			return m, nil
+		}
 	}
 	switch {
 	case at.Y >= rows: // the help line
 		return m, nil
 	case at.X >= left:
 		cur := m.sections[m.active]
-		if click {
+		if isClick {
 			if p := cur.PaneAt(at.Y); p < cur.Panes() {
 				m.focus = p
 			}
 		}
-		m.notice, m.noticeErr = "", false
-		return m, cur.Update(shifted(msg, -left, 0))
+		cmd := cur.Update(shifted(msg, -left, 0))
+		if isClick && cmd != nil {
+			m.lastClick, m.lastClickAt = image.Pt(click.X, click.Y), time.Now()
+		}
+		return m, cmd
 	case at.Y < statusHeight: // the status pane has nothing to click
 		return m, nil
 	}
@@ -325,15 +525,10 @@ func (m Root) mouse(msg tea.MouseMsg) (Root, tea.Cmd) {
 
 // menuMouse handles a click or wheel turn on line y of the menu list.
 func (m Root) menuMouse(msg tea.MouseMsg, y int) (Root, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.MouseWheelMsg:
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			return m, m.goTo(max(m.active-1, 0))
-		case tea.MouseWheelDown:
-			return m, m.goTo(min(m.active+1, len(m.sections)-1))
-		}
-	case tea.MouseClickMsg:
+	if w, ok := wheelOf(msg); ok {
+		return m, m.goTo(min(max(m.active+w.Delta, 0), len(m.sections)-1))
+	}
+	if _, ok := msg.(tea.MouseClickMsg); ok {
 		// The list may be paged: line 0 is item Index-Cursor.
 		if i := m.nav.Index() - m.nav.Cursor() + y; y >= 0 && i < len(m.sections) {
 			m.focus = 0
@@ -347,7 +542,9 @@ func (m Root) menuMouse(msg tea.MouseMsg, y int) (Root, tea.Cmd) {
 func shifted(msg tea.MouseMsg, dx, dy int) tea.MouseMsg {
 	mm := msg.Mouse()
 	mm.X, mm.Y = mm.X+dx, mm.Y+dy
-	switch msg.(type) {
+	switch msg := msg.(type) {
+	case wheelMsg:
+		return wheelMsg{mm, msg.Delta}
 	case tea.MouseClickMsg:
 		return tea.MouseClickMsg(mm)
 	case tea.MouseReleaseMsg:
@@ -378,13 +575,29 @@ func (m Root) statusBody() string {
 	case build.ImageMissing:
 		image = theme.Warn.Render("image missing")
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, state, image, theme.Dim.Render("profile ")+m.status.Profile)
+	return lipgloss.JoinVertical(lipgloss.Left, state, image, theme.Dim.Render("profile ")+m.prof.Name)
+}
+
+// navKeys are the keys that move around, whatever the section.
+var navKeys = []bkey.Binding{
+	binding("tab", "tab/shift+tab", "next/previous pane"),
+	binding("h", "h/l ←/→", "menu/main area"),
+	binding("j", "j/k ↓/↑", "move"),
+	binding("1", "1-9", "open a section"),
+	binding("/", "/", "filter a list"),
+}
+
+// globalKeys work everywhere a text input does not have the keyboard.
+func (m Root) globalKeys() []bkey.Binding {
+	more := binding("?", "?", "more keys")
+	if m.showAll {
+		more = binding("?", "?", "fewer keys")
+	}
+	return []bkey.Binding{binding("w", "w", "next waiting session"), more, binding("q", "q", "quit")}
 }
 
 func (m Root) helpLine() string {
 	switch {
-	case m.prompt != nil:
-		return theme.Warn.Render(m.prompt.prompt) + " " + theme.Key.Render("y") + theme.Dim.Render(" yes · any other key cancels")
 	case m.busy != "":
 		return m.spin.View() + " " + m.busy
 	case m.notice != "" && m.noticeErr:
@@ -392,26 +605,69 @@ func (m Root) helpLine() string {
 	case m.notice != "":
 		return theme.OK.Render(m.notice)
 	}
-	if cur := m.sections[m.active]; isTyping(cur) {
+	cur := m.sections[m.active]
+	if isTyping(cur) || cur.Capturing() {
 		return m.help.ShortHelpView(cur.Keys())
+	}
+	if m.showAll {
+		own := cur.Keys()
+		if m.focus < 0 {
+			own = []bkey.Binding{binding("j", "↑↓/jk", "section"), binding("l", "→/l/enter", "open")}
+		}
+		return m.help.FullHelpView([][]bkey.Binding{own, navKeys, m.globalKeys()})
 	}
 	var keys []bkey.Binding
 	if m.focus < 0 {
 		keys = []bkey.Binding{binding("j", "↑↓/jk", "section"), binding("l", "→/l", "open")}
 	} else {
-		keys = append(keys, m.sections[m.active].Keys()...)
+		keys = append(keys, cur.Keys()...)
 	}
-	keys = append(keys, binding("tab", "tab", "pane"), binding("q", "q", "quit"))
-	return m.help.ShortHelpView(keys)
+	keys = append(keys, binding("tab", "tab", "pane"))
+	return m.help.ShortHelpView(append(keys, m.globalKeys()...))
 }
 
 // layout divides the terminal: the left column's width, and the rows above the
-// help line.
+// help.
 func (m Root) layout() (left, right, rows int) { return m.layoutAt(m.w, m.h) }
 
 func (m Root) layoutAt(w, h int) (left, right, rows int) {
 	left = sidebarWidth(w)
-	return left, w - left, h - 1
+	return left, w - left, h - m.helpHeight()
+}
+
+// helpHeight is one line, or the full help's rows while ? shows it.
+func (m Root) helpHeight() int {
+	if !m.showAll {
+		return 1
+	}
+	return min(lipgloss.Height(m.helpLine()), max(m.h-minHeight, 1))
+}
+
+// helpView is the help cut to the terminal: JoinVertical would otherwise
+// widen every line to match a longer one.
+func (m Root) helpView() string {
+	return lipgloss.NewStyle().MaxWidth(m.w).MaxHeight(m.helpHeight()).Render(m.helpLine())
+}
+
+// title is the window title: it says how many sessions wait for the user, so
+// a glance at a tab or the dock shows it.
+func (m Root) title() string {
+	if n := len(m.sup.waiting()); n > 0 {
+		return fmt.Sprintf("tau · %d waiting", n)
+	}
+	return "tau"
+}
+
+// dialog draws a confirmation in a box over the middle of the screen.
+func (m Root) dialog(screen string) string {
+	width := min(60, m.w-4)
+	body := lipgloss.NewStyle().Width(width-6).Render(theme.Warn.Render(m.prompt.prompt)) + "\n\n" +
+		theme.Key.Render("y") + theme.Dim.Render(" yes · any other key cancels")
+	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Accent.GetForeground()).
+		Padding(1, 2).Width(width).Render(body)
+	x, y := (m.w-lipgloss.Width(box))/2, (m.h-lipgloss.Height(box))/2
+	return lipgloss.NewCompositor(lipgloss.NewLayer(screen),
+		lipgloss.NewLayer(box).X(max(x, 0)).Y(max(y, 0)).Z(1)).Render()
 }
 
 func (m Root) View() tea.View {
@@ -425,13 +681,15 @@ func (m Root) View() tea.View {
 			pane("tau", left, rows-statusHeight, m.focus < 0, m.nav.View()),
 		)
 		main := m.sections[m.active].View(right, rows)
-		// MaxWidth cuts the help line to the terminal; JoinVertical would
-		// otherwise widen every line to match it.
-		help := lipgloss.NewStyle().MaxWidth(m.w).MaxHeight(1).Render(m.helpLine())
-		v = tea.NewView(column(row(sidebar, main), help))
+		screen := column(row(sidebar, main), m.helpView())
+		if m.prompt != nil {
+			screen = m.dialog(screen)
+		}
+		v = tea.NewView(screen)
 	}
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	v.WindowTitle = "tau"
+	v.ReportFocus = true
+	v.WindowTitle = m.title()
 	return v
 }

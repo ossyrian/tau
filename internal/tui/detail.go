@@ -58,8 +58,19 @@ func (d *detail) Set(text string) {
 	}
 }
 
-// Update scrolls on a key.
+// wheelLines is how far one wheel turn scrolls text, as bubbles' viewport does.
+const wheelLines = 3
+
+// Update scrolls on a key or the wheel.
 func (d *detail) Update(msg tea.Msg) tea.Cmd {
+	if w, ok := wheelOf(msg); ok {
+		if w.Delta < 0 {
+			d.vp.ScrollUp(-w.Delta * wheelLines)
+		} else {
+			d.vp.ScrollDown(w.Delta * wheelLines)
+		}
+		return nil
+	}
 	var cmd tea.Cmd
 	d.vp, cmd = d.vp.Update(msg)
 	return cmd

@@ -49,11 +49,20 @@ type workspaces struct {
 }
 
 func newWorkspaces(prof *tau.Profile) section {
-	return &workspaces{
+	w := &workspaces{
 		prof:   prof,
 		master: newMaster(true, "PROFILE", "NAME", "KIND", "AGENT SEES", "HOST PATH"),
 		input:  newInput("", 60),
 	}
+	w.master.load = func(name string) func() string {
+		i := slices.IndexFunc(w.entries, func(e workspace.Entry) bool { return e.Name == name })
+		if i < 0 {
+			return func() string { return "" }
+		}
+		host := w.entries[i].Host
+		return func() string { return contents(host) }
+	}
+	return w
 }
 
 func (w *workspaces) Name() string    { return "workspaces" }
@@ -87,6 +96,7 @@ func kindText(k workspace.Kind) string {
 
 func (w *workspaces) setData(m workspacesLoadedMsg) {
 	w.err, w.loaded, w.profile, w.entries = m.err, true, m.profile, m.entries
+	w.master.Invalidate()
 	rows := make([]pickerRow, len(w.entries))
 	for i, e := range w.entries {
 		rows[i] = pickerRow{Key: e.Name, Cells: []string{w.profile, e.Name, kindText(e.Kind), e.Container, e.Host}}
@@ -262,10 +272,9 @@ func (w *workspaces) body(wd, ht int) string {
 	if len(w.entries) == 0 {
 		return messagePane("workspaces", wd, ht, w.master.on(0), "no workspaces — press a to add a copy of a project, A to mount one live")
 	}
-	title, text := "files", ""
+	title := "files"
 	if e, ok := w.selected(); ok {
 		title = e.Name + " files"
-		text = contents(e.Host)
 	}
-	return w.master.View(wd, ht, "workspaces", title, text)
+	return w.master.View(wd, ht, "workspaces", title, w.master.Body())
 }

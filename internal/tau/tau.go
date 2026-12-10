@@ -454,31 +454,27 @@ func (t *Tau) Sessions() ([]session.Info, error) {
 // SessionKey identifies a session across profiles.
 func SessionKey(i session.Info) string { return i.Profile + "/" + i.Name }
 
-// Preview returns the last n lines of every session's screen, keyed by
-// SessionKey.
-func (t *Tau) Preview(n int) (map[string][]string, error) {
+// Snapshot lists every profile's sessions with the last n lines of each
+// screen, keyed by SessionKey: one docker call per profile. The container
+// must be running.
+func (t *Tau) Snapshot(n int) ([]session.Info, map[string][]string, error) {
 	all, err := t.All()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := map[string][]string{}
+	var infos []session.Info
+	screens := map[string][]string{}
 	for _, p := range all {
-		infos, err := p.Sessions.Sessions()
+		in, sc, err := p.Sessions.Snapshot(n)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if len(infos) == 0 {
-			continue
+		for _, i := range in {
+			screens[SessionKey(i)] = sc[i.Name]
 		}
-		prev, err := p.Sessions.Preview(n)
-		if err != nil {
-			return nil, err
-		}
-		for _, i := range infos {
-			out[SessionKey(i)] = prev[i.Name]
-		}
+		infos = append(infos, in...)
 	}
-	return out, nil
+	return infos, screens, nil
 }
 
 // RepoDir is the tau checkout: dir when set, else the directory holding this

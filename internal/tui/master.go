@@ -3,6 +3,7 @@ package tui
 import (
 	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"github.com/ossyrian/tau/internal/theme"
 )
 
 // master is the layout most sections share: a table above and, if the section
@@ -15,6 +16,75 @@ type master struct {
 	h    int     // the height View last drew, to tell which pane a row belongs to
 	// split divides a height between the list and the detail; splitHeight by default.
 	split func(h int) (top, bottom int)
+
+	// load, when set, prepares the detail text of a row: it runs on the
+	// interface's thread, reads the section's state, and returns the slow part
+	// (files, highlighting) to run off it. Bodies are kept by row key, so
+	// drawing never waits for the disk.
+	load   func(key string) func() string
+	bodies map[string]string
+	asked  map[string]bool
+	gen    int
+}
+
+// detailMsg is a detail text that finished loading.
+type detailMsg struct {
+	owner *master
+	gen   int
+	key   string
+	body  string
+}
+
+// Invalidate marks every loaded body as old after the data reloads. Old bodies
+// stay on screen until the new ones arrive, so nothing flashes.
+func (m *master) Invalidate() {
+	m.gen++
+	clear(m.asked)
+}
+
+// Prefetch loads the detail of the selected row and of the rows either side
+// of it, so moving the cursor finds its text ready.
+func (m *master) Prefetch() tea.Cmd {
+	if m.load == nil {
+		return nil
+	}
+	if m.asked == nil {
+		m.asked, m.bodies = map[string]bool{}, map[string]string{}
+	}
+	cur := m.pick.table.Cursor()
+	var cmds []tea.Cmd
+	for _, i := range []int{cur, cur + 1, cur - 1} {
+		if i < 0 || i >= len(m.pick.shown) {
+			continue
+		}
+		key := m.pick.shown[i].Key
+		if m.asked[key] {
+			continue
+		}
+		m.asked[key] = true
+		work, gen := m.load(key), m.gen
+		cmds = append(cmds, func() tea.Msg { return detailMsg{m, gen, key, work()} })
+	}
+	return tea.Batch(cmds...)
+}
+
+// take keeps a loaded body unless the data has reloaded since it was asked for.
+func (m *master) take(msg detailMsg) {
+	if msg.gen == m.gen {
+		m.bodies[msg.key] = msg.body
+	}
+}
+
+// Body is the loaded detail text of the selected row, or "" until it loads.
+func (m *master) Body() string {
+	r, ok := m.pick.Selected()
+	if !ok {
+		return ""
+	}
+	if b, ok := m.bodies[r.Key]; ok {
+		return b
+	}
+	return theme.Dim.Render("loading…")
 }
 
 func newMaster(withDetail bool, cols ...string) *master {
@@ -55,12 +125,13 @@ func enterKey() tea.Msg { return tea.KeyPressMsg{Code: tea.KeyEnter} }
 // selects a row; clicking the selected row again does what enter does.
 func (m *master) mouse(msg tea.MouseMsg) tea.Cmd {
 	at := msg.Mouse()
-	switch msg.(type) {
-	case tea.MouseWheelMsg:
+	if _, ok := wheelOf(msg); ok {
 		if m.PaneAt(at.Y) == 1 {
 			return m.det.Update(msg)
 		}
 		return m.pick.Update(msg)
+	}
+	switch msg.(type) {
 	case tea.MouseClickMsg:
 		if at.Button == tea.MouseLeft && m.PaneAt(at.Y) == 0 {
 			if again, ok := m.pick.Click(at.Y - 1); ok && again { // -1: the pane's border

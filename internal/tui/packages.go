@@ -43,10 +43,26 @@ type packages struct {
 }
 
 func newPackages(prof *tau.Profile) section {
-	return &packages{
+	p := &packages{
 		prof: prof, log: &syncBuffer{},
 		master: newMaster(true, "PROFILE", "NAME", "STATE", "INSTALL", "AS", "NEEDS"),
 	}
+	p.master.load = func(name string) func() string {
+		cfg, changed, isAdded := p.cfg, p.changed[name], p.isAdded(name)
+		pk, isEntry := p.entries[name]
+		return func() string {
+			switch {
+			case changed:
+				return highlight("yaml", driftYAML(cfg, name, false))
+			case isAdded:
+				return highlight("yaml", driftYAML(cfg, name, true))
+			case isEntry:
+				return highlight("yaml", packageYAML(pk))
+			}
+			return ""
+		}
+	}
+	return p
 }
 
 func (p *packages) Name() string { return "packages" }
@@ -96,6 +112,7 @@ func asUser(pk config.Package) string {
 func (p *packages) setData(m packagesLoadedMsg) {
 	p.cfg, p.err, p.loaded = m.cfg, m.err, true
 	p.entries, p.added, p.changed = map[string]config.Package{}, map[string]config.Package{}, map[string]bool{}
+	p.master.Invalidate()
 	if m.err != nil {
 		return
 	}
@@ -231,17 +248,21 @@ func (p *packages) detailText() (title, text string) {
 		return "build log", cleanLog(p.log.String())
 	}
 	name := p.selectedName()
-	if p.changed[name] {
-		return name + " (changed)", highlight("yaml", driftYAML(p.cfg, name, false))
+	_, isEntry := p.entries[name]
+	switch {
+	case p.changed[name]:
+		return name + " (changed)", p.master.Body()
+	case p.isAdded(name):
+		return name + " (added at runtime)", p.master.Body()
+	case isEntry:
+		return name, p.master.Body()
 	}
-	if _, ok := p.added[name]; ok {
-		return name + " (added at runtime)", highlight("yaml", driftYAML(p.cfg, name, true))
-	}
-	pk, ok := p.entries[name]
-	if !ok {
-		return "package", ""
-	}
-	return name, highlight("yaml", packageYAML(pk))
+	return "package", ""
+}
+
+func (p *packages) isAdded(name string) bool {
+	_, ok := p.added[name]
+	return ok
 }
 
 // packageYAML is a package as YAML, with a note when it is empty.

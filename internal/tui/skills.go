@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	bkey "charm.land/bubbles/v2/key"
@@ -51,13 +52,25 @@ type skillsSection struct {
 }
 
 func newSkills(prof *tau.Profile) section {
-	return &skillsSection{
+	s := &skillsSection{
 		prof:    prof,
 		list:    newMaster(true, "PROFILE", "NAME", "STATE", "PATH"),
 		pathTab: newMaster(false, "PROFILE", "PATH", "STATE", "SKILLS"),
 		input:   newInput("", 50),
 	}
+	s.list.load = func(name string) func() string {
+		i := slices.IndexFunc(s.all, func(k skills.Skill) bool { return k.Name == name })
+		if i < 0 {
+			return func() string { return "" }
+		}
+		k := s.all[i]
+		return func() string { return skillText(k) }
+	}
+	return s
 }
+
+// Prefetch loads SKILL.md of the skills around the cursor.
+func (s *skillsSection) Prefetch() tea.Cmd { return s.current().Prefetch() }
 
 func (s *skillsSection) Name() string { return "skills" }
 
@@ -131,6 +144,7 @@ func (s *skillsSection) selectedPath() (skills.PathInfo, bool) {
 
 func (s *skillsSection) setData(m skillsLoadedMsg) {
 	s.err, s.loaded, s.profile, s.all, s.paths = m.err, true, m.profile, m.skills, m.paths
+	s.list.Invalidate()
 	rows := make([]pickerRow, len(s.all))
 	for i, k := range s.all {
 		rows[i] = pickerRow{Key: k.Name, Cells: []string{s.profile, k.Name, string(k.State), k.Path}, Search: k.Name}
@@ -330,10 +344,9 @@ func (s *skillsSection) body(w, h int) string {
 	if len(s.all) == 0 {
 		return messagePane("skills", w, h, s.list.on(0), "no skills found — press p, then a, to add a directory")
 	}
-	title, body := "SKILL.md", ""
+	title := "SKILL.md"
 	if k, ok := s.selectedSkill(); ok {
 		title = k.Name + "/SKILL.md"
-		body = skillText(k)
 	}
-	return s.list.View(w, h, "skills", title, body)
+	return s.list.View(w, h, "skills", title, s.list.Body())
 }

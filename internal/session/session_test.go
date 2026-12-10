@@ -36,7 +36,7 @@ func (f *fake) Output(args ...string) (string, error) {
 		}
 		return "false\n", nil
 	}
-	if len(args) > 5 && args[4] == "sh" && strings.Contains(strings.Join(args, " "), "capture-pane") {
+	if len(args) > 5 && args[4] == "sh" && strings.Contains(strings.Join(args, " "), "list-sessions") {
 		return f.preview, nil
 	}
 	sub := args[len(tmuxPrefix)]
@@ -321,59 +321,48 @@ func TestCreateValidatesAndPicksARandomName(t *testing.T) {
 	}
 }
 
-func TestPreviewReadsTheTailOfEachSessionWithOneExec(t *testing.T) {
-	f := &fake{running: true, sessions: twoSessions, preview: "@@@main\nline a\nline b\n\n@@@sa-worker\n\nworking...\n\n\n"}
+func TestSnapshotListsSessionsAndTheirScreensWithOneExec(t *testing.T) {
+	f := &fake{running: true, preview: "@@@main|1700000000|1700003600\nline a\nline b\n\n@@@sa-worker|1700000100|1700000200\n\nworking...\n\n\n"}
 	m, _ := newMgr(f)
-	got, err := m.Preview(2)
+	infos, screens, err := m.Snapshot(2)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(infos) != 2 || infos[0].Name != "main" || infos[1].Kind != "subagent" || infos[0].Profile != m.Profile {
+		t.Errorf("infos %+v", infos)
+	}
 	want := map[string][]string{"main": {"line a", "line b"}, "sa-worker": {"working..."}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v", got)
+	if !reflect.DeepEqual(screens, want) {
+		t.Errorf("screens %v", screens)
 	}
-	n := 0
-	for _, c := range f.calls {
-		if len(c) > 3 && c[0] == "exec" && c[len(c)-1] != "" && strings.Contains(strings.Join(c, " "), "capture-pane") {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Errorf("%d capture execs: %v", n, f.calls)
+	if len(f.calls) != 1 {
+		t.Errorf("%d docker calls, want 1: %v", len(f.calls), f.calls)
 	}
 }
 
-func TestPreviewKeepsOnlyTheLastNLines(t *testing.T) {
-	f := &fake{running: true, sessions: "main|1|2\n", preview: "@@@main\n1\n2\n3\n4\n"}
+func TestSnapshotKeepsOnlyTheLastNLines(t *testing.T) {
+	f := &fake{running: true, preview: "@@@main|1|2\n1\n2\n3\n4\n"}
 	m, _ := newMgr(f)
-	got, _ := m.Preview(2)
-	if !reflect.DeepEqual(got["main"], []string{"3", "4"}) {
-		t.Errorf("got %v", got)
+	_, screens, _ := m.Snapshot(2)
+	if !reflect.DeepEqual(screens["main"], []string{"3", "4"}) {
+		t.Errorf("got %v", screens)
 	}
 }
 
-func TestPreviewPassesNamesAsArgumentsNotShellText(t *testing.T) {
-	f := &fake{running: true, sessions: "we ird;x|1|2\n", preview: ""}
+func TestSnapshotKeepsAScreenLineThatLooksLikeAHeader(t *testing.T) {
+	f := &fake{running: true, preview: "@@@main|1|2\n@@@not a row\n"}
 	m, _ := newMgr(f)
-	m.Preview(3)
-	for _, c := range f.calls {
-		if strings.Contains(strings.Join(c, " "), "capture-pane") {
-			script := c[len(c)-3] // the sh -c script comes before "sh" and the names
-			if strings.Contains(script, "we ird") {
-				t.Errorf("session name interpolated into the script: %q", script)
-			}
-			if c[len(c)-1] != "we ird;x" {
-				t.Errorf("name not passed as an argument: %v", c)
-			}
-		}
+	infos, screens, _ := m.Snapshot(5)
+	if len(infos) != 1 || !reflect.DeepEqual(screens["main"], []string{"@@@not a row"}) {
+		t.Errorf("got %v %v", infos, screens)
 	}
 }
 
-func TestPreviewWithNoSessions(t *testing.T) {
+func TestSnapshotWithNoSessions(t *testing.T) {
 	m, _ := newMgr(&fake{running: true})
-	got, err := m.Preview(3)
-	if err != nil || len(got) != 0 {
-		t.Errorf("got %v %v", got, err)
+	infos, screens, err := m.Snapshot(3)
+	if err != nil || len(infos) != 0 || len(screens) != 0 {
+		t.Errorf("got %v %v %v", infos, screens, err)
 	}
 }
 
@@ -609,10 +598,10 @@ func TestWithoutAClipboardAttachGoesThroughDocker(t *testing.T) {
 	}
 }
 
-func TestPreviewKeepsTheColoursOfTheScreen(t *testing.T) {
-	f := &fake{running: true, sessions: "main|1|2\n", preview: "@@@main\n\x1b[31mred\x1b[0m   \n\x1b[0m\n"}
+func TestSnapshotKeepsTheColoursOfTheScreen(t *testing.T) {
+	f := &fake{running: true, preview: "@@@main|1|2\n\x1b[31mred\x1b[0m   \n\x1b[0m\n"}
 	m, _ := newMgr(f)
-	got, _ := m.Preview(5)
+	_, got, _ := m.Snapshot(5)
 	if !reflect.DeepEqual(got["main"], []string{"\x1b[31mred\x1b[0m"}) {
 		t.Errorf("got %q", got["main"])
 	}

@@ -239,12 +239,11 @@ func sum(xs []int) int {
 
 // Update handles a key: it moves the cursor, or edits the filter.
 func (p *picker) Update(msg tea.Msg) tea.Cmd {
-	if w, ok := msg.(tea.MouseWheelMsg); ok {
-		switch w.Button {
-		case tea.MouseWheelUp:
-			p.table.MoveUp(1)
-		case tea.MouseWheelDown:
-			p.table.MoveDown(1)
+	if w, ok := wheelOf(msg); ok {
+		if w.Delta < 0 {
+			p.table.MoveUp(-w.Delta)
+		} else {
+			p.table.MoveDown(w.Delta)
 		}
 		return nil
 	}

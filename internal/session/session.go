@@ -215,25 +215,42 @@ type row struct {
 	created, activity time.Time
 }
 
+const rowFormat = "#{session_name}|#{session_created}|#{session_activity}"
+
 func (m *Manager) rows() ([]row, error) {
-	out, err := m.tmux("list-sessions", "-F", "#{session_name}|#{session_created}|#{session_activity}")
+	out, err := m.tmux("list-sessions", "-F", rowFormat)
 	if err != nil {
 		return nil, nil // tmux exits non-zero when it has no server: no sessions
 	}
 	var rows []row
 	for _, line := range strings.Split(out, "\n") {
-		f := strings.Split(line, "|")
-		if len(f) != 3 {
-			continue
+		if r, ok := m.parseRow(line); ok {
+			rows = append(rows, r)
 		}
-		c, err1 := strconv.ParseInt(f[1], 10, 64)
-		a, err2 := strconv.ParseInt(f[2], 10, 64)
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		rows = append(rows, row{f[0], time.Unix(c, 0).In(m.Loc), time.Unix(a, 0).In(m.Loc)})
 	}
 	return rows, nil
+}
+
+// parseRow reads one line of rowFormat.
+func (m *Manager) parseRow(line string) (row, bool) {
+	f := strings.Split(line, "|")
+	if len(f) != 3 {
+		return row{}, false
+	}
+	c, err1 := strconv.ParseInt(f[1], 10, 64)
+	a, err2 := strconv.ParseInt(f[2], 10, 64)
+	if err1 != nil || err2 != nil {
+		return row{}, false
+	}
+	return row{f[0], time.Unix(c, 0).In(m.Loc), time.Unix(a, 0).In(m.Loc)}, true
+}
+
+func (m *Manager) info(r row) Info {
+	kind := "session"
+	if strings.HasPrefix(r.name, "sa-") {
+		kind = "subagent"
+	}
+	return Info{Name: r.name, Profile: m.Profile, Kind: kind, Created: r.created, Active: r.activity}
 }
 
 // Info describes one session.
@@ -254,58 +271,48 @@ func (m *Manager) Sessions() ([]Info, error) {
 	rows, _ := m.rows()
 	infos := make([]Info, 0, len(rows))
 	for _, r := range rows {
-		kind := "session"
-		if strings.HasPrefix(r.name, "sa-") {
-			kind = "subagent"
-		}
-		infos = append(infos, Info{Name: r.name, Profile: m.Profile, Kind: kind, Created: r.created, Active: r.activity})
+		infos = append(infos, m.info(r))
 	}
 	return infos, nil
 }
 
-// previewScript prints "@@@name" and then the text of the session's pane, with
-// its colours as escape sequences (-e), for each name in its arguments. Names are arguments, never part of the script.
-const previewScript = `for s in "$@"; do
-  printf '@@@%s\n' "$s"
-  tmux -L tau -f /etc/tau/tmux.conf capture-pane -p -e -t "=$s:" 2>/dev/null
+// snapshotScript prints, for each session, "@@@" and its rowFormat line, then
+// the text of its pane with its colours as escape sequences (-e). No session
+// name is ever part of the script.
+const snapshotScript = `tmux -L tau -f /etc/tau/tmux.conf list-sessions -F '` + rowFormat + `' 2>/dev/null |
+while IFS= read -r row; do
+  printf '@@@%s\n' "$row"
+  tmux -L tau -f /etc/tau/tmux.conf capture-pane -p -e -t "=${row%%|*}:" 2>/dev/null
 done`
 
-// Preview returns the last n non-blank lines on each session's screen, in one
-// docker call.
-func (m *Manager) Preview(n int) (map[string][]string, error) {
-	infos, err := m.Sessions()
+// Snapshot lists the sessions with the last n non-blank lines of each screen,
+// keyed by name, in one docker call. It does not check that the container
+// runs: a caller that polls knows that already.
+func (m *Manager) Snapshot(n int) ([]Info, map[string][]string, error) {
+	text, err := m.D.Output(append(m.execArgs(), "sh", "-c", snapshotScript)...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := map[string][]string{}
-	if len(infos) == 0 {
-		return out, nil
-	}
-	args := append(m.execArgs(), "sh", "-c", previewScript, "sh")
-	for _, i := range infos {
-		args = append(args, i.Name)
-	}
-	text, err := m.D.Output(args...)
-	if err != nil {
-		return nil, err
-	}
-	var name string
+	var infos []Info
+	screens := map[string][]string{}
 	var lines []string
 	flush := func() {
-		if name != "" {
-			out[name] = tail(lines, n)
+		if len(infos) > 0 {
+			screens[infos[len(infos)-1].Name] = tail(lines, n)
 		}
 	}
 	for _, l := range strings.Split(text, "\n") {
 		if rest, ok := strings.CutPrefix(l, "@@@"); ok {
-			flush()
-			name, lines = rest, nil
-			continue
+			if r, ok := m.parseRow(rest); ok {
+				flush()
+				infos, lines = append(infos, m.info(r)), nil
+				continue
+			}
 		}
 		lines = append(lines, l)
 	}
 	flush()
-	return out, nil
+	return infos, screens, nil
 }
 
 // blank is true for a line with nothing visible: only spaces and escapes.

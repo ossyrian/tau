@@ -63,6 +63,15 @@ func newProxies(prof *tau.Profile) section {
 			})
 		})
 	}
+	p.master.load = func(name string) func() string {
+		d, ok := p.proxies.Defs[name]
+		return func() string {
+			if !ok {
+				return ""
+			}
+			return definition(name, d)
+		}
+	}
 	return p
 }
 
@@ -146,6 +155,7 @@ func yesNo(b bool) string {
 
 func (p *proxiesSection) setData(m proxiesLoadedMsg) {
 	p.err, p.loaded, p.proxies, p.profile = m.err, true, m.proxies, m.profile
+	p.master.Invalidate()
 	on := map[string]bool{}
 	for _, n := range p.proxies.Active {
 		on[n] = true
@@ -247,12 +257,8 @@ func (p *proxiesSection) browse(msg tea.KeyPressMsg) tea.Cmd {
 	return p.master.Update(msg)
 }
 
-// definition is the selected proxy's config, as the YAML a person would write.
-func (p *proxiesSection) definition(name string) string {
-	d, ok := p.proxies.Defs[name]
-	if !ok {
-		return ""
-	}
+// definition is a proxy's config, as the YAML a person would write.
+func definition(name string, d config.Proxy) string {
 	def := map[string]any{"agent_command": d.AgentCommand}
 	if d.SystemBinary != "" {
 		def["system_binary"] = d.SystemBinary
@@ -291,5 +297,5 @@ func (p *proxiesSection) View(w, h int) string {
 		return messagePane("proxies", w, h, p.master.on(0), "no proxies defined — define one under proxies.defs in the default profile's config.yaml")
 	}
 	name, _ := p.selected()
-	return p.master.View(w, h, "proxies", name, p.definition(name))
+	return p.master.View(w, h, "proxies", name, p.master.Body())
 }

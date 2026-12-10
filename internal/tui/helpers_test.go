@@ -14,7 +14,7 @@ import (
 
 // drive feeds msgs to the model and runs every command it returns, feeding the
 // results back, until no command is left. Timers and spinner ticks are skipped.
-func init() { tickInterval = 0 }
+func init() { tickInterval, pollInterval = 0, 0 }
 
 func drive(t *testing.T, m *Root, msgs ...tea.Msg) {
 	t.Helper()
@@ -69,7 +69,7 @@ func runCmd(cmd tea.Cmd) tea.Msg {
 
 func isTimer(msg tea.Msg) bool {
 	switch msg.(type) {
-	case tickMsg, frameMsg:
+	case tickMsg, pollMsg, frameMsg, clearNoticeMsg:
 		return true
 	}
 	return strings.HasPrefix(typeNameOf(msg), "spinner.")
