@@ -88,6 +88,12 @@ func Open(o Options) *Tau {
 	return t
 }
 
+// SetStderr sends warnings, and the output of env_from commands, to w from now
+// on.
+func (t *Tau) SetStderr(w io.Writer) {
+	t.Stderr, t.Container.Stderr = w, w
+}
+
 // hostShell runs a command on the host and returns its stdout. It runs
 // env_from, which the user wrote in their own config.yaml.
 func (t *Tau) hostShell(cmd string) (string, error) {

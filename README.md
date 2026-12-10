@@ -126,8 +126,10 @@ window title (`tau · 2 waiting`). If the window is in the background, the termi
 bell rings. A session stops waiting when you look at its screen. To answer one, press
 `w`, then `ctrl+i`.
 
-Notices stay on the bottom line for 5 seconds (errors for 10). A confirmation opens
-in a box in the middle of the screen: `y` confirms, any other key cancels.
+Notices stay on the bottom line for 5 seconds, and errors and warnings for 10. A
+warning follows the outcome of what you did. For example, tau warns when it skips an
+active skill that it cannot find. A confirmation opens in a box in the middle of the
+screen: `y` confirms, any other key cancels.
 
 You can also use the mouse. Click a menu item to open it, and click a row to select
 it. Click the selected row again for `enter`. The wheel scrolls the pane under the

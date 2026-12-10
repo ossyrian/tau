@@ -265,13 +265,13 @@ func TestAMergedTurnMovesTheCursorByItsSize(t *testing.T) {
 
 func TestANoticeStaysUntilItsTimeIsUp(t *testing.T) {
 	m := newRoot(t, newFixture(t))
-	m.show("saved", false)
+	m.show("saved", noticeOK)
 	seq := m.noticeSeq
 	send(t, m, "j", "k")
 	if !strings.Contains(screen(m), "saved") {
 		t.Fatal("a key cleared the notice")
 	}
-	m.show("saved again", false)
+	m.show("saved again", noticeOK)
 	drive(t, m, clearNoticeMsg{seq})
 	if !strings.Contains(screen(m), "saved again") {
 		t.Error("the old notice's timer cleared the new one")
@@ -279,6 +279,15 @@ func TestANoticeStaysUntilItsTimeIsUp(t *testing.T) {
 	drive(t, m, clearNoticeMsg{m.noticeSeq})
 	if strings.Contains(screen(m), "saved") {
 		t.Error("the notice outlived its time")
+	}
+}
+
+func TestAMultiLineNoticeKeepsEveryLineOnTheBottomLine(t *testing.T) {
+	m := newRoot(t, newFixture(t))
+	m.show("docker run: failed\r\nError: \x1b[31mport\x1b[0m\tin use\n", noticeErr)
+	lines := strings.Split(screen(m), "\n")
+	if last := lines[len(lines)-1]; !strings.Contains(last, "docker run: failed Error: port in use") || strings.ContainsAny(last, "\r\t") {
+		t.Errorf("bottom line %q", last)
 	}
 }
 

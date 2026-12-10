@@ -43,6 +43,16 @@ var (
 	errorTTL  = 10 * time.Second
 )
 
+// noticeKind is how a notice on the bottom line reads: done, a warning about
+// something skipped, or a failure.
+type noticeKind int
+
+const (
+	noticeOK noticeKind = iota
+	noticeWarn
+	noticeErr
+)
+
 // repeatClick is how soon a click on the same cell counts as the tail of a
 // double click and is ignored, so it does not act on what the first one opened.
 const repeatClick = 400 * time.Millisecond
@@ -84,21 +94,27 @@ type Root struct {
 	help                help.Model
 	showAll             bool
 	notice              string
-	noticeErr           bool
+	noticeKind          noticeKind
 	noticeSeq           int
 	prompt              *confirmMsg
+	// warnings is tau's stderr while the interface owns the terminal.
+	warnings *warnings
 }
 
-// NewRoot builds the interface on top of prof.
+// NewRoot builds the interface on top of prof. From then on the interface owns
+// the terminal, so tau's warnings go to its bottom line.
 func NewRoot(prof *tau.Profile) Root {
 	sup := newSupervisor()
+	warn := &warnings{}
+	prof.Tau.SetStderr(warn)
 	m := Root{
-		prof:  prof,
-		sup:   sup,
-		focus: -1, // start on the menu, so j and k pick a section at once
-		nav:   newNav(),
-		spin:  newSpinner(),
-		help:  newHelp(80),
+		prof:     prof,
+		sup:      sup,
+		warnings: warn,
+		focus:    -1, // start on the menu, so j and k pick a section at once
+		nav:      newNav(),
+		spin:     newSpinner(),
+		help:     newHelp(80),
 		sections: []section{
 			newHome(prof, sup), newSessions(prof, sup), newEfforts(prof), newSkills(prof), newPackages(prof),
 			newEnv(prof), newProxies(prof), newWorkspaces(prof),
@@ -153,12 +169,13 @@ func (m Root) interval(focused, blurred time.Duration) time.Duration {
 }
 
 // show puts a notice on the bottom line until its time is up or another
-// replaces it.
-func (m *Root) show(text string, isErr bool) tea.Cmd {
+// replaces it. It joins a multi-line text, such as a docker error, into one
+// line.
+func (m *Root) show(text string, kind noticeKind) tea.Cmd {
 	m.noticeSeq++
-	m.notice, m.noticeErr = text, isErr
+	m.notice, m.noticeKind = strings.Join(strings.Fields(cleanLog(text)), " "), kind
 	ttl, seq := noticeTTL, m.noticeSeq
-	if isErr {
+	if kind != noticeOK {
 		ttl = errorTTL
 	}
 	return tea.Tick(ttl, func(time.Time) tea.Msg { return clearNoticeMsg{seq} })
@@ -216,7 +233,32 @@ func (m *Root) syncNav() {
 func (m Root) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	next.syncFocus()
-	return next, tea.Batch(cmd, next.look(), next.frames(), next.prefetch())
+	return next, tea.Batch(cmd, next.warn(), next.look(), next.frames(), next.prefetch())
+}
+
+// warn shows the warnings written outside a job. A job's own warnings wait
+// for its outcome and share its notice.
+func (m *Root) warn() tea.Cmd {
+	if m.busy != "" {
+		return nil
+	}
+	return m.notify("", noticeOK)
+}
+
+// notify shows text, then the warnings written since the last notice. With a
+// warning, a notice that reports success reads as a warning.
+func (m *Root) notify(text string, kind noticeKind) tea.Cmd {
+	parts := m.warnings.take()
+	if len(parts) > 0 && kind == noticeOK {
+		kind = noticeWarn
+	}
+	if text != "" {
+		parts = append([]string{text}, parts...)
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return m.show(strings.Join(parts, " · "), kind)
 }
 
 // syncFocus keeps the focus on a pane that exists (a section can lose its
@@ -332,13 +374,13 @@ func (m Root) update(msg tea.Msg) (Root, tea.Cmd) {
 
 	case clearNoticeMsg:
 		if msg.seq == m.noticeSeq {
-			m.notice, m.noticeErr = "", false
+			m.notice, m.noticeKind = "", noticeOK
 		}
 		return m, nil
 
 	case runMsg:
 		if m.busy != "" {
-			return m, m.show("busy: "+m.busy+" is still running", true)
+			return m, m.show("busy: "+m.busy+" is still running", noticeErr)
 		}
 		m.busy, m.notice = msg.label, ""
 		fn := msg.fn
@@ -349,14 +391,11 @@ func (m Root) update(msg tea.Msg) (Root, tea.Cmd) {
 
 	case doneMsg:
 		m.busy = ""
-		var shown tea.Cmd
-		switch {
-		case msg.err != nil:
-			shown = m.show(msg.err.Error(), true)
-		case msg.notice != "":
-			shown = m.show(msg.notice, false)
+		text, kind := msg.notice, noticeOK
+		if msg.err != nil {
+			text, kind = msg.err.Error(), noticeErr
 		}
-		return m, tea.Batch(shown, m.refresh(), m.poll(), m.forwardAll(reloadMsg{}))
+		return m, tea.Batch(m.notify(text, kind), m.refresh(), m.poll(), m.forwardAll(reloadMsg{}))
 
 	case spinner.TickMsg:
 		if m.busy == "" {
@@ -380,7 +419,7 @@ func (m Root) update(msg tea.Msg) (Root, tea.Cmd) {
 	case execDoneMsg:
 		var shown tea.Cmd
 		if msg.err != nil {
-			shown = m.show(msg.err.Error(), true)
+			shown = m.show(msg.err.Error(), noticeErr)
 		}
 		return m, tea.Batch(shown, m.refresh(), m.poll(), m.forwardAll(reloadMsg{}))
 
@@ -451,7 +490,7 @@ func (m Root) key(msg tea.KeyPressMsg) (Root, tea.Cmd) {
 func (m Root) nextWaiting() (Root, tea.Cmd) {
 	keys := m.sup.waiting()
 	if len(keys) == 0 {
-		return m, m.show("no session is waiting for you", false)
+		return m, m.show("no session is waiting for you", noticeOK)
 	}
 	for i, s := range m.sections {
 		if ss, ok := s.(*sessions); ok && ss.selectSession(keys[0]) {
@@ -616,8 +655,10 @@ func (m Root) helpLine() string {
 	switch {
 	case m.busy != "":
 		return m.spin.View() + " " + m.busy
-	case m.notice != "" && m.noticeErr:
+	case m.notice != "" && m.noticeKind == noticeErr:
 		return theme.Err.Bold(true).Render("×") + " " + theme.Err.Render(m.notice)
+	case m.notice != "" && m.noticeKind == noticeWarn:
+		return theme.Warn.Bold(true).Render("!") + " " + theme.Warn.Render(m.notice)
 	case m.notice != "":
 		return theme.OK.Bold(true).Render("✓") + " " + m.notice
 	}

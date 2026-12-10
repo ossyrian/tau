@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -365,6 +366,46 @@ func TestHomeOffersStartStopRestart(t *testing.T) {
 	send(t, m, "l", "s") // the menu has the focus at first; l opens the section
 	if !f.ran("run") || !f.docker.State.Running {
 		t.Errorf("calls %v", f.docker.Did())
+	}
+}
+
+// A warning written while the interface owns the terminal would land in the
+// middle of its frame and tear it, so it goes to the bottom line instead.
+func TestWarningsShowOnTheBottomLineAndNeverReachTheTerminal(t *testing.T) {
+	f := newFixture(t)
+	var terminal strings.Builder
+	f.tau.SetStderr(&terminal)
+	writeConfig(t, f, "skills:\n  active: [gone]\n", "")
+	f.docker.State.Running = false
+	m := newRoot(t, f)
+	send(t, m, "l", "s")
+	if !f.docker.State.Running {
+		t.Fatalf("not started: %v", f.docker.Did())
+	}
+	if out := screen(m); !strings.Contains(out, "started") || !strings.Contains(out, "active skill not found, skipping: gone") {
+		t.Errorf("the bottom line lacks the outcome or the warning:\n%s", out)
+	}
+	if terminal.Len() != 0 {
+		t.Errorf("written to the terminal: %q", terminal.String())
+	}
+}
+
+func TestAWarningOutsideAJobShowsAtOnce(t *testing.T) {
+	m := newRoot(t, newFixture(t))
+	fmt.Fprintln(m.warnings, "tau: rules directory not found, skipping: /x")
+	drive(t, m, statusMsg{})
+	if out := screen(m); !strings.Contains(out, "rules directory not found, skipping: /x") || strings.Contains(out, "tau:") {
+		t.Errorf("warning not shown as a notice:\n%s", out)
+	}
+}
+
+func TestAJobWithNoNoticeShowsOnlyItsWarnings(t *testing.T) {
+	m := newRoot(t, newFixture(t))
+	m.busy = "working"
+	fmt.Fprintln(m.warnings, "tau: skipped x")
+	drive(t, m, doneMsg{})
+	if m.notice != "skipped x" || m.noticeKind != noticeWarn {
+		t.Errorf("notice %q kind %d", m.notice, m.noticeKind)
 	}
 }
 
