@@ -320,16 +320,16 @@ func TestYAMLKeepsEveryFieldAndLineBreakButNoEscapeSequence(t *testing.T) {
 	if strings.ContainsAny(out, "\x1b\a") {
 		t.Errorf("an escape sequence or control character survived:\n%s", out)
 	}
-	var back []map[string]any
-	if err := yaml.Unmarshal([]byte(out), &back); err != nil || len(back) != 1 {
-		t.Fatalf("not a one-item YAML sequence: %v\n%s", err, out)
+	var back map[string]any
+	if err := yaml.Unmarshal([]byte(out), &back); err != nil {
+		t.Fatalf("not YAML: %v\n%s", err, out)
 	}
 	want := map[string]any{
 		"line": 4, "ts": time.Date(2026, 12, 10, 9, 2, 0, 0, time.UTC), "session": "main", "session_id": "a1",
 		"phase": "frame", "decision": "red text\nand a bell", "evidence": "ci/9", "result": "ok",
 	}
-	if !reflect.DeepEqual(back[0], want) {
-		t.Errorf("read back %v\nwant %v", back[0], want)
+	if !reflect.DeepEqual(back, want) {
+		t.Errorf("read back %v\nwant %v", back, want)
 	}
 }
 

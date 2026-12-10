@@ -76,12 +76,16 @@ type effortsSection struct {
 	purpose targetPurpose
 	target  *picker
 
-	// expanded shows the shown log in full, as YAML, in a pane that floats
-	// over the section.
-	expanded bool
+	// expanded is the row shown in full, as YAML, in a pane that floats over
+	// the section; nil when the pane is closed.
+	expanded *expansion
 	yaml     *detail
-	yamlFor  string // the log, entry count and width yaml holds text for
-	jumpTo   int    // the entry to scroll to when the text is next built; 0 for none
+}
+
+// expansion is one row in full: an effort, or a line of its log.
+type expansion struct {
+	title string
+	text  string // YAML
 }
 
 func newEfforts(prof *tau.Profile) *effortsSection {
@@ -117,7 +121,7 @@ func (s *effortsSection) PaneAt(y int) int {
 // Capturing is true while a text input, a filter, the session chooser or the
 // floating log has the keyboard.
 func (s *effortsSection) Capturing() bool {
-	return s.expanded || s.step != effortBrowse || s.list.Capturing() || s.log.Capturing()
+	return s.expanded != nil || s.step != effortBrowse || s.list.Capturing() || s.log.Capturing()
 }
 
 // Enter loads the efforts and their logs.
@@ -144,7 +148,7 @@ func (s *effortsSection) load() tea.Cmd {
 
 // Keys lists the bindings for the help line.
 func (s *effortsSection) Keys() []bkey.Binding {
-	if s.expanded {
+	if s.expanded != nil {
 		return []bkey.Binding{binding("e", "e/esc", "close"), binding("j", "j/k", "scroll"), binding("ctrl+d", "ctrl+d/u", "half page")}
 	}
 	switch s.step {
@@ -276,7 +280,7 @@ func (s *effortsSection) Update(msg tea.Msg) tea.Cmd {
 // mouse scrolls or selects in the pane under the pointer. A row's line in the
 // picker is one less than its line in the pane, below the heading.
 func (s *effortsSection) mouse(msg tea.MouseMsg) tea.Cmd {
-	if s.expanded {
+	if s.expanded != nil {
 		return s.yaml.Update(msg)
 	}
 	if s.step != effortBrowse {
@@ -301,9 +305,9 @@ func (s *effortsSection) mouse(msg tea.MouseMsg) tea.Cmd {
 }
 
 func (s *effortsSection) key(msg tea.KeyPressMsg) tea.Cmd {
-	if s.expanded {
+	if s.expanded != nil {
 		if k := msg.String(); k == "e" || k == "esc" {
-			s.expanded = false
+			s.expanded = nil
 			return nil
 		}
 		return s.yaml.Update(msg)
@@ -345,7 +349,10 @@ func (s *effortsSection) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return s.choose(forDeactivate, e.Sessions, false)
 	case "e":
-		s.expand(0)
+		if ok {
+			text, err := e.YAML(time.Local)
+			s.expand(e.Name, text, err)
+		}
 		return nil
 	}
 	cmd := s.list.Update(msg)
@@ -380,47 +387,47 @@ func (s *effortsSection) logKey(msg tea.KeyPressMsg) tea.Cmd {
 		s.input = newInput("what the agent should know about these lines", 60)
 		return s.input.Focus()
 	case "e":
-		var line int
-		if r, ok := s.log.Selected(); ok {
-			line, _ = strconv.Atoi(r.Key)
+		if e, ok := s.entryUnderCursor(); ok {
+			text, err := e.YAML(time.Local)
+			s.expand(fmt.Sprintf("%s, line %d", s.logs[s.shown].File, e.Line), text, err)
 		}
-		s.expand(line)
 		return nil
 	}
 	return s.log.Update(msg)
 }
 
-// expand opens the floating log at the entry on line, or at the top for 0.
-func (s *effortsSection) expand(line int) {
-	if len(s.efforts) == 0 {
-		return
+// entryUnderCursor is the log entry the cursor is on. A line that is not an
+// entry has none.
+func (s *effortsSection) entryUnderCursor() (effort.Entry, bool) {
+	r, ok := s.log.Selected()
+	if !ok {
+		return effort.Entry{}, false
 	}
-	s.expanded, s.jumpTo, s.yamlFor = true, line, ""
+	n, err := strconv.Atoi(r.Key)
+	entries := s.logs[s.shown].Entries
+	i := slices.IndexFunc(entries, func(e effort.Entry) bool { return e.Line == n })
+	if err != nil || i < 0 {
+		return effort.Entry{}, false
+	}
+	return entries[i], true
+}
+
+// expand opens the floating pane on one row's YAML.
+func (s *effortsSection) expand(title, text string, err error) {
+	if err != nil {
+		text = "# " + err.Error()
+	}
+	s.expanded = &expansion{title, text}
 	s.yaml.vp.GotoTop()
 }
 
-// yamlLines are the shown log as coloured YAML, wrapped to w cells, and the
-// first line of each entry by its line number.
-func (s *effortsSection) yamlLines(w int) ([]string, map[int]int) {
-	log := s.logs[s.shown]
-	var out []string
-	starts := make(map[int]int, len(log.Entries))
-	for _, e := range log.Entries {
-		text, err := e.YAML(time.Local)
-		if err != nil {
-			text = fmt.Sprintf("# line %d: %v\n", e.Line, err)
-		}
-		starts[e.Line] = len(out)
-		var wrapped []string
-		for l := range strings.Lines(text) {
-			wrapped = append(wrapped, hang(strings.TrimSuffix(l, "\n"), w)...)
-		}
-		out = append(out, strings.Split(highlight("yaml", strings.Join(wrapped, "\n")), "\n")...)
+// yamlLines are the expanded row as coloured YAML, wrapped to w cells.
+func (s *effortsSection) yamlLines(w int) []string {
+	var wrapped []string
+	for l := range strings.Lines(s.expanded.text) {
+		wrapped = append(wrapped, hang(strings.TrimSuffix(l, "\n"), w)...)
 	}
-	for _, n := range log.Bad {
-		out = append(out, fmt.Sprintf("# line %d is not an entry", n))
-	}
-	return out, starts
+	return strings.Split(highlight("yaml", strings.Join(wrapped, "\n")), "\n")
 }
 
 // hang wraps a YAML line to w cells. The lines it wraps onto start under the
@@ -441,23 +448,19 @@ func hang(line string, w int) []string {
 	return parts
 }
 
-// float draws the floating log over screen, the section's w×h cells.
+// float draws the expanded row over screen, the section's w×h cells, in a
+// box as tall as the entry needs and the section allows.
 func (s *effortsSection) float(screen string, w, h int) string {
-	bw, bh := max(w-4, 20), max(h-2, 6)
-	pw, ph := bw-2, bh-2
-	iw, ih := inner(pw, ph)
-	log := s.logs[s.shown]
+	bw := max(w-4, 20)
+	pw := bw - 2
+	iw, _ := inner(pw, 1)
+	lines := s.yamlLines(iw)
+	ph := min(len(lines)+1, max(h-4, 3))
+	bh := ph + 2
+	_, ih := inner(pw, ph)
 	s.yaml.SetSize(iw, ih)
-	if key := fmt.Sprintf("%s %d %d", log.File, len(log.Entries), iw); key != s.yamlFor {
-		s.yamlFor = key
-		lines, starts := s.yamlLines(iw)
-		s.yaml.vp.SetContentLines(lines)
-		if s.jumpTo > 0 {
-			s.yaml.vp.SetYOffset(starts[s.jumpTo])
-		}
-		s.jumpTo = 0
-	}
-	body := paneWithBar(log.File, "yaml", pw, ph, true, s.yaml.View(), s.yaml.Bar())
+	s.yaml.vp.SetContentLines(lines)
+	body := paneWithBar(s.expanded.title, "yaml", pw, ph, true, s.yaml.View(), s.yaml.Bar())
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Accent.GetForeground()).Render(body)
 	return lipgloss.NewCompositor(lipgloss.NewLayer(screen),
 		lipgloss.NewLayer(box).X(max((w-bw)/2, 0)).Y(max((h-bh)/2, 0)).Z(1)).Render()
@@ -571,7 +574,7 @@ func (s *effortsSection) View(w, h int) string {
 		}
 		return column(pane(title, w, 3, true, s.input.View()), s.body(w, h-3))
 	}
-	if s.expanded {
+	if s.expanded != nil {
 		return s.float(s.body(w, h), w, h)
 	}
 	return s.body(w, h)

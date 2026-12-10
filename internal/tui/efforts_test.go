@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -172,16 +171,21 @@ func TestTheSessionsListShowsEachSessionsEffort(t *testing.T) {
 	}
 }
 
-func TestEShowsTheWholeLogAsYAMLAndHidesItAgain(t *testing.T) {
+func TestEExpandsTheLogLineUnderTheCursorAsYAMLAndHidesItAgain(t *testing.T) {
 	f := newFixture(t)
 	f.addEffort()
 	m := newRoot(t, f)
 	open(t, m, "efforts")
-	send(t, m, "e")
+	send(t, m, "tab", "j", "j", "e")
 	out := screen(m)
-	for _, want := range []string{"- line: 1", "session_id: a1", "decision: one region", "- line: 3", "decision: red alert"} {
+	for _, want := range []string{"line: 3", "session_id: b2", "decision: red alert"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the floating pane lacks %q:\n%s", want, out)
+		}
+	}
+	for _, other := range []string{"decision: one region", "decision: new repo"} {
+		if strings.Contains(out, other) {
+			t.Errorf("the floating pane shows another line, %q:\n%s", other, out)
 		}
 	}
 	if strings.Contains(m.View().Content, "\x1b[31malert") {
@@ -197,33 +201,48 @@ func TestEShowsTheWholeLogAsYAMLAndHidesItAgain(t *testing.T) {
 	}
 }
 
-func TestEFromTheLogOpensAtTheEntryUnderTheCursor(t *testing.T) {
+func TestEInTheListExpandsTheEffortUnderTheCursor(t *testing.T) {
+	f := newFixture(t)
+	f.addEffort()
+	m := newRoot(t, f)
+	open(t, m, "efforts")
+	send(t, m, "e")
+	out := screen(m)
+	for _, want := range []string{"name: svc", "file: 2026-", "entries: 3", "sessions: []"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the floating pane lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "decision:") {
+		t.Errorf("the floating pane shows a log line:\n%s", out)
+	}
+}
+
+func TestAnExpandedLineTallerThanTheScreenScrolls(t *testing.T) {
 	f := newFixture(t)
 	e, err := f.prof.Efforts.New("long")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var lines strings.Builder
-	for i := range 40 {
-		fmt.Fprintf(&lines, `{"ts":"2026-12-10T09:00:00Z","session":"main","session_id":"a1","phase":"code","decision":"step %d","evidence":"e","result":"r"}`+"\n", i+1)
+	parts := make([]string, 40)
+	for i := range parts {
+		parts[i] = fmt.Sprintf("part %d", i+1)
 	}
-	if err := os.WriteFile(e.Path, []byte(lines.String()), 0o644); err != nil {
+	entry := fmt.Sprintf(`{"ts":"2026-12-10T09:00:00Z","session":"main","session_id":"a1","phase":"code","decision":"split","evidence":%q,"result":"r"}`, strings.Join(parts, "\n"))
+	if err := os.WriteFile(e.Path, []byte(entry+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	m := newRoot(t, f)
 	open(t, m, "efforts")
-	send(t, m, "tab")
-	for range 30 {
+	send(t, m, "tab", "e")
+	if out := screen(m); !strings.Contains(out, "part 1 ") || strings.Contains(out, "part 40") {
+		t.Fatalf("the floating pane does not start at the top:\n%s", out)
+	}
+	for range 40 {
 		send(t, m, "j")
 	}
-	send(t, m, "e")
-	out := screen(m)
-	if !strings.Contains(out, "decision: step 31") || regexp.MustCompile(`decision: step 5\b`).MatchString(out) {
-		t.Errorf("the floating pane is not at line 31:\n%s", out)
-	}
-	send(t, m, "k", "k", "k")
-	if !strings.Contains(screen(m), "decision: step 30") {
-		t.Errorf("k does not scroll the floating pane up:\n%s", screen(m))
+	if !strings.Contains(screen(m), "part 40") {
+		t.Errorf("j does not scroll the floating pane:\n%s", screen(m))
 	}
 }
 

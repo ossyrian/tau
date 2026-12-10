@@ -462,18 +462,41 @@ type yamlEntry struct {
 	Result    string    `yaml:"result"`
 }
 
-// YAML is the entry in full as a one-item YAML sequence, so entries joined
-// in order read as the whole log. An agent wrote the text, so escape
+// YAML is the entry in full as YAML. An agent wrote the text, so escape
 // sequences and control characters are removed; line breaks stay. The time
 // is in loc.
 func (e Entry) YAML(loc *time.Location) (string, error) {
+	return encodeYAML(yamlEntry{
+		Line: e.Line, TS: e.TS.In(loc), Session: cleanText(e.Session), SessionID: cleanText(e.SessionID),
+		Phase: cleanText(e.Phase), Decision: cleanText(e.Decision), Evidence: cleanText(e.Evidence), Result: cleanText(e.Result),
+	})
+}
+
+// YAML is the effort as the list shows it, in full, as YAML.
+func (e Effort) YAML(loc *time.Location) (string, error) {
+	var last time.Time
+	if !e.Last.IsZero() {
+		last = e.Last.In(loc)
+	}
+	sessions := e.Sessions
+	if sessions == nil {
+		sessions = []string{}
+	}
+	return encodeYAML(struct {
+		Name     string    `yaml:"name"`
+		File     string    `yaml:"file"`
+		Created  string    `yaml:"created"`
+		Entries  int       `yaml:"entries"`
+		Last     time.Time `yaml:"last_entry,omitempty"`
+		Sessions []string  `yaml:"sessions"`
+	}{e.Name, e.File, e.Created, e.Entries, last, sessions})
+}
+
+func encodeYAML(v any) (string, error) {
 	var b strings.Builder
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(2)
-	err := enc.Encode([]yamlEntry{{
-		Line: e.Line, TS: e.TS.In(loc), Session: cleanText(e.Session), SessionID: cleanText(e.SessionID),
-		Phase: cleanText(e.Phase), Decision: cleanText(e.Decision), Evidence: cleanText(e.Evidence), Result: cleanText(e.Result),
-	}})
+	err := enc.Encode(v)
 	return b.String(), errors.Join(err, enc.Close())
 }
 
