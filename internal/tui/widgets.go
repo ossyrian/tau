@@ -66,7 +66,7 @@ func newNav() list.Model {
 	d.SetHeight(1)
 	d.Styles = list.DefaultItemStyles{
 		NormalTitle:   lipgloss.NewStyle().PaddingLeft(2),
-		SelectedTitle: theme.Selected.PaddingLeft(1).Border(lipgloss.Border{Left: "▌"}, false, false, false, true).BorderForeground(theme.Accent.GetForeground()),
+		SelectedTitle: theme.Selected.PaddingLeft(1).Border(lipgloss.Border{Left: "▌"}, false, false, false, true).BorderForeground(theme.Selected.GetForeground()),
 		DimmedTitle:   lipgloss.NewStyle().PaddingLeft(2).Faint(true),
 	}
 	l := list.New(nil, d, 20, 10)
