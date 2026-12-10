@@ -571,7 +571,7 @@ func statusRow(dot lipgloss.Style, glyph, text string) string {
 // menu under its heading. It is exactly w×h cells.
 func (m Root) sidebar(w, h int) string {
 	brand := " " + theme.Accent.Bold(true).Render("τ tau") + " "
-	brand += theme.Accent.Faint(true).Render(strings.Repeat("╱", max(w-ansi.StringWidth(brand)-1, 0)))
+	brand += theme.Secondary.Render(strings.Repeat("╱", max(w-ansi.StringWidth(brand)-1, 0)))
 	container := statusRow(theme.Dim, "○", theme.Dim.Render("not running"))
 	switch {
 	case m.status.Container.Running:
@@ -588,7 +588,7 @@ func (m Root) sidebar(w, h int) string {
 	case build.ImageMissing:
 		image = statusRow(theme.Warn, "●", "image missing")
 	}
-	profile := statusRow(theme.Dim, "◇", m.prof.Name)
+	profile := statusRow(theme.Info, "◇", m.prof.Name)
 	top := lipgloss.JoinVertical(lipgloss.Left, brand, container, image, profile, "")
 	menu := rule(w, m.focus < 0) + "\n" + m.nav.View()
 	return lipgloss.NewStyle().Width(w).Height(h).MaxWidth(w).MaxHeight(h).Render(top + "\n" + menu)

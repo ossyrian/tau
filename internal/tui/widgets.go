@@ -18,10 +18,9 @@ var noColor color.Color // nil: leave the terminal's own colour alone
 
 func newHelp(width int) help.Model {
 	h := help.New()
-	plain := lipgloss.NewStyle()
 	h.Styles = help.Styles{
-		Ellipsis: theme.Dim, ShortKey: plain, ShortDesc: theme.Dim, ShortSeparator: theme.Border,
-		FullKey: plain, FullDesc: theme.Dim, FullSeparator: theme.Border,
+		Ellipsis: theme.Dim, ShortKey: theme.Secondary, ShortDesc: theme.Dim, ShortSeparator: theme.Border,
+		FullKey: theme.Secondary, FullDesc: theme.Dim, FullSeparator: theme.Border,
 	}
 	h.ShortSeparator = " · "
 	h.SetWidth(width)
@@ -67,7 +66,7 @@ func newNav() list.Model {
 	d.SetHeight(1)
 	d.Styles = list.DefaultItemStyles{
 		NormalTitle:   lipgloss.NewStyle().PaddingLeft(2),
-		SelectedTitle: lipgloss.NewStyle().PaddingLeft(1).Bold(true).Foreground(lipgloss.Color("2")).Border(lipgloss.Border{Left: "▌"}, false, false, false, true).BorderForeground(lipgloss.Color("2")),
+		SelectedTitle: theme.Selected.PaddingLeft(1).Border(lipgloss.Border{Left: "▌"}, false, false, false, true).BorderForeground(theme.Accent.GetForeground()),
 		DimmedTitle:   lipgloss.NewStyle().PaddingLeft(2).Faint(true),
 	}
 	l := list.New(nil, d, 20, 10)

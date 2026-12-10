@@ -61,7 +61,7 @@ func newPicker(cols ...string) *picker {
 	km.HalfPageDown = bkey.NewBinding(bkey.WithKeys("ctrl+d"))
 
 	t := table.New(table.WithFocused(true), table.WithKeyMap(km), table.WithStyles(table.Styles{
-		Header:   theme.Dim.Padding(0, 1),
+		Header:   theme.Secondary.Padding(0, 1),
 		Cell:     lipgloss.NewStyle().Padding(0, 1),
 		Selected: theme.Selected,
 	}))
