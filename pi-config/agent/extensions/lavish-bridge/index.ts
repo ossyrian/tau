@@ -14,7 +14,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import * as path from "node:path";
-import { createWatcher, lavish, portInSpec, reviewUrl, runPoll, type StopReason } from "./core.ts";
+import { blockedCommand, createWatcher, lavish, portInSpec, reviewUrl, runPoll, type StopReason } from "./core.ts";
 
 const DEFAULT_PORTS = "8400-8409";
 const MAX_POLL_FAILURES = 3;
@@ -56,6 +56,11 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_e, c) => {
 		ctx = c;
+	});
+	pi.on("tool_call", async (event) => {
+		if (event.toolName !== "bash") return;
+		const reason = blockedCommand((event.input as { command: string }).command);
+		if (reason) return { block: true, reason };
 	});
 	pi.on("session_shutdown", async () => {
 		watcher.stopAll();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createWatcher, parsePoll, portInSpec, reviewUrl, type PollRun, type StopReason } from "./core.ts";
+import { blockedCommand, createWatcher, parsePoll, portInSpec, reviewUrl, type PollRun, type StopReason } from "./core.ts";
 
 const FILE = "/workspace/deck.html";
 
@@ -195,3 +195,20 @@ describe("watcher", () => {
 function feedbackRunEnded(): PollRun {
 	return { stdout: feedbackOut("  session_ended: true\n"), code: 0 };
 }
+
+describe("blockedCommand", () => {
+	const rows: { command: string; blocked: RegExp | undefined }[] = [
+		{ command: "lavish-axi poll /workspace/deck.html", blocked: /lavish_open owns the poll/ },
+		{ command: "cd /workspace && lavish-axi poll deck.html", blocked: /lavish_open owns the poll/ },
+		{ command: "lavish-axi share deck.html", blocked: /lavish-axi export/ },
+		{ command: "lavish-axi reply deck.html --agent-reply 'done'", blocked: undefined },
+		{ command: "lavish-axi playbook slides", blocked: undefined },
+	];
+	for (const { command, blocked } of rows) {
+		it(`${blocked ? "blocks" : "allows"} ${command}`, () => {
+			const reason = blockedCommand(command);
+			if (!blocked) return assert.equal(reason, undefined);
+			assert.match(reason ?? "", blocked);
+		});
+	}
+});

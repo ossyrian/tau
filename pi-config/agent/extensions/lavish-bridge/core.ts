@@ -49,6 +49,17 @@ export function parsePoll(run: PollRun): PollResult {
 	return { kind: "error", reason: code ?? `poll exited with code ${run.code}` };
 }
 
+/** Why a bash command must not run, or undefined when it may. */
+export function blockedCommand(command: string): string | undefined {
+	if (/\blavish-axi\s+poll\b/.test(command)) {
+		return "Do not run lavish-axi poll: lavish_open owns the poll, and a second one fails with LISTENER_ACTIVE. Feedback arrives as a [lavish-bridge] message.";
+	}
+	if (/\blavish-axi\s+share\b/.test(command)) {
+		return "lavish-axi share uploads the file to a third-party site. To give the user a copy, run lavish-axi export <file> and share_file the result.";
+	}
+	return undefined;
+}
+
 /** True when `port` is one of the ports or ranges in a `TAU_PORTS`-style spec ("5173,8400-8409"). */
 export function portInSpec(port: number, spec: string): boolean {
 	return spec.split(",").some((part) => {
