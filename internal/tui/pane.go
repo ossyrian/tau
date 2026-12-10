@@ -30,6 +30,16 @@ func paneWithBar(title, info string, w, h int, active bool, body, bar string) st
 	return lipgloss.NewStyle().MaxWidth(w).MaxHeight(h).Render(heading(title, info, w, active) + "\n" + block)
 }
 
+// rule is a heading without a title: a line exactly w cells wide, in the
+// accent colour while its region has the focus.
+func rule(w int, active bool) string {
+	line := theme.Border
+	if active {
+		line = theme.Accent
+	}
+	return " " + line.Render(strings.Repeat("─", max(w-2, 0))) + " "
+}
+
 // heading is a rule exactly w cells wide: " title ──── info ". The title of
 // the focused region is bold in the accent colour; the rest are faint.
 func heading(title, info string, w int, active bool) string {

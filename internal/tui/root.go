@@ -586,7 +586,7 @@ func (m Root) sidebar(w, h int) string {
 	}
 	profile := statusRow(theme.Dim, "◇", m.prof.Name)
 	top := lipgloss.JoinVertical(lipgloss.Left, brand, container, image, profile, "")
-	menu := heading("sections", "", w, m.focus < 0) + "\n" + m.nav.View()
+	menu := rule(w, m.focus < 0) + "\n" + m.nav.View()
 	return lipgloss.NewStyle().Width(w).Height(h).MaxWidth(w).MaxHeight(h).Render(top + "\n" + menu)
 }
 
