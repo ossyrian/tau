@@ -17,14 +17,12 @@ pi-config/agent/*
 # tau-standard skills (user-added skills stay ignored)
 !pi-config/agent/skills
 pi-config/agent/skills/*
-!pi-config/agent/skills/tau
 !pi-config/agent/skills/tau-runtime
 !pi-config/agent/skills/tau-git-shipping
 !pi-config/agent/skills/subagent-sessions
 !pi-config/agent/skills/glossary-maintenance
 !pi-config/agent/skills/index-maintenance
 !pi-config/agent/skills/review-local-code
-!pi-config/agent/skills/tau-share
 !pi-config/agent/skills/tau-live-debug
 !pi-config/agent/skills/tau-lavish
 !pi-config/agent/skills/tau-slack

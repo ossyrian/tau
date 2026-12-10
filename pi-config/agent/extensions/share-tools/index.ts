@@ -16,7 +16,9 @@ export default function (pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "share_file",
 		label: "Share a file",
-		description: "Copy a file or directory into ~/share to give it to the user.",
+		description:
+			"Give the user a file: copy a file or directory into ~/share, which the user sees on their machine at once. " +
+			"Use it when the user asks for a file, report or export, or when you make something they need on their machine.",
 		parameters: Type.Object({
 			source: Type.String({ description: "The file or directory to share." }),
 			dest: Type.Optional(Type.String({ description: "The path inside ~/share. Default: the source name." })),

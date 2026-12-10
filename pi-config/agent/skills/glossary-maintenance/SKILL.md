@@ -30,8 +30,4 @@ Bad: `- "my_repo" → the main product` (no concrete referent, no action)
 
 Do NOT add entries speculatively. Only the user's explicit ask or correction justifies an edit.
 
-## Mechanics
-
-- Edit `~/.pi/agent/glossary.md` in place with the edit tool.
-- Keep the header and format intact; append new entries to the list.
-- Edits take effect at the **next session start**. Tell the user this, and honor the new meaning for the rest of the current session yourself.
+Edits take effect at the **next session start**. Tell the user this, and honor the new meaning for the rest of the current session yourself.
