@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Run a language server with symlinks resolved in every file URI.
+
+ast-grep resolves symlinks in its workspace root but not in document URIs. A
+file opened through /workspace, which links to /srv/shared/workspace, then
+falls outside the root, and the server reports nothing for it. This proxy
+resolves the URIs and root path that the client sends, and puts the client's
+own URIs back in what the server sends.
+
+Usage: lsp-realpath COMMAND [ARG...]
+"""
+
+import json
+import subprocess
+import sys
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import IO
+from urllib.parse import unquote, urlparse
+
+URI_KEYS = frozenset({"uri", "rootUri", "targetUri", "scopeUri", "rootPath"})
+FILE_SCHEME = "file://"
+
+type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
+type Convert = Callable[[str], str]
+
+
+class UriMap:
+    """Resolve the client's URIs, and remember each one to give it back."""
+
+    def __init__(self) -> None:
+        """Start with no URIs seen."""
+        self._client_uri_by_real: dict[str, str] = {}
+        self._lock = threading.Lock()
+
+    def to_server(self, value: str) -> str:
+        """Return a file URI or a path with symlinks resolved."""
+        if not value.startswith(FILE_SCHEME):
+            return str(Path(value).resolve()) if value.startswith("/") else value
+        real = Path(unquote(urlparse(value).path)).resolve().as_uri()
+        if real != value:
+            with self._lock:
+                self._client_uri_by_real.setdefault(real, value)
+        return real
+
+    def to_client(self, value: str) -> str:
+        """Return the URI that the client used for this file."""
+        with self._lock:
+            return self._client_uri_by_real.get(value, value)
+
+
+def rewrite(value: Json, convert: Convert) -> Json:
+    """Return value with every URI, and every key that is a URI, converted."""
+    if isinstance(value, list):
+        return [rewrite(item, convert) for item in value]
+    if not isinstance(value, dict):
+        return value
+    out: dict[str, Json] = {}
+    for key, item in value.items():
+        new_key = convert(key) if key.startswith(FILE_SCHEME) else key
+        out[new_key] = convert(item) if key in URI_KEYS and isinstance(item, str) else rewrite(item, convert)
+    return out
+
+
+def read_message(stream: IO[bytes]) -> bytes | None:
+    """Read one LSP message body, or return None at the end of the stream."""
+    length = None
+    while line := stream.readline():
+        if line in {b"\r\n", b"\n"}:
+            return None if length is None else stream.read(length)
+        name, _, number = line.decode("ascii").partition(":")
+        if name.strip().lower() == "content-length":
+            length = int(number.strip())
+    return None
+
+
+def pump(source: IO[bytes], sink: IO[bytes], convert: Convert) -> None:
+    """Copy messages from source to sink, converting URIs on the way."""
+    while (body := read_message(source)) is not None:
+        message = json.dumps(rewrite(json.loads(body), convert)).encode()
+        sink.write(b"Content-Length: %d\r\n\r\n%b" % (len(message), message))
+        sink.flush()
+    sink.close()
+
+
+def main() -> int:
+    """Run the server and proxy its traffic both ways."""
+    command = sys.argv[1:]
+    if not command:
+        sys.stderr.write("usage: lsp-realpath COMMAND [ARG...]\n")
+        return 2
+    server = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)  # noqa: S603
+    if server.stdin is None or server.stdout is None:
+        return 1
+    uris = UriMap()
+    replies = threading.Thread(target=pump, args=(server.stdout, sys.stdout.buffer, uris.to_client), daemon=True)
+    replies.start()
+    pump(sys.stdin.buffer, server.stdin, uris.to_server)
+    returncode = server.wait()
+    replies.join()
+    return returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

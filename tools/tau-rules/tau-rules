@@ -1,0 +1,480 @@
+#!/usr/bin/env python3
+"""Run the personal rules in /opt/tau/rules as suggestions beside a project's checks.
+
+    tau-rules commit
+        The commit hook runs this after the project's own hook. It prints the
+        findings on lines that the commit adds or changes. It never fails the
+        commit.
+
+    tau-rules lsp ruff|ty|ast-grep
+        Run a language server with the personal rules for the project at the
+        client's root, and report each finding as a warning.
+
+Where the project configures Ruff or ty, the project wins: a rule that it turns
+off, a per-file ignore and a plugin option all replace the personal setting.
+The personal rules still apply where the project says nothing.
+"""
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import tomllib
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO, Any, override
+from urllib.parse import unquote, urlparse
+
+RULES = Path("/opt/tau/rules")
+RUFF_RULES = RULES / "ruff" / "ruff.toml"
+TY_RULES = RULES / "ty" / "ty.toml"
+AST_GREP_RULES = RULES / "ast-grep"
+AST_GREP_CONFIG = Path("/tau-rules.sgconfig.yml")
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+HUNK = re.compile(r"^@@ -\S+ \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
+PYTHON_VERSION = re.compile(r"(\d+)\.(\d+)")
+WARNING = 2
+RUFF_LINT_KEYS_NOT_COPIED = frozenset({
+    "exclude",
+    "select",
+    "extend-select",
+    "ignore",
+    "extend-ignore",
+    "fixable",
+    "extend-fixable",
+    "unfixable",
+    "per-file-ignores",
+    "extend-per-file-ignores",
+    "preview",
+    "explicit-preview-rules",
+})
+
+type Toml = dict[str, Any]
+type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
+
+
+def deep_merge(base: Toml, top: Toml) -> Toml:
+    """Return base with top on top of it. Tables merge; other values replace."""
+    merged = dict(base)
+    for key, value in top.items():
+        current = merged.get(key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            merged[key] = deep_merge(current, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def toml_value(value: object) -> str:
+    """Format a value as TOML."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_value(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{json.dumps(str(k))} = {toml_value(v)}" for k, v in value.items()) + "}"
+    message = f"cannot write {type(value).__name__} as TOML"
+    raise TypeError(message)
+
+
+def toml_document(table: Toml, prefix: str = "") -> str:
+    """Format a table and its subtables as a TOML document."""
+    scalars = {k: v for k, v in table.items() if not isinstance(v, dict)}
+    tables = {k: v for k, v in table.items() if isinstance(v, dict)}
+    lines = [f"[{prefix}]"] if prefix and scalars else []
+    lines += [f"{json.dumps(key)} = {toml_value(value)}" for key, value in scalars.items()]
+    for key, value in tables.items():
+        name = f"{prefix}.{json.dumps(key)}" if prefix else json.dumps(key)
+        lines.append(toml_document(value, name))
+    return "\n".join(lines) + "\n"
+
+
+def read_toml(path: Path) -> Toml:
+    """Read a TOML file, or return an empty table when it cannot be read."""
+    try:
+        return tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def table(value: object) -> Toml:
+    """Return value if it is a table, else an empty one."""
+    return value if isinstance(value, dict) else {}
+
+
+def strings(value: object) -> list[str]:
+    """Return value if it is a list of strings, else an empty list."""
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def project_ruff_config(start: Path) -> tuple[Path, Toml] | None:
+    """Return the directory and settings of the Ruff config that governs start."""
+    for directory in (start, *start.parents):
+        for name in (".ruff.toml", "ruff.toml"):
+            if (directory / name).is_file():
+                return directory, with_extends(directory / name, read_toml(directory / name))
+        pyproject = table(read_toml(directory / "pyproject.toml").get("tool"))
+        if "ruff" in pyproject:
+            return directory, with_extends(directory / "pyproject.toml", table(pyproject["ruff"]))
+    return None
+
+
+def with_extends(path: Path, config: Toml) -> Toml:
+    """Return config merged on top of the configs that it extends."""
+    seen = {path.resolve()}
+    while isinstance(config.get("extend"), str):
+        path = (path.parent / str(config.pop("extend"))).resolve()
+        if path in seen:
+            break
+        seen.add(path)
+        parent = read_toml(path)
+        if path.name == "pyproject.toml":
+            parent = table(table(parent.get("tool")).get("ruff"))
+        config = deep_merge(parent, config)
+    return config
+
+
+def anchored(base: Path, pattern: str) -> list[str]:
+    """Return a project-relative glob as absolute globs, for base and its real path."""
+    if pattern.startswith("/"):
+        return [pattern]
+    return [f"{root}/{pattern}" for root in dict.fromkeys((str(base), str(base.resolve())))]
+
+
+def target_version(project: Path, config: Toml) -> str | None:
+    """Return the project's Python target, such as py314."""
+    if isinstance(config.get("target-version"), str):
+        return str(config["target-version"])
+    requires = table(read_toml(project / "pyproject.toml").get("project")).get("requires-python")
+    match = PYTHON_VERSION.search(requires) if isinstance(requires, str) else None
+    return f"py{match[1]}{match[2]}" if match else None
+
+
+def ruff_config(project: Path) -> Toml:
+    """Return the personal Ruff config with the project's settings on top."""
+    merged: Toml = {"extend": str(RUFF_RULES)}
+    found = project_ruff_config(project)
+    if found is None:
+        return merged
+    directory, config = found
+    lint = table(config.get("lint"))
+    ignores = [*strings(config.get("ignore")), *strings(config.get("extend-ignore"))]
+    ignores += [*strings(lint.get("ignore")), *strings(lint.get("extend-ignore"))]
+    per_file: dict[str, list[str]] = {}
+    for source in (config, lint):
+        for key in ("per-file-ignores", "extend-per-file-ignores"):
+            for pattern, codes in table(source.get(key)).items():
+                for glob in anchored(directory, pattern):
+                    per_file[glob] = strings(codes)
+    options: Toml = {k: v for k, v in config.items() if isinstance(v, dict) and k not in {"lint", "format", "analyze"}}
+    options |= {k: v for k, v in lint.items() if k not in RUFF_LINT_KEYS_NOT_COPIED}
+    merged["lint"] = {"ignore": ignores, "extend-per-file-ignores": per_file, **options}
+    merged["src"] = [str(directory / src) for src in strings(config.get("src")) or [".", "src"]]
+    version = target_version(directory, config)
+    if version is not None:
+        merged["target-version"] = version
+    return merged
+
+
+def ty_config(project: Path) -> Toml:
+    """Return the personal ty config with the project's settings on top."""
+    own = read_toml(project / "ty.toml") or table(table(read_toml(project / "pyproject.toml").get("tool")).get("ty"))
+    return deep_merge(read_toml(TY_RULES), own)
+
+
+def write_config(directory: Path, name: str, config: Toml) -> Path:
+    """Write config as TOML in directory, and return its path."""
+    path = directory / name
+    path.write_text(toml_document(config))
+    return path
+
+
+@dataclass(frozen=True, order=True)
+class Finding:
+    """One suggestion that a tool made."""
+
+    path: str
+    line: int
+    tool: str
+    code: str
+    message: str
+
+    @override
+    def __str__(self) -> str:
+        """Format the finding as path:line: tool code: message."""
+        return f"{self.path}:{self.line}: {self.tool} {self.code}: {self.message}"
+
+
+class ToolMissingError(Exception):
+    """A tool that the rules need is not on PATH."""
+
+
+def run(command: list[str], *, cwd: Path | None = None, check: bool = True) -> str:
+    """Run a command and return its standard output."""
+    executable = shutil.which(command[0])
+    if executable is None:
+        raise ToolMissingError(command[0])
+    result = subprocess.run(  # noqa: S603
+        [executable, *command[1:]], cwd=cwd, capture_output=True, text=True, check=check
+    )
+    return result.stdout
+
+
+def staged_files() -> list[str]:
+    """Return the staged Python files that the commit adds, changes or renames."""
+    out = run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z", "--", "*.py", "*.pyi"])
+    return [path for path in out.split("\0") if path]
+
+
+def changed_lines(paths: list[str]) -> dict[str, set[int]]:
+    """Return, for each path, the line numbers that differ from HEAD."""
+    base = run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], check=False).strip() or EMPTY_TREE
+    diff = run([
+        "git",
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "-U0",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        base,
+        "--",
+        *paths,
+    ])
+    lines: dict[str, set[int]] = defaultdict(set)
+    path = None
+    for row in diff.splitlines():
+        if row.startswith("+++ "):
+            path = row.removeprefix("+++ b/") if row != "+++ /dev/null" else None
+        elif (hunk := HUNK.match(row)) and path is not None:
+            start = int(hunk["start"])
+            count = 1 if hunk["count"] is None else int(hunk["count"])
+            lines[path].update(range(start, start + count))
+    return lines
+
+
+def project_of(file: Path, top: Path) -> Path:
+    """Return the nearest directory above file that holds a pyproject.toml."""
+    for parent in file.parents:
+        if (parent / "pyproject.toml").is_file():
+            return parent
+        if parent == top:
+            break
+    return top
+
+
+def relative(path: Path, top: Path) -> str:
+    """Return path relative to the top of the work tree."""
+    return str(path.resolve().relative_to(top))
+
+
+def ruff_findings(project: Path, files: list[Path], scratch: Path, top: Path) -> list[Finding]:
+    """Run Ruff on files with the merged config."""
+    if not RUFF_RULES.is_file():
+        return []
+    config = write_config(scratch, "ruff.toml", ruff_config(project))
+    out = run([
+        "ruff",
+        "check",
+        "--no-cache",
+        "--force-exclude",
+        "--exit-zero",
+        "--output-format",
+        "json",
+        "--config",
+        str(config),
+        *map(str, files),
+    ])
+    return [
+        Finding(relative(Path(row["filename"]), top), row["location"]["row"], "ruff", row["code"] or "syntax", row["message"])
+        for row in json.loads(out or "[]")
+    ]
+
+
+def ty_findings(project: Path, files: list[Path], scratch: Path, top: Path) -> list[Finding]:
+    """Run ty on files with the merged config."""
+    if not TY_RULES.is_file() or not (project / ".venv").is_dir():
+        return []
+    config = write_config(scratch, "ty.toml", ty_config(project))
+    out = run(
+        [
+            "ty",
+            "check",
+            "--config-file",
+            str(config),
+            "--output-format",
+            "gitlab",
+            "--exit-zero",
+            *(str(file.relative_to(project)) for file in files),
+        ],
+        cwd=project,
+    )
+    return [
+        Finding(
+            relative(project / row["location"]["path"], top),
+            row["location"]["positions"]["begin"]["line"],
+            "ty",
+            row["check_name"],
+            row["description"].removeprefix(f"{row['check_name']}: "),
+        )
+        for row in json.loads(out or "[]")
+    ]
+
+
+def ast_grep_findings(files: list[Path], scratch: Path, top: Path) -> list[Finding]:
+    """Run ast-grep on files with the personal rules."""
+    if not any(AST_GREP_RULES.glob("*.yml")):
+        return []
+    config = scratch / "sgconfig.yml"
+    config.write_text(f"ruleDirs:\n  - {AST_GREP_RULES}\n")
+    out = run(["ast-grep", "scan", "--config", str(config), "--json=compact", *map(str, files)], check=False)
+    return [
+        Finding(relative(Path(row["file"]), top), row["range"]["start"]["line"] + 1, "ast-grep", row["ruleId"], row["message"])
+        for row in json.loads(out or "[]")
+    ]
+
+
+def commit() -> int:
+    """Print the suggestions on the lines that the staged commit changes."""
+    paths = staged_files()
+    if not paths:
+        return 0
+    top = Path.cwd().resolve()
+    lines = changed_lines(paths)
+    files_by_project: dict[Path, list[Path]] = defaultdict(list)
+    for path in paths:
+        file = (top / path).resolve()
+        files_by_project[project_of(file, top)].append(file)
+    findings: list[Finding] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        findings += ast_grep_findings([file for files in files_by_project.values() for file in files], scratch, top)
+        for project, files in sorted(files_by_project.items()):
+            findings += ruff_findings(project, files, scratch, top)
+            findings += ty_findings(project, files, scratch, top)
+            if TY_RULES.is_file() and not (project / ".venv").is_dir():
+                sys.stderr.write(f"tau rules: ty skipped {relative(project, top)}: it has no .venv.\n")
+    new = sorted({finding for finding in findings if finding.line in lines.get(finding.path, set())})
+    if new:
+        sys.stderr.write(f"tau rules: {len(new)} suggestions on changed lines. They do not block the commit.\n")
+        sys.stderr.writelines(f"  {finding}\n" for finding in new)
+        sys.stderr.write("Apply each one unless it conflicts with the project's own rules.\n")
+    return 0
+
+
+def read_message(stream: IO[bytes]) -> bytes | None:
+    """Read one LSP message body, or return None at the end of the stream."""
+    length = None
+    while line := stream.readline():
+        if line in {b"\r\n", b"\n"}:
+            return None if length is None else stream.read(length)
+        name, _, number = line.decode("ascii").partition(":")
+        if name.strip().lower() == "content-length":
+            length = int(number.strip())
+    return None
+
+
+def write_message(stream: IO[bytes], message: Json) -> None:
+    """Write one LSP message."""
+    body = json.dumps(message).encode()
+    stream.write(b"Content-Length: %d\r\n\r\n%b" % (len(body), body))
+    stream.flush()
+
+
+def as_warnings(value: Json) -> Json:
+    """Return value with every diagnostic in it set to warning severity."""
+    if isinstance(value, list):
+        return [as_warnings(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    out = {key: as_warnings(item) for key, item in value.items()}
+    if "range" in out and "message" in out:
+        out["severity"] = WARNING
+    return out
+
+
+def root_of(message: Json) -> Path:
+    """Return the client's root from an initialize request, or the working directory."""
+    params = message.get("params") if isinstance(message, dict) else None
+    uri = params.get("rootUri") if isinstance(params, dict) else None
+    return Path(unquote(urlparse(uri).path)) if isinstance(uri, str) and uri.startswith("file://") else Path.cwd()
+
+
+def configure(tool: str, message: Json, scratch: Path) -> Json:
+    """Point an initialize request at the merged config for the client's root."""
+    if not isinstance(message, dict) or message.get("method") != "initialize":
+        return message
+    project = root_of(message)
+    params = message.get("params")
+    if not isinstance(params, dict):
+        return message
+    if tool == "ruff":
+        config = write_config(scratch, "ruff.toml", ruff_config(project))
+        options: Json = {"settings": {"configuration": str(config), "configurationPreference": "editorOnly"}}
+    elif tool == "ty":
+        options = {"configurationFile": str(write_config(scratch, "ty.toml", ty_config(project)))}
+    else:
+        return message
+    return {**message, "params": {**params, "initializationOptions": options}}
+
+
+def pump(source: IO[bytes], sink: IO[bytes], change: Callable[[Json], Json]) -> None:
+    """Copy LSP messages from source to sink, changing each one on the way."""
+    while (body := read_message(source)) is not None:
+        write_message(sink, change(json.loads(body)))
+    sink.close()
+
+
+def server_command(tool: str) -> list[str]:
+    """Return the command that starts the language server for tool."""
+    commands = {
+        "ruff": ["ruff", "server"],
+        "ty": ["ty", "server"],
+        "ast-grep": ["lsp-realpath", "ast-grep", "lsp", "-c", str(AST_GREP_CONFIG)],
+    }
+    return commands[tool]
+
+
+def lsp(tool: str) -> int:
+    """Run the language server for tool as a proxy that applies the personal rules."""
+    with tempfile.TemporaryDirectory() as tmp:
+        server = subprocess.Popen(server_command(tool), stdin=subprocess.PIPE, stdout=subprocess.PIPE)  # noqa: S603
+        if server.stdin is None or server.stdout is None:
+            return 1
+        replies = threading.Thread(target=pump, args=(server.stdout, sys.stdout.buffer, as_warnings), daemon=True)
+        replies.start()
+        pump(sys.stdin.buffer, server.stdin, lambda message: configure(tool, message, Path(tmp)))
+        returncode = server.wait()
+        replies.join()
+        return returncode
+
+
+def main(args: Iterable[str]) -> int:
+    """Run the subcommand in args."""
+    match list(args):
+        case ["commit"]:
+            try:
+                return commit()
+            except ToolMissingError as error:
+                sys.stderr.write(f"tau rules: {error} is not on PATH, so the rules did not run.\n")
+                return 0
+        case ["lsp", ("ruff" | "ty" | "ast-grep") as tool]:
+            return lsp(tool)
+        case _:
+            sys.stderr.write("usage: tau-rules commit | tau-rules lsp ruff|ty|ast-grep\n")
+            return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

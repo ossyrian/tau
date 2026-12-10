@@ -54,6 +54,24 @@ RUN mkdir -p /etc/tau && \
 # tau saves from the host clipboard on Ctrl+V.
 COPY tools/clipboard/xclip /usr/local/bin/xclip
 
+# Rules: git runs the dispatcher for every hook. It runs the repo's own hook,
+# then `tau-rules commit` on pre-commit, which only prints suggestions.
+# ast-grep's language server only checks files under the config's directory, so
+# the config for the rules sits at /. lsp-realpath fixes ast-grep's handling of
+# the /workspace symlink. See "Rules" in the README.
+COPY tools/git-hooks/ /opt/tau/git-hooks/
+COPY tools/lsp-realpath/lsp-realpath /usr/local/bin/lsp-realpath
+COPY tools/tau-rules/tau-rules /usr/local/bin/tau-rules
+RUN cd /opt/tau/git-hooks && \
+    for hook in applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit \
+      prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-push \
+      post-rewrite push-to-checkout sendemail-validate post-index-change reference-transaction; do \
+      ln -s dispatch "$hook"; \
+    done && \
+    printf '[core]\n\thooksPath = /opt/tau/git-hooks\n' >> /etc/gitconfig && \
+    install -d -m 0755 /opt/tau/rules/ast-grep && \
+    printf 'ruleDirs:\n  - /opt/tau/rules/ast-grep\n' > /tau-rules.sgconfig.yml
+
 # tau-relay allows the container to talk to a browser on the host machine
 COPY tau-relay /usr/local/bin/tau-relay
 COPY --from=proxy /out/tau-proxy /usr/local/bin/tau-proxy
