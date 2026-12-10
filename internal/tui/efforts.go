@@ -100,7 +100,7 @@ type expansion struct {
 }
 
 func newEfforts(prof *tau.Profile) *effortsSection {
-	return &effortsSection{
+	s := &effortsSection{
 		prof:     prof,
 		list:     newPicker("PROFILE", "NAME", "CREATED", "EVENTS", "LAST EVENT", "SESSIONS"),
 		log:      newPicker(append([]string{" "}, effort.Columns...)...),
@@ -109,6 +109,11 @@ func newEfforts(prof *tau.Profile) *effortsSection {
 		marked:   map[string]bool{},
 		yaml:     newDetail(),
 	}
+	s.log.related = func(r pickerRow) string {
+		by, _ := s.logs[s.shown].SupersededBy(r.Key)
+		return by
+	}
+	return s
 }
 
 // newVerdicts is the menu of an annotation's verdicts, keyed by their names.

@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/ossyrian/tau/internal/theme"
 )
 
 // addEffort makes the effort svc with three decided events, 11111111,
@@ -326,6 +329,16 @@ func TestAAnnotatesTheEventUnderTheCursorFromAMenuAndCCommentsOnTheEffort(t *tes
 	}
 }
 
+func pickedOut(m *Root, text string) bool {
+	prefix := strings.SplitN(theme.OK.Render("\x00"), "\x00", 2)[0]
+	for l := range strings.Lines(m.View().Content) {
+		if strings.Contains(ansi.Strip(l), text) {
+			return strings.Contains(l, prefix)
+		}
+	}
+	return false
+}
+
 func TestASupersededDecisionSaysSoInTheLogAndWhenAnnotated(t *testing.T) {
 	f := newFixture(t)
 	path := f.addEffort()
@@ -342,7 +355,15 @@ func TestASupersededDecisionSaysSoInTheLogAndWhenAnnotated(t *testing.T) {
 	if miss := onScreen(m, "SUPERS", "ok      444444…"); len(miss) > 0 {
 		t.Errorf("the log lacks %q:\n%s", miss, screen(m))
 	}
-	send(t, m, "tab", "a")
+	send(t, m, "tab")
+	if !pickedOut(m, "two re") {
+		t.Errorf("with the cursor on the superseded decision, the decision that superseded it is not green:\n%q", m.View().Content)
+	}
+	send(t, m, "j")
+	if pickedOut(m, "two re") {
+		t.Error("with the cursor off the superseded decision, the decision that superseded it is still green")
+	}
+	send(t, m, "k", "a")
 	if miss := onScreen(m, "annotate event 11111111", "no longer holds: event 44444444 superseded it"); len(miss) > 0 {
 		t.Errorf("the verdict menu lacks %q:\n%s", miss, screen(m))
 	}

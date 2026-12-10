@@ -46,6 +46,9 @@ type picker struct {
 	w, h  int
 	// cursor indexes shown; top is the first shown row in sight.
 	cursor, top int
+	// related, when set, is the key of the row to show in green while the
+	// cursor is on the given row, or "" for none.
+	related func(pickerRow) string
 }
 
 const (
@@ -128,9 +131,21 @@ func (p *picker) scroll() {
 	}
 	p.top = max(min(p.top, len(p.shown)-n), 0)
 	end := min(p.top+n, len(p.shown))
+	var related string
+	if r, ok := p.Selected(); ok && p.related != nil {
+		related = p.related(r)
+	}
 	cells := make([]table.Row, 0, end-p.top)
 	for _, r := range p.shown[p.top:end] {
-		cells = append(cells, r.Cells)
+		if related == "" || r.Key != related {
+			cells = append(cells, r.Cells)
+			continue
+		}
+		green := make(table.Row, len(r.Cells))
+		for i, c := range r.Cells {
+			green[i] = theme.OK.Render(c)
+		}
+		cells = append(cells, green)
 	}
 	p.table.SetRows(cells)
 	p.table.SetCursor(p.cursor - p.top)
