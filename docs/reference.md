@@ -522,8 +522,9 @@ When your rules and the repo's settings conflict, the repo's settings apply. `ta
 builds the Ruff, ty and oxlint config for each project from yours, then applies the
 project's own settings over it. A rule that the project turns off, its per-file ignores
 and its plugin options replace yours. For oxlint, `tau-rules` reads the project's
-settings with `oxlint --print-config`. The project's `ignorePatterns` do not apply,
-because oxlint resolves them only in the config file's own directory.
+settings with `oxlint --print-config`. oxlint applies `ignorePatterns` only to files
+next to the config file, so `tau-rules` turns every rule off for the files that your
+`ignorePatterns` and the project's match. Start each of your patterns with `**/`.
 
 The image must have the tools on `PATH` for every user, because git hooks run as the git
 proxy's user: `ruff`, `ty` and `ast-grep` for Python and Go, and `oxlint` and

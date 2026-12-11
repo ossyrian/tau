@@ -230,14 +230,22 @@ def is_off(setting: object) -> bool:
     return isinstance(severity, str | int) and severity in OXLINT_OFF
 
 
+def oxlint_rule_names() -> list[str]:
+    """Return the name of every rule that oxlint has, such as eslint/eqeqeq."""
+    rows = json.loads(run(["oxlint", "--rules", "--format", "json"]) or "[]")
+    return [f"{row['scope']}/{row['value']}" for row in rows]
+
+
 def oxlint_config(project: Path) -> Toml:
     """Return the personal oxlint config with the project's settings on top.
 
     oxlint resolves ignorePatterns only inside the config file's directory, so
-    the project's ignorePatterns do not carry over, as Ruff's exclude does not.
+    neither the personal nor the project's ignorePatterns would apply. The last
+    override turns every rule off for the files that they match instead.
     """
     own = oxlint_resolved(project)
-    personal = table(oxlint_resolved(project, OXLINT_RULES).get("rules"))
+    personal_config = oxlint_resolved(project, OXLINT_RULES)
+    personal = table(personal_config.get("rules"))
     rules: Toml = {}
     for name, setting in table(own.get("rules")).items():
         if is_off(setting):
@@ -250,6 +258,11 @@ def oxlint_config(project: Path) -> Toml:
         files = [glob for pattern in strings(table(section).get("files")) for glob in anchored(project, pattern)]
         if off and files:
             overrides.append({"files": files, "rules": off})
+    patterns = [pattern for pattern in strings(own.get("ignorePatterns")) if not pattern.startswith("!")]
+    ignored = [*strings(personal_config.get("ignorePatterns"))]
+    ignored += [glob for pattern in patterns for glob in anchored(project, pattern)]
+    if ignored:
+        overrides.append({"files": ignored, "rules": dict.fromkeys(oxlint_rule_names(), "off")})
     merged: Toml = {"extends": [str(OXLINT_RULES)], "rules": rules, "overrides": overrides}
     merged |= {key: own[key] for key in ("plugins", "settings", "env", "globals") if own.get(key)}
     return merged
