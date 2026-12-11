@@ -218,6 +218,11 @@ func (e Event) check() error {
 	return nil
 }
 
+// decidedFieldsAddedLater are the fields a decided event gained after its
+// first version, with the value an older event reads as: it supersedes
+// nothing and names no rejected option or reason.
+var decidedFieldsAddedLater = map[string]string{"supersedes": "[]", "rejected": `""`, "reason": `""`}
+
 // UnmarshalJSON reads an event that holds exactly the fields of its type.
 func (e *Event) UnmarshalJSON(data []byte) error {
 	var raw map[string]json.RawMessage
@@ -233,9 +238,7 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("no event type %q", out.Type)
 	}
 	if out.Type == Decided {
-		// A decided event from before supersedes existed replaces nothing, and
-		// one from before rejected and reason existed names neither.
-		for key, missing := range map[string]string{"supersedes": "[]", "rejected": `""`, "reason": `""`} {
+		for key, missing := range decidedFieldsAddedLater {
 			if _, ok := raw[key]; !ok {
 				raw[key] = json.RawMessage(missing)
 			}
