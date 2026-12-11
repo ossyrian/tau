@@ -35,14 +35,6 @@ import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-c
 import { Container, Key, matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
-// The panel (Ctrl+Alt+V) and this widget are separate extensions with separate
-// module graphs, so they coordinate over pi's shared event bus. The panel emits
-// PANEL_CHANNEL on open/close; we mirror the open state here and force a widget
-// rebuild so the plan list never shows on both surfaces at once.
-const PANEL_CHANNEL = "tau:panel";
-let panelOpen = false;
-const isPanelOpen = () => panelOpen;
-
 type TodoStatus = "pending" | "in_progress" | "completed";
 
 interface Todo {
@@ -180,24 +172,12 @@ const statusText = (t: Todo, theme: Theme): string =>
  * Build the live plan widget shown above the editor. With one plan it is a
  * single header plus its todos. With several plans it becomes a row per plan
  * (● active / ○ inactive, ▸ on the one in view) and only the viewed plan's
- * todos expand beneath it — the same collapse-all-but-viewed model as the
- * panel's Plans tab, so an inactive plan never renders permanently expanded.
+ * todos expand beneath it, so an inactive plan never renders permanently expanded.
  */
-// Latest UI-bearing context, captured so the event-bus handler (which gets no
-// ctx of its own) can refresh the widget when the panel opens or closes.
-let lastCtx: ExtensionContext | undefined;
-
 const buildWidget = (theme: Theme): Container => {
 	const c = new Container();
 	const names = planNamesInOrder();
 	const viewing = viewedPlan ?? activePlan;
-
-	// The panel (Ctrl+Alt+V) is the full plan view when open; the widget defers to
-	// it so the plan list isn't rendered on both surfaces at once.
-	if (isPanelOpen()) {
-		c.addChild(new Text(theme.fg("dim", "Plans shown in the panel · Ctrl+Alt+V to close"), 0, 0));
-		return c;
-	}
 
 	const renderTodos = (list: Todo[], indent: string) => {
 		for (const t of list) {
@@ -213,7 +193,6 @@ const buildWidget = (theme: Theme): Container => {
 		header += theme.fg("text", `   ${done}/${list.length} done`);
 		c.addChild(new Text(header, 0, 0));
 		renderTodos(list, "  ");
-		c.addChild(new Text(theme.fg("dim", "Ctrl+Alt+V · open panel"), 0, 0));
 		return c;
 	}
 
@@ -226,7 +205,6 @@ const buildWidget = (theme: Theme): Container => {
 		c.addChild(new Text(`${cursor}${dot}  ${label}  ${theme.fg("dim", `${done}/${list.length} done`)}`, 0, 0));
 		if (name === viewing) renderTodos(list, "      ");
 	}
-	c.addChild(new Text(theme.fg("dim", "Ctrl+Alt+V · open panel"), 0, 0));
 	return c;
 };
 
@@ -257,7 +235,6 @@ const buildCompactWidget = (theme: Theme): Container => {
 
 const refreshWidget = (ctx: ExtensionContext) => {
 	if (!ctx.hasUI) return;
-	lastCtx = ctx;
 	if (plans.size === 0) {
 		ctx.ui.setWidget(TOOL_NAME, undefined);
 		return;
@@ -459,13 +436,6 @@ class TodoViewerComponent {
 }
 
 export default function (pi: ExtensionAPI) {
-	// When the panel opens it becomes the authoritative plan view; rebuild the
-	// widget so buildWidget re-reads isPanelOpen() and collapses to a hint.
-	pi.events.on(PANEL_CHANNEL, (data) => {
-		panelOpen = (data as { open?: boolean } | undefined)?.open === true;
-		if (lastCtx) refreshWidget(lastCtx);
-	});
-
 	// Replay state on (re)load and on branch navigation.
 	pi.on("session_start", async (_event, ctx) => reconstructState(ctx));
 	pi.on("session_tree", async (_event, ctx) => reconstructState(ctx));

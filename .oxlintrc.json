@@ -1,0 +1,47 @@
+{
+	"rules": {
+		// TypeBox builds schemas with Type.Object, Type.Union and the like.
+		"eslint/new-cap": ["warn", { "capIsNewExceptionPattern": "^(Type|Value)\\." }],
+		// A type-only import sits on its own line, as import/consistent-type-specifier-style asks.
+		"eslint/no-duplicate-imports": ["warn", { "allowSeparateTypeImports": true }],
+		// Pi hands extensions its own mutable objects, which an extension cannot make readonly, and the bus
+		// passes its own classes in as dependencies.
+		"typescript/prefer-readonly-parameter-types": [
+			"warn",
+			{
+				"ignoreInferredTypes": true,
+				"treatMethodsAsReadonly": true,
+				"allow": [
+					{ "from": "lib", "name": ["ReadonlyMap", "ReadonlySet"] },
+					{ "from": "package", "package": "@earendil-works/pi-coding-agent", "name": ["ExtensionAPI", "ExtensionContext", "SessionEntry"] },
+					{ "from": "package", "package": "@earendil-works/pi-ai", "name": ["Message", "AssistantMessage", "Model"] },
+					{ "from": "package", "package": "buffer", "name": "Buffer" },
+					{ "from": "package", "package": "http", "name": ["IncomingMessage", "ServerResponse", "ClientRequest"] },
+					{ "from": "package", "package": "node:test", "name": "TestContext" },
+					{ "from": "file", "name": ["Entry", "Transcript", "Worker", "Asker"] }
+				]
+			}
+		]
+	},
+	"overrides": [
+		{
+			// make test runs these files with node:test, whose describe and it return promises the runner awaits.
+			"files": ["**/*.test.ts"],
+			"plugins": ["vitest"],
+			"rules": {
+				"vitest/no-import-node-test": "off",
+				"typescript/no-floating-promises": "off"
+			}
+		},
+		{
+			// Pi loads the default export of an extension; the end-to-end tests load this one.
+			"files": ["**/test/bus-puppet.ts"],
+			"rules": { "import/no-default-export": "off" }
+		},
+		{
+			// The end-to-end harness drives tmux and reads transcripts the way a test does.
+			"files": ["**/test/*.ts"],
+			"rules": { "node/no-sync": "off" }
+		}
+	]
+}

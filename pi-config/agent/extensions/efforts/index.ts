@@ -3,7 +3,7 @@
  *
  * The user, never the agent, assigns a session to an effort (`tau new
  * --effort`, `tau efforts activate`). A subagent works on its spawner's
- * effort only when the spawner shares it: subagent-sessions then sets
+ * effort only when the spawner shares it: the bus then sets
  * TAU_EFFORT_FROM on the subagent's tmux session.
  *
  * When an effort applies, the system prompt names it and its log, the footer

@@ -154,6 +154,8 @@ tau            # with -i / on a terminal: the interactive interface
 | `~/.treehouse/` | ✅ Yes | Treehouse worktree pools (host `~/.tau/treehouse`) |
 | `~/efforts/` | ✅ Yes | Effort logs (host `~/.tau/efforts`) |
 | `~/.effort/` | ✅ Yes | The effort each session works on (host `~/.tau/.effort`); written by `/effort` and `tau` |
+| `~/.pi/agent/subagents/` | ✅ Yes | Subagent transcripts, so a restart can resume them |
+| `~/.cache/tau-bus/` | ❌ No | One socket per running Pi session |
 | `/tmp/`, `/home/pi` (rest) | ❌ No | Lost on restart |
 
 All host-side state lives under `~/.tau/` on the user's machine (`~/.tau/pi`,
@@ -221,8 +223,8 @@ What enforces the rules:
   `deactivate`, or the terminal UI. The agent cannot type a slash command, so `/effort`
   is yours alone. A `tool_call` guard blocks the agent's `write`, `edit` and `bash`
   commands that would change the directory, and `bash` commands that type `/effort`
-  into another session with `tmux send-keys`. `subagent-sessions` sends a message that
-  starts with `/effort` as a file to read, so it never runs as a command. The guard
+  into another session with `tmux send-keys`. The bus hands a task to a session as an
+  extension message, which never runs as a slash command. The guard
   matches commands by pattern, so a command written to get around it can still change
   a file. `tau kill` removes a session's file. Recreating or stopping the container
   removes them all, since every session ends then.
@@ -231,9 +233,9 @@ What enforces the rules:
   gives a new session of the same name a new one. So a renamed session, or a later
   session under a reused name, never gets an effort that was not assigned to it.
 - **Subagents.** A subagent works on its spawner's effort only when the spawner shares
-  it: `subagent_create` and `subagent_run` take `effort: true`. The agent shares it with
+  it: `agent_spawn` takes `effort: true`. The agent shares it with
   a subagent that does part of the effort's work, and not with competing candidates,
-  such as an arena, or with reviewers. `subagent-sessions` sets `TAU_EFFORT_FROM` on
+  such as an arena, or with reviewers. The bus sets `TAU_EFFORT_FROM` on
   every subagent's tmux session: the spawner's chain of sessions, as `name@created`,
   nearest first, or empty when it does not share. A session's effort is the first
   choice in that chain. A choice of no effort counts, so turning a session off turns
@@ -400,11 +402,56 @@ site, and the skill tells the agent not to use it.
 
 `make test` runs the poll loop tests with `node --test`.
 
-## Talking to Other Sessions
+## Subagents and the Bus
 
-Multiple Pi sessions run in the same tmux server (`tmux -L tau`). The `subagent-sessions` extension gives the agent tools for both kinds: `subagent_*` for sessions it spawned, and `session_list` / `session_send` for any other session, such as one the user started.
+Every Pi session is on the bus. The bus lets a session give a **task** to another
+session, and it brings the answer back. A task always ends: `completed`, `failed` or
+`canceled`. The session that gave the task always hears how it ended.
 
-In a Pi session, `/panels` (or `ctrl+alt+v`) shows the `write_todos` plans, the subagents with their latest events, and the registered alerts. `h`/`l` switch panels, `j`/`k` move, `d` destroys the selected subagent or removes the selected alert, `r` refreshes, and `q` closes.
+The agent has these tools:
+
+| Tool | Does |
+|---|---|
+| `agent_spawn` | Start a subagent in its own tmux session (`sa-<label>-<id>`), with a task |
+| `agent_send` | Give a task to a subagent, or to another session such as `main`, by its label. With `taskId`, steer a running task |
+| `agent_read` | Read all that a session said and did for a task |
+| `agent_list` | List the subagents, the open tasks and the other sessions |
+| `agent_stop` | Cancel a task, or stop a subagent |
+
+A subagent has only `agent_send`, to tell its spawner something before it finishes. A
+subagent does not start subagents, and it does not give tasks.
+
+**Nothing waits.** The tools return at once. When a task ends, its report comes to the
+session as a message, and the message starts a turn. A note from a subagent does the
+same. While the session works, the bus holds what comes in and gives it all in one
+message when the run ends. The footer shows the tasks the session waits on, and what
+each one does now. A subagent stops after its task, unless it is `persistent`.
+
+**The report.** The last message of the subagent's run is its report. The bus sends it
+back, so the subagent does not have to. A report longer than 4,000 characters comes as
+a preview; `agent_read` has all of it.
+
+**How it works.** Each session listens on a Unix socket in `~/.cache/tau-bus/`, which
+only the profile's user can open. The asker asks the worker for the state of each open
+task every second, over JSON-RPC. Each session writes its half of every task to its own
+transcript, as `bus` entries. The transcripts are the record; the sockets hold nothing.
+
+**Restarts.** Subagent transcripts are in `~/.pi/agent/subagents/`, which survives a
+restart. After `tau restart`, resume the session that gave the tasks, with `/resume` or
+`pi --session`. It reads its transcript and finishes each open task:
+
+- A subagent that is still running answers as usual.
+- A subagent that finished takes its report from its transcript.
+- A subagent that was interrupted starts again from its transcript. It gets a message to
+  check the workspace, because its last tool call may not have finished.
+
+The same happens when a subagent crashes. After two restarts of one task, the task
+fails, and the session is told. A session that you started yourself is not started
+again: a task to it fails 10 seconds after it goes away.
+
+**Limits.** A second Pi on the same transcript is off the bus, and says so. A session
+without a saved transcript (`--no-session`) is off the bus. The bus does not keep
+sessions of one profile apart: they are one OS user, as for efforts.
 
 ## Terminal UI
 

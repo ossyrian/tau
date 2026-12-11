@@ -10,6 +10,7 @@
 	},
 	"include": [
 		"pi-config/agent/extensions/bash-highlight.ts",
+		"pi-config/agent/extensions/bus",
 		"pi-config/agent/extensions/efforts",
 		"pi-config/agent/extensions/git-guard.ts",
 		"pi-config/agent/extensions/lavish-bridge",

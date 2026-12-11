@@ -23,7 +23,7 @@ This skill covers finding the code on disk, running the review passes, and repor
 The input names **local code**, not a PR. Accept any of:
 
 - A worktree or repo path (`/workspace/myproject`, `~/work/thing`).
-- A session that wrote code — a subagent id/label, or an independent session name (from `session_list`).
+- A session that wrote code — a subagent's label, or another session's name (from `agent_list`).
 - "my uncommitted changes", "this branch", "the work in that checkout".
 
 If you were given a GitHub PR URL (`github.com/.../pull/N`), this skill does not apply: it reviews local checkouts. Use a PR-review skill if one is installed, or fetch the PR branch locally first.
@@ -46,8 +46,7 @@ cd <path> && git rev-parse --show-toplevel
 
 **If the user named a session** (a subagent, or another tau session), find its working directory — that is where it wrote the code:
 
-- For a subagent you can see, `subagent_list` reports each session's `cwd`.
-- For any session in this tmux server, `session_list` reports each session's `cwd`.
+- For a subagent you started, `agent_list` reports its `cwd`.
 - Given a tmux session name directly, read its pane's directory:
 
   ```bash
@@ -161,10 +160,7 @@ Open with what the code is and where it lives:
 Omit empty tiers.
 
 <reporting_back>
-Deliver the review to whoever asked. If the user asked directly, print it. If a **subagent or another session** asked you to review its own code — you were spawned as a reviewer, or messaged via `session_send` — send the review back to that session:
-
-- To a subagent you own: `subagent_send { target: <id>, text: <review> }`.
-- To another session: `session_send { target: <name>, text: <review> }`.
+Deliver the review to whoever asked. If the user asked directly, print it. If another session gave you the review as a task, your final message is the review: the bus takes it back to that session.
 
 Never fix the code yourself and never commit it. The author decides what to do with the findings.
 </reporting_back>

@@ -81,6 +81,15 @@ the effort produces, such as the code or a design, with the option it rejected, 
 reason, and evidence that opens where the decision lives. The
 [reference](docs/reference.md#efforts) has the event format and the rules tau enforces.
 
+## Subagents
+
+An agent can start subagents: other Pi sessions, each in its own tmux session, that
+work on a task. `agent_spawn` starts one, and `agent_send` gives a task to a subagent
+or to another session, such as `main`. The tools do not wait. When a task ends, its
+report comes back as a message and wakes the session that gave it. After `tau restart`,
+resume that session, and it starts its interrupted subagents again. The
+[reference](docs/reference.md#subagents-and-the-bus) has the details.
+
 ## The terminal UI
 
 `tau -i` shows a menu on the left and the chosen section on the right. A section with a

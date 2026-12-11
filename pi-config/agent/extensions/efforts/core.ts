@@ -7,9 +7,9 @@
  * new one, so name@created names one session for good.
  *
  * TAU_EFFORT_FROM is the chain of sessions a session takes its effort from,
- * nearest first, as name@created. subagent-sessions sets it on a subagent
- * only when the spawner shares its effort, so a subagent works on no effort
- * unless its spawner chose to share it.
+ * nearest first, as name@created. The bus sets it on a subagent only when
+ * the spawner shares its effort, so a subagent works on no effort unless its
+ * spawner chose to share it.
  *
  * Only node built-ins here, so the tests run on the host.
  */
@@ -394,7 +394,7 @@ function mentionsLogs(text: string, home: string): boolean {
 /** Why a bash command may not run, or undefined. Reading a log is fine; changing one is not. */
 export function guardBash(command: string, home: string): string | undefined {
 	if (command.includes("TAU_EFFORT_FROM")) {
-		return "TAU_EFFORT_FROM is set by subagent-sessions: a subagent works on this session's effort when subagent_create or subagent_run gets effort: true. Only the user changes which effort a session works on.";
+		return "TAU_EFFORT_FROM is set by the bus: a subagent works on this session's effort when agent_spawn gets effort: true. Only the user changes which effort a session works on.";
 	}
 	if (command.includes("send-keys") && command.includes("/effort")) return STATE_REASON;
 	if (!CHANGES.test(command)) return undefined;
