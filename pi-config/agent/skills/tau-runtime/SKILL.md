@@ -1,25 +1,9 @@
 ---
 name: tau-runtime
-description: Use when you need to inspect or change your own configuration, models, skills, or system prompt, to reason about what survives a restart, to work with /workspace/ mounts or ~/scripts/, or to serve a page to the user's browser. Explains the tau sandbox you run in — where your config and skills live, which paths persist, and how to modify yourself safely.
+description: Use when you need to inspect or change your own configuration, models, skills, or system prompt, to serve a page to the user's browser, or to open an image the user pasted. Says where your config and skills live, when each reloads, and how to change yourself safely.
 ---
 
 # tau runtime
-
-## What persists
-
-Only these host-mounted paths survive a restart. Write durable things there.
-
-| Path | Holds |
-|------|-------|
-| `~/.pi/agent/` | your config and skills |
-| `/workspace/` | the user's projects at `/workspace/<name>` |
-| `~/scripts/` | reusable scripts |
-| `~/share/` | files for the user |
-| `~/.treehouse/` | treehouse worktree pools |
-
-## Workspaces
-
-A workspace is a **live** mount or a **copy**. Edits in a live workspace change the user's real project; edits in a copy do not. `workspace_list` and `workspace_path` report the kind. When the user says "go to <name>" or "work in <name>", `cd` into `/workspace/<name>` and work there.
 
 ## Serving to the user's browser
 

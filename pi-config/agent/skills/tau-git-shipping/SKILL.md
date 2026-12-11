@@ -5,7 +5,7 @@ description: How to do git work and ship changes from inside the tau sandbox —
 
 # Git, GitHub, and shipping work in tau
 
-You have real git access, as the user. `git` and `gh` work only inside your workspace. Clone with plain `git clone https://github.com/org/repo`: auth is automatic.
+You have real git access, as the user. Clone with plain `git clone https://github.com/org/repo`: auth is automatic.
 
 ## How work ships
 
