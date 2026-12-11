@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import * as path from "node:path";
 import { describe, it } from "node:test";
 import { recordOf } from "../pi-config/agent/extensions/bus/core.ts";
-import { HAS_TOOLS, Harness, assistantTexts, customTexts, entries, records, spawnPrompt, timeOf, told, until } from "./bus-harness.ts";
+import { HAS_TOOLS, Harness, assistantTexts, customTexts, entries, isRunningTool, records, spawnPrompt, timeOf, told, until } from "./bus-harness.ts";
 
 const SKIP = !HAS_TOOLS && "needs pi and tmux";
 
@@ -75,6 +76,23 @@ describe("the bus carries", { skip: SKIP, concurrency: true }, () => {
 		const received = records(child).find((r) => r.kind === "received");
 		assert.equal(received?.kind === "received" && received.text, text);
 		assert.ok(customTexts(child).some((c) => c.includes(text)));
+	});
+
+	it("an operator's hand steer: Esc in the subagent's pane, a pause, then a message", async (t) => {
+		const h = new Harness(t);
+		h.pi("main", spawnPrompt({ task: ">> sleep 30\n>> say never" }));
+		const child = await until("the subagent to be mid-task", () => h.subagentFiles().find((f) => isRunningTool(f)));
+		const pane = path.basename(child, ".jsonl");
+		h.tmux("send-keys", "-t", pane, "Escape");
+		await until("the run to stop", () => !isRunningTool(child));
+		await new Promise((resolve) => {
+			setTimeout(resolve, 4000);
+		});
+		assert.equal(told(h.transcript("main")).length, 0, "the pause does not end the task");
+		h.tmux("send-keys", "-t", pane, "-l", ">> say fixed by hand");
+		h.tmux("send-keys", "-t", pane, "Enter");
+		const outcome = await until("the report", () => told(h.transcript("main"))[0]?.outcomes[0]);
+		assert.deepEqual([outcome.state, outcome.report], ["completed", "fixed by hand"]);
 	});
 
 	it("a cancel, without waking the asker", async (t) => {

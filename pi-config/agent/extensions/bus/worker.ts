@@ -7,8 +7,6 @@ import type { Handlers } from "./rpc.ts";
 import { resumeMessage, taskMessage } from "./text.ts";
 import type { Transcript } from "./transcript.ts";
 
-const ABANDON_MS = 2000;
-
 export type WorkerParams = { readonly pi: ExtensionAPI; readonly ctx: ExtensionContext; readonly transcript: Transcript; readonly self: Peer };
 
 /** The side of a session that takes tasks: it runs one at a time, and answers askers on its socket. */
@@ -89,29 +87,18 @@ export class Worker {
 	}
 
 	/**
-	 * The session settled, so the task it ran has ended. Pi aborts the run when it shuts down, too, and
-	 * that must not end the task: a restart resumes it. So an aborted task ends only if the session is
-	 * still here, and idle, a moment later.
+	 * The session settled, so the task it ran has ended. An aborted run does not end it: Pi aborts the run
+	 * when it shuts down, and an operator may press Esc to step in. The task ends when a run settles normally.
 	 */
 	settled(isAborted: boolean): void {
 		const working = this.working();
 		if (working && isAborted) {
-			setTimeout(() => {
-				this.endAbandoned(working.received.taskId);
-			}, ABANDON_MS).unref();
 			return;
 		}
 		if (working) {
 			this.transcript.record({ kind: "ended", taskId: working.received.taskId, state: endStateOf(working.run) });
 		}
 		this.startNext();
-	}
-
-	private endAbandoned(taskId: string): void {
-		if (this.ctx.isIdle() && this.task(taskId)?.state === "working") {
-			this.transcript.record({ kind: "ended", taskId, state: "canceled" });
-			this.startNext();
-		}
 	}
 
 	/** On start: carry on with a task a restart interrupted, or start the next one. */
