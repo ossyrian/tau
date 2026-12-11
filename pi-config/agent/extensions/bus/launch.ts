@@ -19,12 +19,10 @@ async function mustTmux(args: readonly string[]): Promise<void> {
 	}
 }
 
-/** Each transcript's socket: short enough for the kernel's limit on a socket path. */
 export function socketPath(dir: string, file: string): string {
 	return path.join(dir, `${createHash("sha256").update(file).digest("hex").slice(0, 32)}.sock`);
 }
 
-/** A tmux-safe session name that tau lists as a subagent. */
 export function tmuxName(label: string, suffix: string): string {
 	const slug =
 		label
@@ -36,7 +34,6 @@ export function tmuxName(label: string, suffix: string): string {
 
 export type LaunchParams = { readonly agent: Agent; readonly parentFile: string; readonly effortChain: string };
 
-/** The tmux arguments that start an agent, or start it again from its transcript. They carry no credential. */
 export function launchArgs({ agent, parentFile, effortChain }: LaunchParams): string[] {
 	const { launch } = agent;
 	const pi = ["pi", "--session", agent.file, "--no-approve", "--name", agent.label, "--model", launch.model];
@@ -57,12 +54,10 @@ export async function killTmuxSession(name: string): Promise<void> {
 	}
 }
 
-/** Where a subagent keeps its transcript. */
 export function agentFile(dir: string, tmuxSession: string): string {
 	return path.join(dir, `${tmuxSession}.jsonl`);
 }
 
-/** Start the agent in a fresh tmux session, ending any it still has. */
 export async function startAgent(params: LaunchParams): Promise<void> {
 	await fs.mkdir(path.dirname(params.agent.file), { recursive: true });
 	await killTmuxSession(params.agent.tmuxSession);

@@ -3,9 +3,7 @@ import * as path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 export type BusConfig = {
-	/** The transcript of the session that spawned this one, or null for a top-level session. */
 	readonly parentFile: string | null;
-	/** The spawner's effort chain, for efforts/core's chainFor. */
 	readonly effortFrom: string | undefined;
 	/** Where each session's socket lives: private to the profile's user, and gone when the container is. */
 	readonly socketDir: string;
@@ -14,7 +12,6 @@ export type BusConfig = {
 	readonly isInTmux: boolean;
 };
 
-/** Read the bus's settings from the environment Pi started with. */
 export function loadConfig(): BusConfig {
 	const { env } = process;
 	return {

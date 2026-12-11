@@ -1,33 +1,3 @@
-/**
- * Todos Extension — a `write_todos` planning tool, adapted from the deepagents
- * TodoListMiddleware design (https://github.com/langchain-ai/deepagents) to pi.
- *
- * What I kept from deepagents:
- *   - One `write_todos` tool that REPLACES the whole list each call (not add/toggle).
- *   - Todo = { content, status: "pending" | "in_progress" | "completed" }.
- *   - Behavioral guidance split into a tool description (when/how/when-not) and
- *     short rules injected into the system prompt.
- *   - Reject parallel `write_todos` calls in one assistant message, because
- *     replace-whole-list + parallel = ambiguous precedence.
- *
- * How it maps onto pi:
- *   - System-prompt injection  -> `promptSnippet` + `promptGuidelines` on the tool.
- *   - Parallel-call rejection  -> `tool_call` event reads the assistant message's
- *                                  ToolCall blocks from ctx.sessionManager.
- *   - Graph state "todos"      -> tool result `details`, replayed from session
- *                                  entries on load. This gives pi something
- *                                  deepagents' graph state does not: the todo
- *                                  list is automatically correct for whichever
- *                                  branch of the session tree you are on.
- *   - Multiple plans           -> optional `plan` name on each call; the most
- *                                  recently written plan is the "active" one.
- *   - Visibility               -> the widget auto-hides when the active plan is
- *                                  fully done and auto-shows when new work
- *                                  appears; ctrl+alt+t toggles it manually.
- *   - Plan cycling             -> ctrl+alt+n / ctrl+alt+b cycle which plan the
- *                                  widget displays; /todos opens a full viewer
- *                                  where ←/→ cycle plans.
- */
 
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ToolCall as AiToolCall } from "@earendil-works/pi-ai";
@@ -113,12 +83,9 @@ const GUIDELINES = [
 	"write_todos only tracks progress. Give the real answer in the message after your last write_todos call.",
 ];
 
-/** In-memory state; rebuilt from session entries so it matches the current branch. */
 let plans = new Map<string, Todo[]>();
 let activePlan = DEFAULT_PLAN;
-/** Which plan the widget displays. null = follow the active plan. */
 let viewedPlan: string | null = null;
-/** Master visibility flag. Auto-managed from completion state; user can toggle. */
 let expanded = true;
 
 const isStatus = (s: unknown): s is TodoStatus => STATUS_VALUES.some((v) => v === s);
@@ -139,7 +106,6 @@ const planNamesInOrder = (): string[] => [...plans.keys()];
 
 const displayedList = (): Todo[] => plans.get(viewedPlan ?? activePlan) ?? [];
 
-/** Plain-text rendering sent back to the LLM as the tool result. */
 const renderListText = (list: Todo[], planName: string): string => {
 	const label = planName === DEFAULT_PLAN ? "Todo list" : `Plan "${planName}"`;
 	if (list.length === 0) return `${label} is empty.`;
@@ -168,12 +134,6 @@ const statusText = (t: Todo, theme: Theme): string =>
 			? theme.fg("text", t.content)
 			: theme.fg("muted", t.content);
 
-/**
- * Build the live plan widget shown above the editor. With one plan it is a
- * single header plus its todos. With several plans it becomes a row per plan
- * (● active / ○ inactive, ▸ on the one in view) and only the viewed plan's
- * todos expand beneath it, so an inactive plan never renders permanently expanded.
- */
 const buildWidget = (theme: Theme): Container => {
 	const c = new Container();
 	const names = planNamesInOrder();
@@ -251,7 +211,6 @@ const refreshWidget = (ctx: ExtensionContext) => {
 	}
 };
 
-/** Cycle which plan the widget displays. dir = +1 / -1. Wraps around. */
 const cycleViewedPlan = (ctx: ExtensionContext, dir: 1 | -1) => {
 	if (!ctx.hasUI) return;
 	const names = planNamesInOrder();
@@ -269,7 +228,6 @@ const cycleViewedPlan = (ctx: ExtensionContext, dir: 1 | -1) => {
 	if (idx === -1) idx = 0;
 	idx = (idx + dir + names.length) % names.length;
 	viewedPlan = names[idx] ?? null;
-	// Landing back on the active plan means "follow active" again.
 	if (viewedPlan === activePlan) viewedPlan = null;
 	expanded = true;
 	refreshWidget(ctx);
@@ -289,7 +247,6 @@ const toggleExpanded = (ctx: ExtensionContext) => {
 	ctx.ui.notify(expanded ? "Todos expanded" : "Todos collapsed", "info");
 };
 
-/** Replay state from the current branch's tool results (last write_todos wins). */
 const reconstructState = (ctx: ExtensionContext) => {
 	plans = new Map();
 	activePlan = DEFAULT_PLAN;
@@ -312,12 +269,6 @@ const reconstructState = (ctx: ExtensionContext) => {
 	refreshWidget(ctx);
 };
 
-/**
- * Count `write_todos` ToolCall blocks in the assistant message currently being
- * executed. ctx.sessionManager is current through that message when tool_call
- * fires, so every sibling write_todos handler sees the same count and we can
- * reject all parallel calls (matching deepagents' after_model check).
- */
 const countWriteTodosInCurrentAssistant = (ctx: ExtensionContext): number => {
 	const branch = ctx.sessionManager.getBranch();
 	for (let i = branch.length - 1; i >= 0; i--) {
@@ -332,7 +283,6 @@ const countWriteTodosInCurrentAssistant = (ctx: ExtensionContext): number => {
 	return 0;
 };
 
-/** Full-screen viewer for the /todos command. ←/→ cycle plans when >1 exist. */
 class TodoViewerComponent {
 	private theme: Theme;
 	private onClose: () => void;
@@ -436,14 +386,12 @@ class TodoViewerComponent {
 }
 
 export default function (pi: ExtensionAPI) {
-	// Replay state on (re)load and on branch navigation.
 	pi.on("session_start", async (_event, ctx) => reconstructState(ctx));
 	pi.on("session_tree", async (_event, ctx) => reconstructState(ctx));
 	pi.on("session_shutdown", async (_event, ctx) => {
 		if (ctx.hasUI) ctx.ui.setWidget(TOOL_NAME, undefined);
 	});
 
-	// Reject parallel write_todos calls within one assistant message.
 	pi.on("tool_call", async (event, ctx) => {
 		if (event.toolName !== TOOL_NAME) return;
 		if (countWriteTodosInCurrentAssistant(ctx) > 1) {
@@ -473,7 +421,7 @@ export default function (pi: ExtensionAPI) {
 
 			plans.set(planName, next);
 			activePlan = planName;
-			viewedPlan = null; // follow the active plan again
+			viewedPlan = null;
 			expanded = listHasIncomplete(next);
 			refreshWidget(ctx);
 
@@ -541,13 +489,11 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// Toggle widget expanded / compact.
 	pi.registerShortcut(Key.ctrlAlt("t"), {
 		description: "Toggle todo list expanded / compact",
 		handler: async (ctx) => toggleExpanded(ctx),
 	});
 
-	// Cycle which plan the widget displays.
 	pi.registerShortcut(Key.ctrlAlt("n"), {
 		description: "Show next todo plan",
 		handler: async (ctx) => cycleViewedPlan(ctx, 1),

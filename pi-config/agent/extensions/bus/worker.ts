@@ -11,7 +11,6 @@ const PAUSED = "paused: Esc in its pane";
 
 export type WorkerParams = { readonly pi: ExtensionAPI; readonly ctx: ExtensionContext; readonly transcript: Transcript; readonly self: Peer };
 
-/** The side of a session that takes tasks: it runs one at a time, and answers askers on its socket. */
 export class Worker {
 	private readonly pi: ExtensionAPI;
 	private readonly ctx: ExtensionContext;
@@ -37,7 +36,6 @@ export class Worker {
 		return this.tasks().find((t) => t.state === "working") ?? null;
 	}
 
-	/** A task's view, which says when an operator's Esc paused it: it works, but no run is going. */
 	private view(task: WorkerTask): TaskView {
 		const view = viewOf(task);
 		const isPaused = task.state === "working" && this.ctx.isIdle() && !this.ctx.hasPendingMessages();
@@ -95,10 +93,6 @@ export class Worker {
 		return { ...viewOf(task), state: "canceled" };
 	}
 
-	/**
-	 * The session settled, so the task it ran has ended. An aborted run does not end it: Pi aborts the run
-	 * when it shuts down, and an operator may press Esc to step in. The task ends when a run settles normally.
-	 */
 	settled(isAborted: boolean): void {
 		const working = this.working();
 		if (working && isAborted) {
@@ -110,7 +104,6 @@ export class Worker {
 		this.startNext();
 	}
 
-	/** On start: carry on with a task a restart interrupted, or start the next one. */
 	resumeOrStartNext(): void {
 		const working = this.working();
 		if (working) {
@@ -130,7 +123,7 @@ export class Worker {
 		}
 	}
 
-	/** Tell the asker of the running task something now. Returns the asker's label. */
+	/** Returns the asker's label. */
 	note(text: string): string {
 		const working = this.working();
 		if (!working) {

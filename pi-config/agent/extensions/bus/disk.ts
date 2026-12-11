@@ -8,7 +8,6 @@ function isMissing(error: unknown): boolean {
 	return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-/** A task as the worker's transcript on disk has it, for a worker that is not answering. */
 export async function transcriptTask(file: string, taskId: string): Promise<WorkerTask | null> {
 	try {
 		await fs.access(file);
@@ -32,20 +31,14 @@ async function namesIn(dir: string): Promise<string[]> {
 	}
 }
 
-/** The sockets of the sessions on the bus. */
 export async function socketsIn(dir: string): Promise<string[]> {
 	const names = await namesIn(dir);
 	return names.filter((n) => n.endsWith(".sock")).map((n) => path.join(dir, n));
 }
 
-/** How long a subagent's transcript stays after its last activity: 30 days. */
 export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
-/**
- * Delete the transcripts of subagents idle for longer than RETENTION_MS, and return their names. Pi writes
- * to a transcript on every step, so its modified time is the subagent's last activity. A task whose
- * transcript is gone still ends: the asker starts a fresh subagent and gives it the task again.
- */
+/** Pi writes a transcript on every step, so its modified time is the subagent's last activity. */
 export async function sweepSubagents(dir: string, now: number): Promise<string[]> {
 	const names = await namesIn(dir);
 	const transcripts = names.filter((n) => n.endsWith(".jsonl"));

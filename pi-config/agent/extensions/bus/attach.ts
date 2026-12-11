@@ -11,15 +11,19 @@ import { Worker } from "./worker.ts";
 
 const TICK_MS = 1000;
 
-/** A session on the bus. Call start only once the session's event handlers can see it: starting begins runs that settle. */
 export type Attachment = {
 	readonly transcript: Transcript;
 	readonly worker: Worker;
 	readonly asker: Asker;
-	readonly start: () => void;
 	readonly detach: () => Promise<void>;
 };
-type AttachParams = { readonly pi: ExtensionAPI; readonly ctx: ExtensionContext; readonly config: BusConfig };
+type AttachParams = {
+	readonly pi: ExtensionAPI;
+	readonly ctx: ExtensionContext;
+	readonly config: BusConfig;
+	/** Makes the attachment visible to Pi's event handlers. attach starts work only after it returns. */
+	readonly publish: (attachment: Attachment | null) => void;
+};
 
 async function isListening(socket: string): Promise<boolean> {
 	const res = await call({ socket, method: "session/describe", params: {} });
@@ -41,24 +45,31 @@ function labelOf(pi: ExtensionAPI, file: string): string {
 	return pi.getSessionName() ?? tmuxIdentity()?.name ?? path.basename(file, ".jsonl");
 }
 
-/** Put a session on the bus: listen on its socket, carry on with its tasks, and reconcile what it asked for every second. */
-export async function attach({ pi, ctx, config }: AttachParams): Promise<Attachment | null> {
+export async function attach({ pi, ctx, config, publish }: AttachParams): Promise<void> {
 	const file = ctx.sessionManager.getSessionFile();
 	const socket = file === undefined ? null : await claimSocket(config, file);
 	if (file === undefined || socket === null) {
 		ctx.ui.notify("This session is off the bus: it has no saved transcript, or another Pi has it open.", "warning");
-		return null;
+		publish(null);
+		return;
 	}
+	const sides = sidesOf({ pi, ctx, config, file });
+	const { start, detach } = await run({ socket, ctx, ...sides });
+	publish({ ...sides, detach });
+	start();
+}
+
+type Sides = Pick<Attachment, "transcript" | "worker" | "asker">;
+
+function sidesOf({ pi, ctx, config, file }: Omit<AttachParams, "publish"> & { readonly file: string }): Sides {
 	const self = { file, label: labelOf(pi, file) };
 	const transcript = new Transcript({ pi, ctx });
-	const worker = new Worker({ pi, ctx, transcript, self });
-	const asker = new Asker({ ctx, transcript, self, config });
-	return { transcript, worker, asker, ...(await run({ socket, worker, asker, ctx })) };
+	return { transcript, worker: new Worker({ pi, ctx, transcript, self }), asker: new Asker({ ctx, transcript, self, config }) };
 }
 
 type RunParams = { readonly socket: string; readonly worker: Worker; readonly asker: Asker; readonly ctx: ExtensionContext };
 
-type Lifecycle = Pick<Attachment, "start" | "detach">;
+type Lifecycle = { readonly start: () => void; readonly detach: () => Promise<void> };
 
 async function run({ socket, worker, asker, ctx }: RunParams): Promise<Lifecycle> {
 	await asker.sweep();

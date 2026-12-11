@@ -1,15 +1,3 @@
-/**
- * lavish-bridge: review agent-written HTML in the user's browser with Lavish
- * (`lavish-axi`) and get the feedback back into this pi session.
- *
- * Lavish queues a browser "Send to Agent" until something runs
- * `lavish-axi poll <file>`. That poll blocks, so the agent cannot run it
- * without being stuck in one tool call. This extension runs the poll in the
- * background instead and sends each batch of feedback as a user message.
- *
- * Tools: `lavish_open` opens a file and starts the watch; `lavish_stop` ends it.
- * Replies go through `lavish-axi reply` (see the tau-lavish skill).
- */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -50,7 +38,6 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// A reloaded extension must not leave the old instance's polls running.
 	g[WATCHER_KEY]?.stopAll();
 	g[WATCHER_KEY] = watcher;
 

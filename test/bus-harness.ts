@@ -61,7 +61,6 @@ export class Harness {
 		return path.join(this.root, `${name}.jsonl`);
 	}
 
-	/** Start Pi on the transcript `name` in a tmux session of that name, with a first prompt or none. */
 	pi(name: string, prompt: string | null): void {
 		const piArgs = ["pi", "--session", this.transcript(name), "--model", "puppet/puppet", ...(prompt === null ? [] : [prompt])];
 		this.tmux("new-session", "-d", "-s", name, "-x", "160", "-y", "50", "-c", this.work, "--", ...piArgs);
@@ -122,7 +121,6 @@ export function timeOf(file: string, kind: BusRecord["kind"]): number {
 	return entry ? Date.parse(entry.timestamp) : Number.NaN;
 }
 
-/** Poll a condition across processes until it holds, for up to 30 seconds. */
 export async function until<T>(what: string, probe: () => T | undefined | false): Promise<T> {
 	for await (const deadline of every(200, Date.now() + 30_000)) {
 		const value = probe();

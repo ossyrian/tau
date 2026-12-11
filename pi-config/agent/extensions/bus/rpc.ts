@@ -8,7 +8,6 @@ import { PeerSchema, TaskViewSchema } from "./core.ts";
 
 const TaskId = Type.Object({ taskId: Type.String() });
 
-/** Each method's params and result. JSON-RPC 2.0 over HTTP on a Unix socket: A2A's JSON-RPC binding, minus TCP. */
 const METHODS = {
 	"tasks/send": { params: Type.Object({ taskId: Type.String(), from: PeerSchema, text: Type.String() }), result: TaskViewSchema },
 	"tasks/get": { params: TaskId, result: Type.Union([TaskViewSchema, Type.Null()]) },

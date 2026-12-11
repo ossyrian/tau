@@ -1,24 +1,3 @@
-/**
- * Efforts: keep the log of the effort the user assigned to this session.
- *
- * The user, never the agent, assigns a session to an effort (`tau new
- * --effort`, `tau efforts activate`). A subagent works on its spawner's
- * effort only when the spawner shares it: the bus then sets
- * TAU_EFFORT_FROM on the subagent's tmux session.
- *
- * When an effort applies, the system prompt names it and its log, the footer
- * shows it, effort_log appends to the log, and a reminder follows a long
- * stretch of work with no decision logged. A git command that reverts a
- * commit a standing decision cites, or takes it off every branch, gets a note
- * in its result. Before the agent hands back, it hears again of each such
- * decision that still holds, and of its own decisions whose commit was
- * reverted. The guard keeps the log append-only and TAU_EFFORT_FROM out of
- * the agent's hands.
- *
- * The log is for the user to review: each decision is a choice in the
- * artifact the effort makes, with the option rejected and the reason, and
- * evidence that opens where the decision lives.
- */
 
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -60,7 +39,6 @@ const STATUS_POLL_MS = 2000;
 const own = tmuxIdentity();
 const chain = chainFor(own, process.env["TAU_EFFORT_FROM"]);
 
-/** The log of the effort that applies to this session, read fresh: the user may change it at any time. */
 function currentLog(): string | undefined {
 	return chain ? resolveLog(stateDir(HOME), chain) : undefined;
 }
@@ -76,11 +54,8 @@ export default function (pi: ExtensionAPI) {
 	let shown: string | undefined;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	const reminder = new LogReminder();
-	/** The cited commits as they stood before each git command that may revert or drop one, by tool call. */
 	const before = new Map<string, CitedState[]>();
-	/** The commits this session's git commands reverted or took off every branch, by decision and commit. */
 	const lost = new Map<string, CitedState>();
-	/** What the hand-back check told the agent already, so it tells each once. */
 	const told = new Set<string>();
 
 	const readView = (file: string) => {
@@ -107,7 +82,6 @@ export default function (pi: ExtensionAPI) {
 		timer.unref?.();
 	});
 
-	/** The names of the efforts in ~/efforts, newest first. */
 	const effortNames = (): string[] => {
 		try {
 			return fs

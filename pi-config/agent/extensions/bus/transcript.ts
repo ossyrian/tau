@@ -27,13 +27,11 @@ export class Transcript {
 		this.pi.appendEntry(ENTRY_TYPE, record);
 	}
 
-	/** Show the model content, and start a turn when the session is idle. */
 	tell(content: string, record: BusRecord): void {
 		this.pending.push(record);
 		this.pi.sendMessage({ customType: ENTRY_TYPE, content, display: true, details: record }, { triggerTurn: true });
 	}
 
-	/** Pi appended a message, so a record in its details is in the branch now. */
 	appended(details: unknown): void {
 		const at = this.pending.findIndex((p) => JSON.stringify(p) === JSON.stringify(details));
 		if (at !== -1) {

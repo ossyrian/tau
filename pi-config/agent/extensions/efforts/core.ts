@@ -1,18 +1,3 @@
-/**
- * The rules of effort logs, as code. An effort's log is one event per line
- * in ~/efforts/<date>-<name>.jsonl; TAXONOMY says what an event holds. The user assigns a session to an
- * effort with tau or /effort, which write {"log", "created"} to
- * ~/.effort/<session>. created is when tmux made the session:
- * tmux keeps it through a rename and gives a new session of the same name a
- * new one, so name@created names one session for good.
- *
- * TAU_EFFORT_FROM is the chain of sessions a session takes its effort from,
- * nearest first, as name@created. The bus sets it on a subagent only when
- * the spawner shares its effort, so a subagent works on no effort unless its
- * spawner chose to share it.
- *
- * Only node built-ins here, so the tests run on the host.
- */
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -79,10 +64,6 @@ export function assignedLog(dir: string, id: Identity): string | undefined {
 	return choiceFor(dir, id) || undefined;
 }
 
-/**
- * The choice the user made for the session id names: a log file, "" for no
- * effort, or undefined when no choice was made for that session.
- */
 function choiceFor(dir: string, id: Identity): string | undefined {
 	let state: { log?: unknown; created?: unknown };
 	try {
@@ -139,15 +120,8 @@ export function effortName(file: string): string {
 
 export type EntryInput = { phase: string; decision: string; rejected: string; reason: string; evidence: string; result: string; supersedes: string[] };
 
-/** A rejected option that names none. */
 const NO_OPTION = /^\s*(none|nothing|n\/?a|-+|no (other )?(alternatives?|options?))\W*$/i;
 
-/**
- * A decision that opens with a step of the work taken, in the past tense. Only
- * the past tense: "Push notifications go through SNS" is a design decision.
- * A tripwire for the common wording, not the rule; the tool description holds
- * the rule.
- */
 const PROCESS_STEP = /^\s*(re-?based|(force-?)?pushed|committed|amended|cherry-picked|posted|restarted)\b/i;
 
 /** Why entry cannot be logged, or undefined when it can. */
@@ -176,10 +150,6 @@ export function checkEntry(entry: EntryInput): string | undefined {
 export const QUALIFIED =
 	"Evidence must resolve for a session that is not this one, in any repo. Qualify each artifact: a commit as repo@sha, a PR as owner/repo#N, a file as repo:path:line, a run or anything else as its URL, an event of this log as event ID.";
 
-/**
- * Refuses an artifact that only resolves inside this session, evidence that
- * is only whole commits or PRs, and a supersession written as evidence.
- */
 function checkEvidence(evidence: string): string | undefined {
 	if (/\b(supersed|replac)\w*\s+event\b/i.test(evidence)) {
 		return "Name the decisions this one replaces in supersedes, not in evidence. Evidence is the artifact that shows this decision.";
@@ -318,7 +288,6 @@ export function repoNames(dir: string): string[] {
 	return [...new Set([path.basename(top), ...(owner !== undefined && name !== undefined ? [name, `${owner}/${name}`] : [])])];
 }
 
-/** Whether a repo cited as repo, such as fabric, o/fabric or github.com/o/fabric, is one of names. */
 function isRepo(repo: string, names: readonly string[]): boolean {
 	const parts = repo.replace(/\.git$/, "").split("/");
 	const [only] = parts;

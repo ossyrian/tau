@@ -80,17 +80,11 @@ function heldBy(entry: Entry): unknown {
 	return undefined;
 }
 
-/**
- * The bus record an entry holds, or null: the data of a `bus` entry, or the details of a `bus` message.
- * A record that tells the model something travels in the message that tells it, so the two persist together.
- * Entries come from disk, so each is validated.
- */
 export function recordOf(entry: Entry): BusRecord | null {
 	const held = heldBy(entry);
 	return Value.Check(BusRecordSchema, held) ? held : null;
 }
 
-/** A record as an entry, for one whose message Pi has not appended yet. */
 export function pendingEntry(record: BusRecord): Entry {
 	return { type: "custom", customType: ENTRY_TYPE, data: record, id: "pending", parentId: null, timestamp: new Date(0).toISOString() };
 }
@@ -110,7 +104,6 @@ export type AskerLedger = {
 	readonly toldNotes: ReadonlySet<string>;
 };
 
-/** What a session asked of others. `self` is its transcript; a fork has another, so it leaves its source's tasks alone. */
 export function askerLedger(branch: readonly Entry[], self: string): AskerLedger {
 	const told = recordsOf(branch, "told");
 	const outcomes = new Map(told.flatMap((r) => r.outcomes).map((o) => [o.taskId, o]));
@@ -145,7 +138,6 @@ function taskFrom({ received, indexed, branch }: TaskFromParams): WorkerTask {
 	return { received, state: stateOf(started, ended?.record), notes, run };
 }
 
-/** The tasks a session was given, in the order they arrived, each with the entries of its run. */
 export function workerTasks(branch: readonly Entry[]): WorkerTask[] {
 	const indexed = branch.flatMap((entry, at): Indexed[] => {
 		const record = recordOf(entry);
@@ -176,12 +168,10 @@ function toolLine(name: string, args: Readonly<Record<string, unknown>>): string
 	return `${name}: ${firstLine.slice(0, 120)}`;
 }
 
-/** How a task's run ended when its session settled without an abort. */
 export function endStateOf(run: readonly Entry[]): FinalState {
 	return assistantMessages(run).at(-1)?.stopReason === "error" ? "failed" : "completed";
 }
 
-/** The report a finished run gives: its last text, or the error that ended it. */
 function reportOf(run: readonly Entry[], state: FinalState): string {
 	const messages = assistantMessages(run);
 	const last = messages.findLast((m) => textOf(m) !== "");
@@ -200,7 +190,6 @@ function blockLines(message: Said): string[] {
 	});
 }
 
-/** Everything the worker said and did during a task, for agent_read. */
 export function transcriptOf(run: readonly Entry[]): string {
 	return assistantMessages(run)
 		.flatMap((m) => blockLines(m))
@@ -257,7 +246,6 @@ function newNotes({ observation, toldNotes }: PlanParams): Step[] {
 	return notes.length > 0 ? [{ kind: "tell-notes", notes }] : [];
 }
 
-/** What the asker does next about one open task. */
 export function planTask(params: PlanParams): Step[] {
 	const { task, isSpawned, observation, respawns } = params;
 	const { view } = observation;

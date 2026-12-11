@@ -35,7 +35,6 @@ function waitingOn({ task, observation }: Observed): string {
 	return activity === null ? task.to.label : `${task.to.label} (${activity})`;
 }
 
-/** The side of a session that gives tasks: it spawns subagents and sees each task it sent through to its end. */
 export class Asker {
 	private readonly ctx: ExtensionContext;
 	private readonly transcript: Transcript;
@@ -83,7 +82,6 @@ export class Asker {
 		this.downSince.delete(agent.file);
 	}
 
-	/** Bring every open task one step closer to its end, and wake the session with what it should know. */
 	async reconcile(): Promise<void> {
 		if (this.isReconciling) {
 			return;
@@ -110,7 +108,6 @@ export class Asker {
 		}
 	}
 
-	/** Wake the session with what it has not heard yet, then stop the subagents that are done. */
 	private async tell(updates: readonly Update[], ledger: AskerLedger): Promise<void> {
 		const outcomes = updates.flatMap((u) => (u.kind === "outcome" ? [u.outcome] : []));
 		const noteIds = updates.flatMap((u) => (u.kind === "notes" ? u.notes.map((n) => n.noteId) : []));
@@ -154,7 +151,6 @@ export class Asker {
 		return [];
 	}
 
-	/** Stop each subagent that is not persistent once its last task has ended. */
 	private async retire(outcomes: readonly Outcome[], ledger: AskerLedger): Promise<void> {
 		const closed = new Set(outcomes.map((o) => o.taskId));
 		const done = [...ledger.agents.values()].filter((agent) => {
@@ -264,7 +260,7 @@ export class Asker {
 		return `Canceled ${tasks.map((t) => t.taskId).join(", ") || "no tasks"}${agent ? `; stopped ${agent.label}` : ""}.${missed}`;
 	}
 
-	/** Cancel each task, and close it here whatever its worker says. Names the workers that did not answer. */
+	/** unheard names the workers that did not answer; they may finish the task anyway. */
 	private async cancel(tasks: readonly Sent[]): Promise<{ readonly outcomes: Outcome[]; readonly unheard: string[] }> {
 		const answers = await Promise.all(tasks.map(async (t) => call({ socket: this.socket(t.to.file), method: "tasks/cancel", params: { taskId: t.taskId } })));
 		const outcomes = tasks.map((t): Outcome => ({ taskId: t.taskId, state: "canceled", report: "You canceled it." }));
@@ -274,7 +270,6 @@ export class Asker {
 		return { outcomes, unheard: tasks.filter((_t, i) => answers[i]?.kind === "unreachable").map((t) => t.to.label) };
 	}
 
-	/** Delete the transcripts of long-idle subagents, this session's or another's. */
 	async sweep(): Promise<void> {
 		await sweepSubagents(this.config.subagentDir, Date.now());
 	}

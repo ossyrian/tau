@@ -1,20 +1,9 @@
-/**
- * workspace-tools — read-only visibility into the tau workspaces.
- *
- * A workspace at /workspace/<name> (added host-side with `tau workspaces add`)
- * is either a live bind into the user's real project or a copy (snapshot) in
- * tau's staging dir. This extension only READS them: it never creates, removes,
- * or edits a workspace. Adding/removing is the user's job via the tau CLI, by
- * design — the agent must not delete its own workspaces.
- */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-// A profile with isolated workspaces has its own directory under its home;
-// tau sets TAU_WORKSPACE for it.
 const ROOT = process.env["TAU_WORKSPACE"] || "/workspace";
 
 function ok(text: string, details: Record<string, unknown> = {}) {
@@ -36,14 +25,6 @@ function listWorkspaces(): string[] {
 	}
 }
 
-/**
- * A workspace is either a live bind into the user's real project, or a copy
- * (snapshot) sitting in tau's workspace staging dir. A live bind has its own
- * entry in /proc/self/mountinfo with a root field pointing at the host project
- * path; a copy has no entry of its own and is surfaced through the parent
- * /workspace mount. Edits to a live bind reach the original project; edits to a
- * copy do not.
- */
 function mountInfoFor(
 	mountPoint: string,
 ): { root: string; source: string; fsType: string } | null {
@@ -54,7 +35,6 @@ function mountInfoFor(
 			const parts = line.split(/\s+/);
 			const sep = parts.indexOf("-");
 			if (sep < 0) continue;
-			// fields: 0:id 1:parentId 2:major:minor 3:root 4:mountPoint 5:opts ... - fsType source superOpts
 			if (parts[4] === mountPoint) {
 				return {
 					root: parts[3] ?? "",
@@ -64,7 +44,6 @@ function mountInfoFor(
 			}
 		}
 	} catch {
-		/* not linux / no mountinfo — treat as unknown (copy) */
 	}
 	return null;
 }
@@ -91,7 +70,6 @@ export default function (pi: ExtensionAPI): void {
 				try {
 					count = fs.readdirSync(path.join(ROOT, n)).length;
 				} catch {
-					/* unreadable — report as 0 */
 				}
 				const { kind, hostPath } = workspaceKind(n);
 				const tail = kind === "live" && hostPath ? `live bind → ${hostPath}` : "copy";

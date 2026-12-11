@@ -133,8 +133,14 @@ function registerInspection(pi: ExtensionAPI, attached: Attached): void {
 function follow(pi: ExtensionAPI, config: BusConfig): Attached {
 	const state: { attachment: Attachment | null } = { attachment: null };
 	pi.on("session_start", async (_event, ctx) => {
-		state.attachment = await attach({ pi, ctx, config });
-		state.attachment?.start();
+		await attach({
+			pi,
+			ctx,
+			config,
+			publish: (attachment) => {
+				state.attachment = attachment;
+			},
+		});
 	});
 	pi.on("session_shutdown", async () => {
 		await state.attachment?.detach();
