@@ -134,6 +134,7 @@ function follow(pi: ExtensionAPI, config: BusConfig): Attached {
 	const state: { attachment: Attachment | null } = { attachment: null };
 	pi.on("session_start", async (_event, ctx) => {
 		state.attachment = await attach({ pi, ctx, config });
+		state.attachment?.start();
 	});
 	pi.on("session_shutdown", async () => {
 		await state.attachment?.detach();

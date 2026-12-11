@@ -94,6 +94,11 @@ func exists(path string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+// retiredState holds the runtime state of extensions tau no longer ships,
+// by paths under a profile's Pi directory. agent/subagent-state held the
+// beacons and registry of subagent-sessions, which the bus replaced.
+var retiredState = []string{"agent/subagent-state"}
+
 // Shipped is what tau ships in a pi-config directory, by paths relative to it.
 type Shipped struct {
 	// Files are the files tau ships now.
@@ -132,6 +137,11 @@ func Prepare(s Spec, repo string, ship func(dir string) (Shipped, error)) error 
 		}
 		if err := seedPiConfig(p.PiDir(), filepath.Join(repo, "pi-config"), ship); err != nil {
 			return err
+		}
+		for _, rel := range retiredState {
+			if err := os.RemoveAll(filepath.Join(p.PiDir(), rel)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

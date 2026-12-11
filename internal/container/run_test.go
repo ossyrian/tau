@@ -219,6 +219,23 @@ func TestPrepareSeedsTrackedPiConfigOverTheRuntimeCopy(t *testing.T) {
 	}
 }
 
+func TestPrepareRemovesTheStateOfARetiredExtension(t *testing.T) {
+	s := baseSpec(t)
+	old := filepath.Join(s.Profiles[0].Profile.PiDir(), "agent/subagent-state")
+	write(t, filepath.Join(old, "registry.json"), "[]\n")
+	kept := filepath.Join(s.Profiles[0].Profile.PiDir(), "agent/subagents/sa-x.jsonl")
+	write(t, kept, "{}\n")
+	if err := Prepare(s, t.TempDir(), shipping()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Error("the old subagent-sessions state survived")
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("a subagent transcript was removed: %v", err)
+	}
+}
+
 func TestPrepareRefusesTrackedPathsThatEscape(t *testing.T) {
 	s := baseSpec(t)
 	repo := t.TempDir()

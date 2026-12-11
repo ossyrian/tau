@@ -7,6 +7,8 @@ import type { Handlers } from "./rpc.ts";
 import { resumeMessage, taskMessage } from "./text.ts";
 import type { Transcript } from "./transcript.ts";
 
+const PAUSED = "paused: Esc in its pane";
+
 export type WorkerParams = { readonly pi: ExtensionAPI; readonly ctx: ExtensionContext; readonly transcript: Transcript; readonly self: Peer };
 
 /** The side of a session that takes tasks: it runs one at a time, and answers askers on its socket. */
@@ -35,12 +37,19 @@ export class Worker {
 		return this.tasks().find((t) => t.state === "working") ?? null;
 	}
 
+	/** A task's view, which says when an operator's Esc paused it: it works, but no run is going. */
+	private view(task: WorkerTask): TaskView {
+		const view = viewOf(task);
+		const isPaused = task.state === "working" && this.ctx.isIdle() && !this.ctx.hasPendingMessages();
+		return isPaused ? { ...view, activity: PAUSED } : view;
+	}
+
 	handlers(): Handlers {
 		return {
 			"tasks/send": (task) => this.receive(task),
 			"tasks/get": ({ taskId }) => {
 				const task = this.task(taskId);
-				return task ? viewOf(task) : null;
+				return task ? this.view(task) : null;
 			},
 			"tasks/transcript": ({ taskId }) => {
 				const task = this.task(taskId);

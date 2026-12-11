@@ -4,7 +4,7 @@ import { chainFor, tmuxIdentity } from "../efforts/core.ts";
 import type { BusConfig } from "./config.ts";
 import { askerLedger, planTask, recordOf, transcriptOf, viewOf } from "./core.ts";
 import type { Agent, AskerLedger, Observation, Outcome, Peer, Sent, Step } from "./core.ts";
-import { socketsIn, transcriptTask } from "./disk.ts";
+import { socketsIn, sweepSubagents, transcriptTask } from "./disk.ts";
 import { agentFile, hasTmuxSession, killTmuxSession, socketPath, startAgent, tmuxName } from "./launch.ts";
 import { call } from "./rpc.ts";
 import { updateMessage } from "./text.ts";
@@ -272,6 +272,11 @@ export class Asker {
 			this.transcript.record({ kind: "told", outcomes, noteIds: [] });
 		}
 		return { outcomes, unheard: tasks.filter((_t, i) => answers[i]?.kind === "unreachable").map((t) => t.to.label) };
+	}
+
+	/** Delete the transcripts of long-idle subagents, this session's or another's. */
+	async sweep(): Promise<void> {
+		await sweepSubagents(this.config.subagentDir, Date.now());
 	}
 
 	private async peers(): Promise<Peer[]> {

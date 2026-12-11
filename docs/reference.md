@@ -154,7 +154,7 @@ tau            # with -i / on a terminal: the interactive interface
 | `~/.treehouse/` | ✅ Yes | Treehouse worktree pools (host `~/.tau/treehouse`) |
 | `~/efforts/` | ✅ Yes | Effort logs (host `~/.tau/efforts`) |
 | `~/.effort/` | ✅ Yes | The effort each session works on (host `~/.tau/.effort`); written by `/effort` and `tau` |
-| `~/.pi/agent/subagents/` | ✅ Yes | Subagent transcripts, so a restart can resume them |
+| `~/.pi/agent/subagents/` | ✅ Yes | Subagent transcripts, so a restart can resume them; each is deleted 30 days after its last activity |
 | `~/.cache/tau-bus/` | ❌ No | One socket per running Pi session |
 | `/tmp/`, `/home/pi` (rest) | ❌ No | Lost on restart |
 
@@ -427,6 +427,8 @@ same. While the session works, the bus holds what comes in and gives it all in o
 message when the run ends. The footer shows the tasks the session waits on, and what
 each one does now. A subagent stops after its task, unless it is `persistent`.
 
+**Stepping in.** To steer a subagent by hand, attach to its tmux session (`sa-<label>-<id>`). Press Esc to stop its run. The task stays open, and the asker's footer shows `<label> (paused: Esc in its pane)`. Type your correction when you are ready: the run that follows belongs to the same task, and its last message is the report. Only `agent_stop` cancels a task.
+
 **The report.** The last message of the subagent's run is its report. The bus sends it
 back, so the subagent does not have to. A report longer than 4,000 characters comes as
 a preview; `agent_read` has all of it.
@@ -448,6 +450,11 @@ restart. After `tau restart`, resume the session that gave the tasks, with `/res
 The same happens when a subagent crashes. After two restarts of one task, the task
 fails, and the session is told. A session that you started yourself is not started
 again: a task to it fails 10 seconds after it goes away.
+
+**Cleanup.** When a session joins the bus, it deletes the subagent transcripts idle for
+more than 30 days. A task whose subagent transcript is gone still ends: the asker starts
+a fresh subagent and gives it the task again. `tau start` removes
+`~/.pi/agent/subagent-state/`, the state of the extension the bus replaced.
 
 **Limits.** A second Pi on the same transcript is off the bus, and says so. A session
 without a saved transcript (`--no-session`) is off the bus. The bus does not keep

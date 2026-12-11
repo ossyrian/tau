@@ -11,7 +11,14 @@ import { Worker } from "./worker.ts";
 
 const TICK_MS = 1000;
 
-export type Attachment = { readonly transcript: Transcript; readonly worker: Worker; readonly asker: Asker; readonly detach: () => Promise<void> };
+/** A session on the bus. Call start only once the session's event handlers can see it: starting begins runs that settle. */
+export type Attachment = {
+	readonly transcript: Transcript;
+	readonly worker: Worker;
+	readonly asker: Asker;
+	readonly start: () => void;
+	readonly detach: () => Promise<void>;
+};
 type AttachParams = { readonly pi: ExtensionAPI; readonly ctx: ExtensionContext; readonly config: BusConfig };
 
 async function isListening(socket: string): Promise<boolean> {
@@ -46,22 +53,28 @@ export async function attach({ pi, ctx, config }: AttachParams): Promise<Attachm
 	const transcript = new Transcript({ pi, ctx });
 	const worker = new Worker({ pi, ctx, transcript, self });
 	const asker = new Asker({ ctx, transcript, self, config });
-	return { transcript, worker, asker, detach: await run({ socket, worker, asker, ctx }) };
+	return { transcript, worker, asker, ...(await run({ socket, worker, asker, ctx })) };
 }
 
 type RunParams = { readonly socket: string; readonly worker: Worker; readonly asker: Asker; readonly ctx: ExtensionContext };
 
-async function run({ socket, worker, asker, ctx }: RunParams): Promise<() => Promise<void>> {
+type Lifecycle = Pick<Attachment, "start" | "detach">;
+
+async function run({ socket, worker, asker, ctx }: RunParams): Promise<Lifecycle> {
+	await asker.sweep();
 	const server = await serve(socket, worker.handlers());
 	const timer = setInterval(() => {
 		void asker.reconcile();
 	}, TICK_MS);
-	worker.resumeOrStartNext();
-	void asker.reconcile();
-	return async () => {
+	const start = (): void => {
+		worker.resumeOrStartNext();
+		void asker.reconcile();
+	};
+	const detach = async (): Promise<void> => {
 		clearInterval(timer);
 		server.close();
 		await fs.rm(socket, { force: true });
 		ctx.ui.setStatus("bus", undefined);
 	};
+	return { start, detach };
 }
