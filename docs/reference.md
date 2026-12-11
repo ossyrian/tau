@@ -522,15 +522,17 @@ When your rules and the repo's settings conflict, the repo's settings apply. `ta
 builds the Ruff, ty and oxlint config for each project from yours, then applies the
 project's own settings over it. A rule that the project turns off, its per-file ignores
 and its plugin options replace yours. For oxlint, `tau-rules` reads the project's
-settings with `oxlint --print-config`. oxlint applies `ignorePatterns` only to files
-next to the config file, so `tau-rules` turns every rule off for the files that your
-`ignorePatterns` and the project's match. Start each of your patterns with `**/`.
+settings with `oxlint --print-config`. oxlint applies `ignorePatterns` only to files in
+the directory of the config file that lists them. `tau-rules` turns every rule off for
+the files that your `ignorePatterns` and the project's match. Start each of your
+patterns with `**/`.
 
-The image must have the tools on `PATH` for every user, because git hooks run as the git
-proxy's user: `ruff`, `ty` and `ast-grep` for Python and Go, and `oxlint` and
-`tsgolint` for TypeScript. Install them in a package in `config.yaml`, for example
-`npm install -g oxlint oxlint-tsgolint`. `tau-rules` points oxlint at `tsgolint` with
-`OXLINT_TSGOLINT_PATH`, so the type-aware rules run in repos that do not install it.
+Git hooks run as the git proxy's user, so the tools must be on `PATH` for every user.
+Python and Go need `ruff`, `ty` and `ast-grep`. TypeScript needs `oxlint` and
+`tsgolint`. Install them in a package in `config.yaml`, for example with
+`npm install -g oxlint oxlint-tsgolint`. oxlint looks for `tsgolint` only in the repo's
+`node_modules`. `tau-rules` sets `OXLINT_TSGOLINT_PATH` to the installed `tsgolint`, and
+the type-aware rules then run in every repo.
 
 - **On commit.** Git runs every hook through `/opt/tau/git-hooks/dispatch`, because
   `/etc/gitconfig` sets `core.hooksPath` to its directory. The dispatcher runs the

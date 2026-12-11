@@ -202,10 +202,10 @@ def ty_config(project: Path) -> Toml:
 
 
 def oxlint_environment() -> dict[str, str]:
-    """Return the environment for oxlint, pointing it at a tsgolint on PATH.
+    """Return the environment for oxlint, with OXLINT_TSGOLINT_PATH set to the tsgolint on PATH.
 
-    oxlint looks for tsgolint, which runs the type-aware rules, only in the
-    project's node_modules unless OXLINT_TSGOLINT_PATH names it.
+    tsgolint runs the type-aware rules. Without OXLINT_TSGOLINT_PATH, oxlint
+    looks for it only in the project's node_modules.
     """
     env = dict(os.environ)
     tsgolint = shutil.which("tsgolint")
@@ -239,9 +239,10 @@ def oxlint_rule_names() -> list[str]:
 def oxlint_config(project: Path) -> Toml:
     """Return the personal oxlint config with the project's settings on top.
 
-    oxlint resolves ignorePatterns only inside the config file's directory, so
-    neither the personal nor the project's ignorePatterns would apply. The last
-    override turns every rule off for the files that they match instead.
+    oxlint applies ignorePatterns only to files in the directory of the config
+    file that lists them, and the merged config is in a scratch directory. The
+    last override turns every rule off for the files that the personal and the
+    project's ignorePatterns match.
     """
     own = oxlint_resolved(project)
     personal_config = oxlint_resolved(project, OXLINT_RULES)
@@ -538,7 +539,7 @@ class Configure:
         """Return message with the merged config in place of the client's settings.
 
         oxlint drops its initialization options when the client sends settings
-        in workspace/didChangeConfiguration, so those settings are replaced too.
+        in workspace/didChangeConfiguration. This replaces those settings too.
         """
         params = message.get("params") if isinstance(message, dict) else None
         if not isinstance(message, dict) or not isinstance(params, dict):
