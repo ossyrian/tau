@@ -38,22 +38,6 @@ tau -i                     # the terminal UI
 - **Pi runs unchanged.** Tau ships a few Pi extensions and skills in `pi-config/` and
   copies them into `~/.tau/pi/` on start.
 
-## Commands
-
-Run `tau -h` for every command. Besides the session commands above:
-
-| Command | Does |
-|---|---|
-| `packages` | list, diff and resolve installed packages |
-| `skills` | choose which host skills the agent loads |
-| `workspaces` | add a project as a copy, or `--live` to mount the real directory |
-| `profiles` | create profiles and set their workspace mode |
-| `proxies` | list, activate, deactivate, refresh and reload proxies, and set their variables |
-| `efforts` | start efforts, assign sessions to them, and annotate, comment on and send feedback on their logs |
-
-`tau workspaces cd NAME` prints the project's directory on your machine, and
-`cd "$(tau workspaces cd NAME)"` takes you there.
-
 ## Efforts
 
 An effort is the work to do one thing, such as creating a service, across sessions and
@@ -92,12 +76,9 @@ resume that session, and it starts its interrupted subagents again. The
 
 ## The terminal UI
 
-`tau -i` shows a menu on the left and the chosen section on the right. A section with a
-list shows the list above and the selected row's details below. `h` and `l` move
-between the menu and the section, `tab` moves between panes, and `j` and `k` move the
-cursor. `S` hides the menu, and shows it again. Each section names its other keys on
-the bottom line, and `?` shows them all.
-Every question opens in a box in the middle of the screen.
+`tau -i` shows a menu on the left and the chosen section on the right. `h` and `l` move
+between the menu and the section, and `j` and `k` move the cursor. Each section names
+its other keys on the bottom line, and `?` shows them all.
 
 `tau -i` also watches each session's screen. When a screen stops changing after work,
 the agent is done or wants an answer, and the session is waiting. `w` opens the next
@@ -190,6 +171,4 @@ not track any of it.
 
 [docs/reference.md](docs/reference.md) is the full reference. It also covers
 [pasting images](docs/reference.md#pasting-images) into a session and the
-[colour theme](docs/reference.md#colours) tau ships. Two commands of the old bash
-script, `gitconfig` and `migrate`, are not ported yet. `git show HEAD:tau` shows the
-script.
+[colour theme](docs/reference.md#colours) tau ships.
