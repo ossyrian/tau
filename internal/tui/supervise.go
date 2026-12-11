@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ossyrian/tau/internal/session"
+	"github.com/ossyrian/tau/internal/tau"
 )
 
 // activity is what a session's agent is doing, as its screen shows it.
@@ -70,6 +73,20 @@ func (s *supervisor) observe(now time.Time, screens map[string][]string) (starte
 	}
 	slices.Sort(started)
 	return started
+}
+
+// userFacing keeps the screens of the sessions that answer to the user. A
+// subagent answers to the session that started it, whose bus wakes it when
+// the subagent finishes, so a stopped subagent never waits for the user.
+func userFacing(infos []session.Info, screens map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for _, i := range infos {
+		key := tau.SessionKey(i)
+		if lines, ok := screens[key]; ok && i.Kind != "subagent" {
+			out[key] = lines
+		}
+	}
+	return out
 }
 
 // state is what the session is doing.

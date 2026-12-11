@@ -92,6 +92,21 @@ func TestAStoppedAgentShowsOnHomeInTheTitleAndOnTheMenu(t *testing.T) {
 	}
 }
 
+func TestASubagentThatStopsIsNotWaitingForTheUser(t *testing.T) {
+	old := settle
+	settle = 0
+	t.Cleanup(func() { settle = old })
+	f := newFixture(t)
+	f.addSession("", "sa-tester-f35a")
+	m := newRoot(t, f)
+	f.docker.State.Screens = map[string]string{"sa-tester-f35a": "thinking"}
+	drive(t, m, pollMsg{m.pollGen})
+	drive(t, m, pollMsg{m.pollGen})
+	if got := m.sup.waiting(); len(got) != 0 {
+		t.Errorf("a subagent reports to the session that started it, not to the user: %v", got)
+	}
+}
+
 func TestWOpensTheWaitingSessionWithItsScreenFocusedAndThatClearsIt(t *testing.T) {
 	_, m := supervised(t)
 	send(t, m, "w")

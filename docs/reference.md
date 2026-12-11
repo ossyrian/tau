@@ -506,7 +506,8 @@ agent has finished or wants an answer, and the session is waiting. Waiting sessi
 come first on home, have a badge on the sessions menu item and a STATE column, and are
 counted in the window title (`tau · 2 waiting`). If the window is in the background,
 the terminal bell rings. A session stops waiting when you look at its screen. To answer
-one, press `w`, then `i`.
+one, press `w`, then `i`. A subagent (`sa-*`) never waits for you: it reports to the
+session that started it, and the bus wakes that session.
 
 **Sessions.** The list takes a third of the height. The selected session's screen takes
 the other two thirds, in the colours the session draws, and refreshes four times a

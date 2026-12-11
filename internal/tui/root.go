@@ -352,7 +352,7 @@ func (m Root) update(msg tea.Msg) (Root, tea.Cmd) {
 		m.polling = false
 		var cmds []tea.Cmd
 		if msg.err == nil {
-			started := m.sup.observe(msg.at, msg.screens)
+			started := m.sup.observe(msg.at, userFacing(msg.infos, msg.screens))
 			if len(started) > 0 && m.blurred {
 				cmds = append(cmds, bell)
 			}
