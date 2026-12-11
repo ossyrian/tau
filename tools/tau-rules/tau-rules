@@ -8,16 +8,17 @@ The rules are in /opt/tau/rules inside Tau, and in ~/.pi/agent/rules elsewhere.
         findings on lines that the commit adds or changes. It never fails the
         commit.
 
-    tau-rules lsp ruff|ty|ast-grep
+    tau-rules lsp ruff|ty|oxlint|ast-grep
         Run a language server with the personal rules for the project at the
         client's root, and report each finding as a warning.
 
-Where the project configures Ruff or ty, the project wins: a rule that it turns
-off, a per-file ignore and a plugin option all replace the personal setting.
-The personal rules still apply where the project says nothing.
+Where the project configures Ruff, ty or oxlint, the project wins: a rule that
+it turns off, a per-file ignore and a plugin option all replace the personal
+setting. The personal rules still apply where the project says nothing.
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -36,6 +37,7 @@ TAU_RULES = Path("/opt/tau/rules")
 RULES = TAU_RULES if TAU_RULES.is_dir() else Path.home() / ".pi" / "agent" / "rules"
 RUFF_RULES = RULES / "ruff" / "ruff.toml"
 TY_RULES = RULES / "ty" / "ty.toml"
+OXLINT_RULES = RULES / "oxlint" / "oxlintrc.json"
 AST_GREP_RULES = RULES / "ast-grep"
 TAU_AST_GREP_CONFIG = Path("/tau-rules.sgconfig.yml")
 HOME_AST_GREP_CONFIG = Path.home() / ".tau-rules.sgconfig.yml"
@@ -44,6 +46,8 @@ HUNK = re.compile(r"^@@ -\S+ \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
 PYTHON_VERSION = re.compile(r"(\d+)\.(\d+)")
 PYTHON_FILES = ("*.py", "*.pyi")
 GO_FILES = ("*.go",)
+TYPESCRIPT_FILES = ("*.ts", "*.tsx", "*.mts", "*.cts")
+OXLINT_OFF = frozenset({"off", "allow", 0})
 WARNING = 2
 RUFF_LINT_KEYS_NOT_COPIED = frozenset({
     "exclude",
@@ -197,6 +201,60 @@ def ty_config(project: Path) -> Toml:
     return deep_merge(read_toml(TY_RULES), own)
 
 
+def oxlint_environment() -> dict[str, str]:
+    """Return the environment for oxlint, pointing it at a tsgolint on PATH.
+
+    oxlint looks for tsgolint, which runs the type-aware rules, only in the
+    project's node_modules unless OXLINT_TSGOLINT_PATH names it.
+    """
+    env = dict(os.environ)
+    tsgolint = shutil.which("tsgolint")
+    if tsgolint is not None:
+        env.setdefault("OXLINT_TSGOLINT_PATH", tsgolint)
+    return env
+
+
+def oxlint_resolved(cwd: Path, config: Path | None = None) -> Toml:
+    """Return the config that oxlint resolves in cwd, or an empty one when it cannot."""
+    choose = ["-c", str(config)] if config is not None else []
+    out = run(["oxlint", *choose, "--print-config"], cwd=cwd, check=False)
+    try:
+        return table(json.loads(out))
+    except json.JSONDecodeError:
+        return {}
+
+
+def is_off(setting: object) -> bool:
+    """Return whether an oxlint rule setting turns the rule off."""
+    severity = setting[0] if isinstance(setting, list) and setting else setting
+    return isinstance(severity, str | int) and severity in OXLINT_OFF
+
+
+def oxlint_config(project: Path) -> Toml:
+    """Return the personal oxlint config with the project's settings on top.
+
+    oxlint resolves ignorePatterns only inside the config file's directory, so
+    the project's ignorePatterns do not carry over, as Ruff's exclude does not.
+    """
+    own = oxlint_resolved(project)
+    personal = table(oxlint_resolved(project, OXLINT_RULES).get("rules"))
+    rules: Toml = {}
+    for name, setting in table(own.get("rules")).items():
+        if is_off(setting):
+            rules[name] = "off"
+        elif isinstance(setting, list) and len(setting) > 1 and not is_off(personal.get(name, "off")):
+            rules[name] = ["warn", *setting[1:]]
+    overrides: list[Toml] = []
+    for section in own.get("overrides") or []:
+        off = {name: "off" for name, setting in table(table(section).get("rules")).items() if is_off(setting)}
+        files = [glob for pattern in strings(table(section).get("files")) for glob in anchored(project, pattern)]
+        if off and files:
+            overrides.append({"files": files, "rules": off})
+    merged: Toml = {"extends": [str(OXLINT_RULES)], "rules": rules, "overrides": overrides}
+    merged |= {key: own[key] for key in ("plugins", "settings", "env", "globals") if own.get(key)}
+    return merged
+
+
 def write_config(directory: Path, name: str, config: Toml) -> Path:
     """Write config as TOML in directory, and return its path."""
     path = directory / name
@@ -224,20 +282,21 @@ class ToolMissingError(Exception):
     """A tool that the rules need is not on PATH."""
 
 
-def run(command: list[str], *, cwd: Path | None = None, check: bool = True) -> str:
+def run(command: list[str], *, cwd: Path | None = None, check: bool = True, env: dict[str, str] | None = None) -> str:
     """Run a command and return its standard output."""
     executable = shutil.which(command[0])
     if executable is None:
         raise ToolMissingError(command[0])
     result = subprocess.run(  # noqa: S603
-        [executable, *command[1:]], cwd=cwd, capture_output=True, text=True, check=check
+        [executable, *command[1:]], cwd=cwd, capture_output=True, text=True, check=check, env=env
     )
     return result.stdout
 
 
 def staged_files() -> list[str]:
-    """Return the staged Python and Go files that the commit adds, changes or renames."""
-    out = run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z", "--", *PYTHON_FILES, *GO_FILES])
+    """Return the staged Python, Go and TypeScript files that the commit adds, changes or renames."""
+    files = (*PYTHON_FILES, *GO_FILES, *TYPESCRIPT_FILES)
+    out = run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z", "--", *files])
     return [path for path in out.split("\0") if path]
 
 
@@ -270,10 +329,10 @@ def changed_lines(paths: list[str]) -> dict[str, set[int]]:
     return lines
 
 
-def project_of(file: Path, top: Path) -> Path:
-    """Return the nearest directory above file that holds a pyproject.toml."""
+def project_of(file: Path, top: Path, marker: str) -> Path:
+    """Return the nearest directory above file that holds marker, such as pyproject.toml."""
     for parent in file.parents:
-        if (parent / "pyproject.toml").is_file():
+        if (parent / marker).is_file():
             return parent
         if parent == top:
             break
@@ -338,6 +397,35 @@ def ty_findings(project: Path, files: list[Path], scratch: Path, top: Path) -> l
     ]
 
 
+def oxlint_findings(project: Path, files: list[Path], scratch: Path, top: Path) -> list[Finding]:
+    """Run oxlint on files with the merged config."""
+    if not OXLINT_RULES.is_file():
+        return []
+    config = scratch / "oxlintrc.json"
+    config.write_text(json.dumps(oxlint_config(project)))
+    out = run(
+        ["oxlint", "-c", str(config), "--disable-nested-config", "--format", "json", *map(str, files)],
+        cwd=project,
+        check=False,
+        env=oxlint_environment(),
+    )
+    try:
+        rows = json.loads(out)["diagnostics"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        sys.stderr.write(f"tau rules: oxlint failed in {relative(project, top)}: {out.strip()[:500]}\n")
+        return []
+    return [
+        Finding(
+            relative(project / row["filename"], top),
+            row["labels"][0]["span"]["line"] if row["labels"] else 1,
+            "oxlint",
+            row["code"],
+            row["message"],
+        )
+        for row in rows
+    ]
+
+
 def ast_grep_findings(files: list[Path], scratch: Path, top: Path) -> list[Finding]:
     """Run ast-grep on files with the personal rules."""
     if not any(AST_GREP_RULES.glob("*.yml")):
@@ -360,9 +448,12 @@ def commit() -> int:
     lines = changed_lines(paths)
     files = [(top / path).resolve() for path in paths]
     python_files_by_project: dict[Path, list[Path]] = defaultdict(list)
+    typescript_files_by_project: dict[Path, list[Path]] = defaultdict(list)
     for file in files:
         if file.suffix in {".py", ".pyi"}:
-            python_files_by_project[project_of(file, top)].append(file)
+            python_files_by_project[project_of(file, top, "pyproject.toml")].append(file)
+        elif file.suffix in {".ts", ".tsx", ".mts", ".cts"}:
+            typescript_files_by_project[project_of(file, top, "package.json")].append(file)
     findings: list[Finding] = []
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Path(tmp)
@@ -372,6 +463,8 @@ def commit() -> int:
             findings += ty_findings(project, project_files, scratch, top)
             if TY_RULES.is_file() and not (project / ".venv").is_dir():
                 sys.stderr.write(f"tau rules: ty skipped {relative(project, top)}: it has no .venv. Run `uv sync` there to type-check it.\n")
+        for project, project_files in sorted(typescript_files_by_project.items()):
+            findings += oxlint_findings(project, project_files, scratch, top)
     new = sorted({finding for finding in findings if finding.line in lines.get(finding.path, set())})
     if new:
         noun = "suggestion" if len(new) == 1 else "suggestions"
@@ -419,22 +512,49 @@ def root_of(message: Json) -> Path:
     return Path(unquote(urlparse(uri).path)) if isinstance(uri, str) and uri.startswith("file://") else Path.cwd()
 
 
-def configure(tool: str, message: Json, scratch: Path) -> Json:
-    """Point an initialize request at the merged config for the client's root."""
-    if not isinstance(message, dict) or message.get("method") != "initialize":
+class Configure:
+    """Point a server at the merged config for the client's root, and keep it there."""
+
+    def __init__(self, tool: str, scratch: Path) -> None:
+        """Start with no config chosen."""
+        self._tool = tool
+        self._scratch = scratch
+        self._options: Json = None
+
+    def __call__(self, message: Json) -> Json:
+        """Return message with the merged config in place of the client's settings.
+
+        oxlint drops its initialization options when the client sends settings
+        in workspace/didChangeConfiguration, so those settings are replaced too.
+        """
+        params = message.get("params") if isinstance(message, dict) else None
+        if not isinstance(message, dict) or not isinstance(params, dict):
+            return message
+        if message.get("method") == "initialize":
+            self._options = self._initialization_options(root_of(message), params.get("rootUri"))
+            if self._options is not None:
+                return {**message, "params": {**params, "initializationOptions": self._options}}
+        if message.get("method") == "workspace/didChangeConfiguration" and self._tool == "oxlint":
+            return {**message, "params": {**params, "settings": self._options}}
         return message
-    project = root_of(message)
-    params = message.get("params")
-    if not isinstance(params, dict):
-        return message
-    if tool == "ruff":
-        config = write_config(scratch, "ruff.toml", ruff_config(project))
-        options: Json = {"settings": {"configuration": str(config), "configurationPreference": "editorOnly"}}
-    elif tool == "ty":
-        options = {"configurationFile": str(write_config(scratch, "ty.toml", ty_config(project)))}
-    else:
-        return message
-    return {**message, "params": {**params, "initializationOptions": options}}
+
+    def _initialization_options(self, project: Path, root_uri: Json) -> Json:
+        """Write the merged config for project, and return the options that select it."""
+        match self._tool:
+            case "ruff":
+                config = write_config(self._scratch, "ruff.toml", ruff_config(project))
+                return {"settings": {"configuration": str(config), "configurationPreference": "editorOnly"}}
+            case "ty":
+                return {"configurationFile": str(write_config(self._scratch, "ty.toml", ty_config(project)))}
+            case "oxlint":
+                config = self._scratch / "oxlintrc.json"
+                config.write_text(json.dumps(oxlint_config(project)))
+                return [{
+                    "workspaceUri": root_uri if isinstance(root_uri, str) else project.as_uri(),
+                    "options": {"configPath": str(config), "disableNestedConfig": True},
+                }]
+            case _:
+                return None
 
 
 def pump(source: IO[bytes], sink: IO[bytes], change: Callable[[Json], Json]) -> None:
@@ -466,6 +586,8 @@ def server_command(tool: str) -> list[str]:
             return ["ruff", "server"]
         case "ty":
             return ["ty", "server"]
+        case "oxlint":
+            return ["oxlint", "--lsp"]
         case _:
             return ["lsp-realpath", "ast-grep", "lsp", "-c", str(ast_grep_server_config())]
 
@@ -473,12 +595,13 @@ def server_command(tool: str) -> list[str]:
 def lsp(tool: str) -> int:
     """Run the language server for tool as a proxy that applies the personal rules."""
     with tempfile.TemporaryDirectory() as tmp:
-        server = subprocess.Popen(server_command(tool), stdin=subprocess.PIPE, stdout=subprocess.PIPE)  # noqa: S603
+        env = oxlint_environment() if tool == "oxlint" else None
+        server = subprocess.Popen(server_command(tool), stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)  # noqa: S603
         if server.stdin is None or server.stdout is None:
             return 1
         replies = threading.Thread(target=pump, args=(server.stdout, sys.stdout.buffer, as_warnings), daemon=True)
         replies.start()
-        pump(sys.stdin.buffer, server.stdin, lambda message: configure(tool, message, Path(tmp)))
+        pump(sys.stdin.buffer, server.stdin, Configure(tool, Path(tmp)))
         returncode = server.wait()
         replies.join()
         return returncode
@@ -493,10 +616,10 @@ def main(args: Iterable[str]) -> int:
             except ToolMissingError as error:
                 sys.stderr.write(f"tau rules: {error} is not on PATH, so the rules did not run.\n")
                 return 0
-        case ["lsp", ("ruff" | "ty" | "ast-grep") as tool]:
+        case ["lsp", ("ruff" | "ty" | "oxlint" | "ast-grep") as tool]:
             return lsp(tool)
         case _:
-            sys.stderr.write("usage: tau-rules commit | tau-rules lsp ruff|ty|ast-grep\n")
+            sys.stderr.write("usage: tau-rules commit | tau-rules lsp ruff|ty|oxlint|ast-grep\n")
             return 2
 
 

@@ -511,16 +511,25 @@ rules: ~/dev/skills/rules
 Tau mounts it read-only at `/opt/tau/rules`, where the git proxy's user can read it. It
 holds one directory for each tool:
 
-| Path             | Holds              |
-| ---------------- | ------------------ |
-| `ast-grep/*.yml` | ast-grep rules     |
-| `ruff/ruff.toml` | the Ruff config    |
-| `ty/ty.toml`     | the ty config      |
+| Path                   | Holds             |
+| ---------------------- | ----------------- |
+| `ast-grep/*.yml`       | ast-grep rules    |
+| `ruff/ruff.toml`       | the Ruff config   |
+| `ty/ty.toml`           | the ty config     |
+| `oxlint/oxlintrc.json` | the oxlint config |
 
 When your rules and the repo's settings conflict, the repo's settings apply. `tau-rules`
-builds the Ruff and ty config for each project from yours, then applies the project's
-own settings over it. A rule that the project turns off, its per-file ignores and its
-plugin options replace yours.
+builds the Ruff, ty and oxlint config for each project from yours, then applies the
+project's own settings over it. A rule that the project turns off, its per-file ignores
+and its plugin options replace yours. For oxlint, `tau-rules` reads the project's
+settings with `oxlint --print-config`. The project's `ignorePatterns` do not apply,
+because oxlint resolves them only in the config file's own directory.
+
+The image must have the tools on `PATH` for every user, because git hooks run as the git
+proxy's user: `ruff`, `ty` and `ast-grep` for Python and Go, and `oxlint` and
+`tsgolint` for TypeScript. Install them in a package in `config.yaml`, for example
+`npm install -g oxlint oxlint-tsgolint`. `tau-rules` points oxlint at `tsgolint` with
+`OXLINT_TSGOLINT_PATH`, so the type-aware rules run in repos that do not install it.
 
 - **On commit.** Git runs every hook through `/opt/tau/git-hooks/dispatch`, because
   `/etc/gitconfig` sets `core.hooksPath` to its directory. The dispatcher runs the
@@ -529,9 +538,10 @@ plugin options replace yours.
   `tau-rules commit`, which prints your rules' findings on the changed lines and lets
   the commit through. `pre-commit install` refuses while `core.hooksPath` is set, and
   is not needed.
-- **While the agent edits.** `tau-rules lsp ruff|ty|ast-grep` runs a language server
-  with your rules and reports every finding as a warning. Add one server for each tool
-  to the `lsp` section of `~/.tau/pi/agent/settings.json`.
+- **While the agent edits.** `tau-rules lsp ruff|ty|oxlint|ast-grep` runs a language
+  server with your rules and reports every finding as a warning. Add one server for each
+  tool to the `lsp` section of `~/.tau/pi/agent/settings.json`. oxlint starts a new
+  `tsgolint` for each request, so set `"maxConcurrentDiagnostics": 1` on its server.
 - **Symlinks.** ast-grep's server resolves symlinks in its root but not in file paths,
   and reports nothing for a file opened through `/workspace`. `lsp-realpath` resolves
   them. `tau-rules` uses it, and a repo's own ast-grep server should run through it too.

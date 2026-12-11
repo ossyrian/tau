@@ -147,10 +147,10 @@ It also blocks `slack login`. Like `git-guard`, it matches commands by pattern.
 
 ## Rules
 
-Rules are your own code checks: ast-grep rules and Ruff and ty configs. Tau runs them in
-every repo as suggestions, on commit and in the agent's language servers, beside the
-repo's own checks. They never block a commit. Set their directory in the default
-profile's `config.yaml`:
+Rules are your own code checks: ast-grep rules and Ruff, ty and oxlint configs. Tau
+runs them in every repo as suggestions, on commit and in the agent's language servers,
+beside the repo's own checks. They never block a commit. Set their directory in the
+default profile's `config.yaml`:
 
 ```yaml
 rules: ~/dev/skills/rules
