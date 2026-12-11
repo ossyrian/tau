@@ -13,15 +13,18 @@ BuildKit, Go to build it, and rsync for workspaces.
 ## Quick start
 
 ```bash
-make                       # builds ./tau
-cp -r example/. ~/.tau/    # a starting config; fill in ~/.tau/secrets/*.env
-tau build                  # build the image from ~/.tau/config.yaml
-tau start                  # create the container
-tau new                    # start Pi in tmux; detach with Ctrl-b d
+make                                 # builds ./tau
+cp -r example/. ~/.tau/              # a starting config; fill in ~/.tau/secrets/*.env
+tau build                            # build the image from ~/.tau/config.yaml
+tau start                            # create the container
+tau workspaces add ~/dev/myproject   # give the agent a copy of a project
+tau new                              # start Pi in tmux; detach with Ctrl-b d
 tau list
 tau attach NAME
-tau -i                     # the terminal UI
+tau -i                               # the terminal UI
 ```
+
+`tau -h` lists every command, and `tau COMMAND -h` lists its subcommands.
 
 ## How it works
 
@@ -31,20 +34,26 @@ tau -i                     # the terminal UI
   credential, such as `aws`, `gh`, `linear` or `slack`, is a proxy. A server that runs as
   a separate OS user holds the credential. The agent types the command as usual, a shim
   forwards it, and the agent gets the output.
+- **Workspaces.** The agent works in `/workspace`. `tau workspaces add DIR` copies a
+  project there, so the agent's edits never reach your original. With `--live`, tau
+  mounts the real directory instead, and the agent edits your files. A live mount takes
+  effect on the next `tau restart`.
 - **Profiles.** A profile is an OS user in the container with its own Pi config, skills,
   environment, sessions and proxies. Use one for prod credentials and another for dev.
 - **One config file.** `~/.tau/config.yaml` lists packages, skills, workspaces and
   proxies. `tau build` turns it into the image.
 - **Pi runs unchanged.** Tau ships a few Pi extensions and skills in `pi-config/` and
-  copies them into `~/.tau/pi/` on start.
+  copies them into `~/.tau/pi/` on start. When tau stops shipping a file, it deletes the
+  copy, unless you changed it.
 
 ## Efforts
 
 An effort is the work to do one thing, such as creating a service, across sessions and
-repos. Its log, `~/.tau/efforts/<date>-<name>.jsonl`, holds one event per line. Agents
-log their decisions in it. To correct a decision, an agent logs the one that
-supersedes it, and the log shows which decision replaced which. You log a verdict on a
-decision, good, bad or neutral, and comments on the whole effort. The log is your record for judging the work. To have a
+repos. Its log, `~/.tau/efforts/<date>-<name>.jsonl`, records why the work went the way
+it did, so you can judge it later. Agents log the decisions they make about what the
+effort produces, such as the code or a design. An agent corrects a decision by logging
+a new one that supersedes it, and the log shows which decision replaced which. You mark
+a decision good, bad or neutral, and comment on the effort as a whole. To have a
 session act on what you wrote, send it feedback.
 
 ```bash
@@ -60,18 +69,19 @@ tau efforts feedback new-service --events 3f9c --to main "use the org template"
 Only you choose which session works on which effort. Inside Pi, `/effort NAME` and
 `/effort off` do the same as `activate` and `deactivate`. A subagent works on its
 spawner's effort only when the spawner shares it. Agents append decisions with the
-`effort_log` tool and cannot edit or delete an event. Each decision is a choice in what
-the effort produces, such as the code or a design, with the option it rejected, the
-reason, and evidence that opens where the decision lives. The
+`effort_log` tool and cannot edit or delete an event. Each decision names the
+option it rejected, the reason, and evidence that opens where the decision lives. The
 [reference](docs/reference.md#efforts) has the event format and the rules tau enforces.
 
 ## Subagents
 
-An agent can start subagents: other Pi sessions, each in its own tmux session, that
-work on a task. `agent_spawn` starts one, and `agent_send` gives a task to a subagent
-or to another session, such as `main`. The tools do not wait. When a task ends, its
-report comes back as a message and wakes the session that gave it. After `tau restart`,
-resume that session, and it starts its interrupted subagents again. The
+An agent can hand work to a subagent: another Pi session, in its own tmux session, with
+its own context. `agent_spawn` starts one with a task, and `agent_send` gives a task to a
+subagent or to another session, such as `main`. The tools do not wait, so the agent
+keeps working while the task runs. When a task ends, its report comes back as a message
+and wakes the session that gave it. Every task ends as completed, failed or canceled,
+and the session that gave it always hears which. After `tau restart`, resume that
+session, and it starts its interrupted subagents again. The
 [reference](docs/reference.md#subagents-and-the-bus) has the details.
 
 ## The terminal UI
@@ -119,7 +129,7 @@ A proxy keeps the agent from reading a credential, not from using it. Give a pro
 scoped credentials. Tau does not stop an agent that sets out to run code as the proxy
 user.
 
-## Git
+## Git and Slack
 
 `git` and `gh` are proxies. The `GITHUB_TOKEN`, git identity and credential helper live
 in `~/.tau/secrets/git.env` and `gh.env`. The container has no token of its own. Both
