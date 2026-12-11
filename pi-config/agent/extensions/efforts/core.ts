@@ -48,9 +48,10 @@ const CHAIN_MAX = 16;
 
 /** This pane's tmux session, or undefined outside tmux. */
 export function tmuxIdentity(): Identity | undefined {
-	if (!process.env.TMUX) return undefined;
+	if (!process.env["TMUX"]) return undefined;
 	try {
-		const target = process.env.TMUX_PANE ? ["-t", process.env.TMUX_PANE] : [];
+		const pane = process.env["TMUX_PANE"];
+		const target = pane ? ["-t", pane] : [];
 		const out = execFileSync("tmux", ["display-message", "-p", ...target, "#S@#{session_created}"], { encoding: "utf8", timeout: 1000, stdio: ["ignore", "pipe", "ignore"] });
 		return parseIdentity(out.trim());
 	} catch {
@@ -59,9 +60,10 @@ export function tmuxIdentity(): Identity | undefined {
 }
 
 export function parseIdentity(link: string): Identity | undefined {
-	const m = /^([^@,]+)@(\d+)$/.exec(link);
-	if (!m || !SESSION_NAME.test(m[1])) return undefined;
-	return { name: m[1], created: Number(m[2]) };
+	const m = /^(?<name>[^@,]+)@(?<created>\d+)$/.exec(link);
+	const name = m?.groups?.["name"];
+	if (name === undefined || !SESSION_NAME.test(name)) return undefined;
+	return { name, created: Number(m?.groups?.["created"]) };
 }
 
 const formatIdentity = (id: Identity) => `${id.name}@${id.created}`;
@@ -192,8 +194,9 @@ function checkEvidence(evidence: string): string | undefined {
 		if (/^(\/|~|\$HOME|\$\{HOME\})/.test(token)) {
 			return `${token} is a path on this machine. Another session cannot open it once the worktree or container is removed. Name the file as repo:path:line, or name the commit. ${QUALIFIED}`;
 		}
-		const beforeRepoColon = token.split(":")[0];
-		const host = token.split("/")[0].includes(".");
+		const [beforeRepoColon = ""] = token.split(":");
+		const [firstPart = ""] = token.split("/");
+		const host = firstPart.includes(".");
 		if (beforeRepoColon.includes("/") && !host && !/[@#]/.test(token)) {
 			return `${token} is a path with no repo; write it as repo:path:line. ${QUALIFIED}`;
 		}
@@ -293,7 +296,7 @@ export type CitedCommit = { repo: string; sha: string };
 
 /** The commits evidence cites. */
 export function citedCommits(evidence: string): CitedCommit[] {
-	return [...evidence.matchAll(/(?:^|[\s,;(])([\w.-]+(?:\/[\w.-]+)*)@([0-9a-f]{7,40})\b/gi)].map(([, repo, sha]) => ({ repo, sha }));
+	return [...evidence.matchAll(/(?:^|[\s,;(])(?<repo>[\w.-]+(?:\/[\w.-]+)*)@(?<sha>[0-9a-f]{7,40})\b/gi)].map((m) => ({ repo: m.groups?.["repo"] ?? "", sha: m.groups?.["sha"] ?? "" }));
 }
 
 function git(dir: string, args: string[]): string | undefined {
@@ -309,14 +312,17 @@ export function repoNames(dir: string): string[] {
 	const top = git(dir, ["rev-parse", "--show-toplevel"]);
 	if (!top) return [];
 	const origin = git(dir, ["remote", "get-url", "origin"]) ?? "";
-	const fromOrigin = /([^/:]+)\/([^/:]+?)(?:\.git)?$/.exec(origin);
-	return [...new Set([path.basename(top), ...(fromOrigin ? [fromOrigin[2], `${fromOrigin[1]}/${fromOrigin[2]}`] : [])])];
+	const fromOrigin = /(?<owner>[^/:]+)\/(?<name>[^/:]+?)(?:\.git)?$/.exec(origin)?.groups;
+	const owner = fromOrigin?.["owner"];
+	const name = fromOrigin?.["name"];
+	return [...new Set([path.basename(top), ...(owner !== undefined && name !== undefined ? [name, `${owner}/${name}`] : [])])];
 }
 
 /** Whether a repo cited as repo, such as fabric, o/fabric or github.com/o/fabric, is one of names. */
 function isRepo(repo: string, names: readonly string[]): boolean {
 	const parts = repo.replace(/\.git$/, "").split("/");
-	return names.includes(parts.slice(-2).join("/")) || (parts.length === 1 && names.includes(parts[0]));
+	const [only] = parts;
+	return names.includes(parts.slice(-2).join("/")) || (parts.length === 1 && only !== undefined && names.includes(only));
 }
 
 /**
@@ -372,7 +378,8 @@ export function lostCommitNote(c: Readonly<CitedState>): string {
  * and every line that names it.
  */
 export function checkEventRefs(evidence: string, view: LogView): string | undefined {
-	for (const [, ref] of evidence.matchAll(/\bevent\s+([^\s,;()]*)/g)) {
+	for (const m of evidence.matchAll(/\bevent\s+(?<ref>[^\s,;()]*)/g)) {
+		const ref = m.groups?.["ref"] ?? "";
 		if (!view.byId.has(ref)) return `event ${ref} names no event of this log. Copy the event's full id from the log, such as event 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f.`;
 	}
 	return undefined;

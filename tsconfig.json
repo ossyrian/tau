@@ -1,0 +1,25 @@
+{
+	"extends": "@tsconfig/node24/tsconfig.json",
+	"compilerOptions": {
+		"noEmit": true,
+		"noUncheckedIndexedAccess": true,
+		"noPropertyAccessFromIndexSignature": true,
+		"allowImportingTsExtensions": true,
+		"verbatimModuleSyntax": true,
+		"erasableSyntaxOnly": true
+	},
+	"include": [
+		"pi-config/agent/extensions/bash-highlight.ts",
+		"pi-config/agent/extensions/efforts",
+		"pi-config/agent/extensions/git-guard.ts",
+		"pi-config/agent/extensions/lavish-bridge",
+		"pi-config/agent/extensions/live-bridge",
+		"pi-config/agent/extensions/share-tools",
+		"pi-config/agent/extensions/slack-guard",
+		"pi-config/agent/extensions/tau-awareness.ts",
+		"pi-config/agent/extensions/tau-splash.ts",
+		"pi-config/agent/extensions/todos.ts",
+		"pi-config/agent/extensions/workspace-tools",
+		"test"
+	]
+}

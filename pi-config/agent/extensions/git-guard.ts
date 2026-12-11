@@ -24,7 +24,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 // The share dropbox: ~/share in the container, bind-mounted from ~/.tau/share
 // on the host. Match both the literal path and the ~ form the agent might type.
 // Each profile is its own user, so its share dir is under its own home.
-const SHARE_PATHS = [`${process.env.HOME ?? "/home/pi"}/share`, "/home/pi/share", "/root/share"];
+const SHARE_PATHS = [`${process.env["HOME"] ?? "/home/pi"}/share`, "/home/pi/share", "/root/share"];
 const SHARE_TARGET = "~/share";
 
 /** Split a shell command into segments at unquoted-ish separators. Heuristic:

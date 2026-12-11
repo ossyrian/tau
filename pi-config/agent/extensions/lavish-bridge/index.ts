@@ -95,7 +95,7 @@ export default function (pi: ExtensionAPI) {
 			if (!link) return reply(`Opened ${file}, but Lavish printed no URL:\n${r.out}`, true);
 
 			const started = watcher.start(file);
-			const ports = process.env.TAU_PORTS ?? DEFAULT_PORTS;
+			const ports = process.env["TAU_PORTS"] ?? DEFAULT_PORTS;
 			const reach = portInSpec(link.port, ports)
 				? ""
 				: `\nWARNING: port ${link.port} is not in TAU_PORTS (${ports}), so the user's browser cannot reach it. ` +

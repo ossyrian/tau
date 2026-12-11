@@ -58,7 +58,7 @@ const STATUS_KEY = "effort";
 const STATUS_POLL_MS = 2000;
 
 const own = tmuxIdentity();
-const chain = chainFor(own, process.env.TAU_EFFORT_FROM);
+const chain = chainFor(own, process.env["TAU_EFFORT_FROM"]);
 
 /** The log of the effort that applies to this session, read fresh: the user may change it at any time. */
 function currentLog(): string | undefined {

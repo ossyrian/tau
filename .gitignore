@@ -2,7 +2,7 @@
 .env
 
 # runtime state
-tools/md2html/node_modules/
+node_modules/
 
 # pre-1.0 live mounts; state now lives under ~/.tau
 ./workspace/

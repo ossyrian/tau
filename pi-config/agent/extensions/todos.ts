@@ -129,9 +129,11 @@ let viewedPlan: string | null = null;
 /** Master visibility flag. Auto-managed from completion state; user can toggle. */
 let expanded = true;
 
-const normalize = (t: Partial<Todo>): Todo | null => {
+const isStatus = (s: unknown): s is TodoStatus => STATUS_VALUES.some((v) => v === s);
+
+const normalize = (t: { readonly content?: string; readonly status?: unknown }): Todo | null => {
 	const content = String(t.content ?? "").trim();
-	const status = STATUS_VALUES.includes(t.status as TodoStatus) ? (t.status as TodoStatus) : "pending";
+	const status = isStatus(t.status) ? t.status : "pending";
 	if (!content) return null;
 	return { content, status };
 };
@@ -281,7 +283,7 @@ const cycleViewedPlan = (ctx: ExtensionContext, dir: 1 | -1) => {
 		return;
 	}
 	if (names.length < 2) {
-		ctx.ui.notify(`Only one plan: ${planLabel(names[0])}`, "info");
+		ctx.ui.notify(`Only one plan: ${planLabel(names[0] ?? DEFAULT_PLAN)}`, "info");
 		return;
 	}
 	const current = viewedPlan ?? activePlan;
@@ -289,7 +291,7 @@ const cycleViewedPlan = (ctx: ExtensionContext, dir: 1 | -1) => {
 	if (idx === -1) idx = names.indexOf(activePlan);
 	if (idx === -1) idx = 0;
 	idx = (idx + dir + names.length) % names.length;
-	viewedPlan = names[idx];
+	viewedPlan = names[idx] ?? null;
 	// Landing back on the active plan means "follow active" again.
 	if (viewedPlan === activePlan) viewedPlan = null;
 	expanded = true;
@@ -343,7 +345,7 @@ const countWriteTodosInCurrentAssistant = (ctx: ExtensionContext): number => {
 	const branch = ctx.sessionManager.getBranch();
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const entry = branch[i];
-		if (entry.type !== "message") continue;
+		if (entry?.type !== "message") continue;
 		if (entry.message.role !== "assistant") continue;
 		const content = (entry.message as AssistantMessage).content;
 		return content.filter(
@@ -393,7 +395,7 @@ class TodoViewerComponent {
 		let idx = names.indexOf(this.selection);
 		if (idx === -1) idx = 0;
 		idx = (idx + dir + names.length) % names.length;
-		this.selection = names[idx];
+		this.selection = names[idx] ?? this.selection;
 		this.invalidate();
 	}
 
