@@ -1,6 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { TOptional, TString } from "typebox";
 import { attach } from "./attach.ts";
 import type { Attachment } from "./attach.ts";
 import { loadConfig } from "./config.ts";
@@ -27,21 +26,18 @@ function registerSubagentTools(pi: ExtensionAPI, attached: Attached): void {
 	});
 }
 
-function optionalString(description: string): TOptional<TString> {
-	return Type.Optional(Type.String({ description }));
-}
-
-const Skills = Type.Array(Type.String(), { description: "Skill paths to load." });
+const OptionalString = Type.Optional(Type.String());
+const Skills = Type.Array(Type.String());
 
 const SpawnSchema = Type.Object({
-	label: Type.String({ description: "A short name, such as reviewer or builder-2." }),
-	task: optionalString("The task, in full. Long text is fine."),
-	persistent: Type.Optional(Type.Boolean({ description: "Keep it after its task, for more tasks. Default false." })),
-	model: optionalString("provider/model, or a model id, with an optional :thinking level. Default: your model."),
-	tools: optionalString("Comma-separated tool allowlist."),
+	label: Type.String(),
+	task: OptionalString,
+	persistent: Type.Optional(Type.Boolean()),
+	model: OptionalString,
+	tools: OptionalString,
 	skills: Type.Optional(Skills),
-	systemPrompt: optionalString("Text to append to its system prompt."),
-	cwd: optionalString("Its working directory. Default: yours."),
+	systemPrompt: OptionalString,
+	cwd: OptionalString,
 	effort: Type.Optional(
 		Type.Boolean({
 			description:
@@ -54,8 +50,7 @@ function registerSpawn(pi: ExtensionAPI, attached: Attached): void {
 	pi.registerTool({
 		name: "agent_spawn",
 		label: "Agent: spawn",
-		description:
-			"Start a subagent: another Pi, with your files, skills and tools, in its own tmux session. Give it a task. Its final message comes back to you as a report and wakes you, so do not wait for it. A subagent does not start subagents or give you tasks. It stops after its task unless you make it persistent, to give it more tasks with agent_send.",
+		description: "Start a subagent with a task.",
 		parameters: SpawnSchema,
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			const { tmuxSession, taskId } = await attached().asker.spawn({
@@ -79,12 +74,11 @@ function registerSend(pi: ExtensionAPI, attached: Attached): void {
 	pi.registerTool({
 		name: "agent_send",
 		label: "Agent: send",
-		description:
-			"Give a task to a subagent you started, or to another top-level session such as main, by its label. Or, with taskId, steer a running task: the text reaches it before its next step. A session keeps its context between tasks, so a follow-up is a new task to the same label.",
+		description: "Send a task to a session by its label, or steer a running task by its id.",
 		parameters: Type.Object({
-			to: optionalString("The label of a subagent you started, or of another session. Not with taskId."),
-			taskId: optionalString("A running task to steer. Not with to."),
-			text: Type.String({ description: "The task or the correction, in full." }),
+			to: OptionalString,
+			taskId: OptionalString,
+			text: Type.String(),
 		}),
 		async execute(_id, { to, taskId, text }) {
 			if (taskId !== undefined && to === undefined) {
@@ -103,7 +97,7 @@ function registerInspection(pi: ExtensionAPI, attached: Attached): void {
 	pi.registerTool({
 		name: "agent_read",
 		label: "Agent: read",
-		description: "Read everything a session said and did while it worked on one of your tasks, or the full report when the update you got was cut short.",
+		description: "Read a task's transcript.",
 		parameters: Type.Object({ taskId: Type.String() }),
 		async execute(_id, { taskId }) {
 			return reply(await attached().asker.read(taskId));
@@ -112,7 +106,7 @@ function registerInspection(pi: ExtensionAPI, attached: Attached): void {
 	pi.registerTool({
 		name: "agent_list",
 		label: "Agent: list",
-		description: "List the subagents you started, the tasks you are waiting on, and the other sessions you can give tasks to.",
+		description: "List subagents and tasks.",
 		parameters: Type.Object({}),
 		async execute() {
 			return reply(await attached().asker.list());
@@ -121,9 +115,8 @@ function registerInspection(pi: ExtensionAPI, attached: Attached): void {
 	pi.registerTool({
 		name: "agent_stop",
 		label: "Agent: stop",
-		description:
-			"Cancel a running task by its id, or stop a subagent you started by its label, which cancels its tasks. A stopped persistent subagent starts again, with its context, when you send it a task.",
-		parameters: Type.Object({ target: Type.String({ description: "A task id or a subagent label." }) }),
+		description: "Stop a task or a subagent.",
+		parameters: Type.Object({ target: Type.String() }),
 		async execute(_id, { target }) {
 			return reply(await attached().asker.stop(target));
 		},
