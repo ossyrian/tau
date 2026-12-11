@@ -2,10 +2,9 @@
  * Efforts: keep the log of the effort the user assigned to this session.
  *
  * The user, never the agent, assigns a session to an effort (`tau new
- * --effort`, `tau efforts activate`). A session started from this one, such
- * as a subagent, works on the same effort: this extension puts this session
- * at the front of TAU_EFFORT_FROM in Pi's own environment, every command Pi
- * runs inherits it, and tmux copies it into any session one of them starts.
+ * --effort`, `tau efforts activate`). A subagent works on its spawner's
+ * effort only when the spawner shares it: subagent-sessions then sets
+ * TAU_EFFORT_FROM on the subagent's tmux session.
  *
  * When an effort applies, the system prompt names it and its log, the footer
  * shows it, effort_log appends to the log, and a reminder follows a long
@@ -15,6 +14,10 @@
  * decision that still holds, and of its own decisions whose commit was
  * reverted. The guard keeps the log append-only and TAU_EFFORT_FROM out of
  * the agent's hands.
+ *
+ * The log is for the user to review: each decision is a choice in the
+ * artifact the effort makes, with the option rejected and the reason, and
+ * evidence that opens where the decision lives.
  */
 
 import * as fs from "node:fs";
@@ -25,7 +28,6 @@ import { Type } from "typebox";
 import {
 	chainFor,
 	checkEntry,
-	ensureTmuxCarriesChain,
 	findLog,
 	LOG_FILE,
 	effortName,
@@ -57,8 +59,6 @@ const STATUS_POLL_MS = 2000;
 
 const own = tmuxIdentity();
 const chain = chainFor(own, process.env.TAU_EFFORT_FROM);
-process.env.TAU_EFFORT_FROM = chain;
-ensureTmuxCarriesChain();
 
 /** The log of the effort that applies to this session, read fresh: the user may change it at any time. */
 function currentLog(): string | undefined {
@@ -148,7 +148,7 @@ export default function (pi: ExtensionAPI) {
 				return ctx.ui.notify(`Cannot write ~/.effort: ${(e as Error).message}. tau restart gives the container the efforts mounts.`, "error");
 			}
 			showStatus(ctx);
-			ctx.ui.notify(log ? `This session and the sessions it starts work on ${arg}.` : "This session and the sessions it starts work on no effort.", "info");
+			ctx.ui.notify(log ? `This session, and the subagents it shares its effort with, work on ${arg}.` : "This session, and the subagents it shares its effort with, work on no effort.", "info");
 		},
 	});
 
@@ -163,7 +163,7 @@ export default function (pi: ExtensionAPI) {
 		return {
 			systemPrompt:
 				event.systemPrompt +
-				`\n\n# Effort\n\nThe user assigned this session to the effort \`${effortName(file)}\`. Its log, ~/efforts/${file}, is the effort's single source of truth. Read it before you act on the effort, and record each decision with effort_log.\n`,
+				`\n\n# Effort\n\nThe user assigned this session to the effort \`${effortName(file)}\`. Its log, ~/efforts/${file}, is the effort's single source of truth. Read it before you act on the effort, and record each decision you make in what the effort produces with effort_log.\n`,
 		};
 	});
 
@@ -230,7 +230,7 @@ export default function (pi: ExtensionAPI) {
 		pi.sendMessage(
 			{
 				customType: "effort-reminder",
-				content: `${REMIND_EVERY} model calls have passed since this session last logged a decision to the effort ${effortName(file)}. If the work since then holds a decision the log lacks, log it with its evidence. A decision is something a later session needs to know, such as a fork chosen, a unit finished with its check, a pivot or revert, or a blocker. A routine step is not one, even when it was the last thing you did. If nothing qualifies, carry on without logging.`,
+				content: `${REMIND_EVERY} model calls have passed since this session last logged a decision to the effort ${effortName(file)}. If the work since then made a choice in the artifact the effort produces that the log lacks, log it. A decision chooses between open options in the code, the design or the document: an interface, a data model, a trade-off, an approach dropped for another. A step of the work, such as a rebase, a push, a reply or a test run, is not one. If nothing qualifies, carry on without logging.`,
 				display: true,
 			},
 			{ deliverAs: "steer" },
@@ -241,17 +241,25 @@ export default function (pi: ExtensionAPI) {
 		name: "effort_log",
 		label: "Log an effort decision",
 		description:
-			"Append one decision as a line in the log of the effort the user assigned to this session. Log a fork chosen, a unit finished with its check, a pivot or revert, and a blocker. In a loop, log one decision per iteration. " +
-			"Record the decision only. A reason belongs in code, a test or a commit, and evidence points at it. To correct a decision, log the one that replaces it with the old one's id in supersedes. " +
-			"The tool refuses when no effort applies.",
+			"Append one decision to the effort's log, which the user reviews to agree with each decision or overturn it. " +
+			"A decision is a choice between open options in the artifact the effort produces: the code, the design or the document. " +
+			"A step of the work is not a decision: a rebase, push, commit, posted reply, restart, test run or progress note. When no other option was open, it is a step. In a loop, log each decision an iteration made, if any.",
 		parameters: Type.Object({
 			phase: Type.String({ description: "The workstream, one lowercase word or hyphenated words: infra, api-design." }),
-			decision: Type.String({ description: "What was chosen or done, one line, at most 160 characters." }),
+			decision: Type.String({
+				description: "The choice, as what the artifact now is or does: 'Document tools take an allowlist; a new tool gets no document access'.",
+			}),
+			rejected: Type.String({
+				description: "The option not taken, named so the user could choose it instead: 'a denylist, which lets each new tool in'. Not 'the other approach'.",
+			}),
+			reason: Type.String({
+				description: "Why this option and not the rejected one: the fact, constraint or measurement that decided it, so the user can check it.",
+			}),
 			evidence: Type.String({
 				description:
-					"The artifact that shows it, qualified so another session in another repo can open it: repo@sha, owner/repo#N, repo:path:line, a URL, or event ID with the full id of an event of this log. Never a bare SHA or #N, a path on this machine, or prose.",
+					"Where the decision lives, so the user can open it: repo:path:line, the URL of a diff line, review comment or doc section, or event ID with the full id of an event of this log.",
 			}),
-			result: Type.String({ description: "The outcome, at most 80 characters: tests green, reverted, open." }),
+			result: Type.String({ description: "How the decision was checked, and the outcome: 'new test red, then green', 'p99 40ms in staging', 'unchecked'." }),
 			supersedes: Type.Array(Type.String(), {
 				description: "The full ids of the decisions of this phase that this one replaces, which no longer hold. [] when it replaces none.",
 			}),
@@ -278,7 +286,7 @@ export default function (pi: ExtensionAPI) {
 			} catch (e) {
 				return reply(`Cannot write ${logPath}: ${(e as Error).message}`, true);
 			}
-			return reply(`Logged to ${effortName(file)} as event ${JSON.parse(event).id}. Before you hand back, check that it records a real decision and that its evidence shows what it says. If not, correct it.`);
+			return reply(`Logged to ${effortName(file)} as event ${JSON.parse(event).id}. Before you hand back, check that it is a choice in the artifact, that the rejected option was open, and that the evidence opens where the decision lives. If not, correct it.`);
 		},
 	});
 }

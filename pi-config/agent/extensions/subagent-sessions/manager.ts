@@ -56,6 +56,7 @@ import {
 	tmuxSessionName,
 } from "./tmux.ts";
 import { forgetSubagent } from "./alerts.ts";
+import { chainFor, tmuxIdentity } from "../efforts/core.ts";
 
 // The live subagent registry lives in registry.ts so the alert poller and panel
 // UI can read it without importing the manager. `registry` here is a direct
@@ -139,6 +140,8 @@ interface CreateOptions {
 	persistent?: boolean;
 	saveSession?: boolean;
 	extraArgs?: string[];
+	/** Whether the subagent works on this session's effort. */
+	effort?: boolean;
 }
 
 type ResolvedModel = {
@@ -261,6 +264,8 @@ async function createSession(opts: CreateOptions, ctx: ExtensionContext): Promis
 	// Pass credentials Pi resolved for this model into the subagent's tmux env. They take
 	// precedence over the inherited profile environment.
 	const credentialArgs = Object.entries(resolvedModel.environment).flatMap(([name, value]) => ["-e", `${name}=${value}`]);
+	// Set even when empty, so the subagent never takes an effort its spawner did not share.
+	const effortFrom = opts.effort ? chainFor(tmuxIdentity(), process.env.TAU_EFFORT_FROM) : "";
 	const paneId = tmux([
 		"new-session",
 		"-d",
@@ -271,6 +276,8 @@ async function createSession(opts: CreateOptions, ctx: ExtensionContext): Promis
 		"-e",
 		`PI_SUBAGENT_STATE_DIR=${STATE_DIR}`,
 		...credentialArgs,
+		"-e",
+		`TAU_EFFORT_FROM=${effortFrom}`,
 		"-c",
 		cwd,
 		"-n",
@@ -594,6 +601,13 @@ function err(text: string, details: Record<string, unknown> = {}) {
 
 // --- tool schemas ---
 
+const EffortParam = Type.Optional(
+	Type.Boolean({
+		description:
+			"Share this session's effort: the subagent logs its decisions to the same effort log. Set it when the subagent does part of the effort's work for you. Leave it off for competing candidates, such as an arena, for reviewers, and for one-off helpers. Default false.",
+	}),
+);
+
 const CreateParams = Type.Object({
 	label: Type.Optional(Type.String({ description: "Human-readable name for the session." })),
 	model: Type.Optional(Type.String({ description: "Model pattern or id, e.g. 'anthropic/claude-sonnet-4-5'." })),
@@ -614,6 +628,7 @@ const CreateParams = Type.Object({
 	extraArgs: Type.Optional(
 		Type.Array(Type.String(), { description: "Raw extra args forwarded to the subagent pi (shell-quoted)." }),
 	),
+	effort: EffortParam,
 });
 
 const SendParams = Type.Object({
@@ -680,6 +695,7 @@ const RunParams = Type.Object({
 	keepAlive: Type.Optional(
 		Type.Boolean({ description: "Keep the session alive after the run instead of destroying it. Default false." }),
 	),
+	effort: EffortParam,
 });
 
 const AlertAddParams = Type.Object({
@@ -731,6 +747,7 @@ export function registerManager(pi: ExtensionAPI): void {
 					persistent: params.persistent ?? true,
 					saveSession: params.saveSession ?? false,
 					extraArgs: params.extraArgs,
+					effort: params.effort,
 				}, ctx);
 				return ok(
 					`Created subagent ${labelOf(r)} (persistent=${r.persistent}, cwd=${r.cwd}).`,
@@ -923,6 +940,7 @@ export function registerManager(pi: ExtensionAPI): void {
 					cwd: params.cwd ?? ctx.cwd,
 					persistent: false,
 					saveSession: false,
+					effort: params.effort,
 				}, ctx);
 			} catch (e: any) {
 				return err(e.message);

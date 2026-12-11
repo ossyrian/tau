@@ -273,7 +273,7 @@ func decidedLine(prefix, ts, decision string, supersedes ...string) string {
 	}
 	return `{"id":"` + fullID(prefix) + `","ts":"` + ts + `","type":"decided",` +
 		`"actor":{"kind":"agent","session":"main","session_id":"a1"},"phase":"frame","decision":"` + decision +
-		`","evidence":"fabric@3a9f1c2","result":"ok","supersedes":[` + strings.Join(ids, ",") + `]}`
+		`","rejected":"two frames","reason":"one fits the screen","evidence":"fabric:ui/frame.go:12","result":"ok","supersedes":[` + strings.Join(ids, ",") + `]}`
 }
 
 // fullID is the id of a test event whose id starts with prefix.
@@ -310,6 +310,8 @@ func TestAnEventIsReadOnlyWhenFullyFormed(t *testing.T) {
 		{"a decision", decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), true},
 		{"a decision that supersedes two", decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x", "bbbb2222", "cccc3333"), true},
 		{"a decision from before supersedes", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `,"supersedes":[]`, "", 1), true},
+		{"a decision from before rejected and reason", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `"rejected":"two frames","reason":"one fits the screen",`, "", 1), true},
+		{"a decision with no reason", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `"reason":"one fits the screen"`, `"reason":""`, 1), true},
 		{"a decision that supersedes null", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `[]`, "null", 1), false},
 		{"a decision that supersedes a string", strings.Replace(decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x"), `[]`, `"bbbb2222"`, 1), false},
 		{"a decision that supersedes one twice", decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x", "bbbb2222", "bbbb2222"), false},
@@ -352,14 +354,16 @@ func TestAnEventWritesBackAsItWasRead(t *testing.T) {
 	}
 }
 
-func TestADecisionFromBeforeSupersedesWritesBackWithNone(t *testing.T) {
+func TestADecisionFromBeforeLaterFieldsWritesBackWithThemEmpty(t *testing.T) {
 	line := decidedLine("aaaa1111", "2026-12-10T09:02:00Z", "x")
+	old := strings.NewReplacer(`,"supersedes":[]`, "", `"rejected":"two frames","reason":"one fits the screen",`, "").Replace(line)
+	want := strings.Replace(line, `"rejected":"two frames","reason":"one fits the screen"`, `"rejected":"","reason":""`, 1)
 	var e Event
-	if err := json.Unmarshal([]byte(strings.Replace(line, `,"supersedes":[]`, "", 1)), &e); err != nil {
+	if err := json.Unmarshal([]byte(old), &e); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := json.Marshal(e); err != nil || string(out) != line {
-		t.Errorf("wrote back %s, %v; want %s", out, err, line)
+	if out, err := json.Marshal(e); err != nil || string(out) != want {
+		t.Errorf("wrote back %s, %v; want %s", out, err, want)
 	}
 }
 
@@ -415,7 +419,7 @@ func TestTheTaxonomyMatchesTheExtensions(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := `const m = await import(require("node:url").pathToFileURL(process.argv[1]));
-		const decided = m.decidedEvent({ phase: "infra", decision: "one region", evidence: "svc:main.tf:4", result: "applied", supersedes: ["3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f"] }, { session: "main", sessionId: "a1" }, new Date("2026-12-10T09:00:00.125Z"));
+		const decided = m.decidedEvent({ phase: "infra", decision: "one region", rejected: "two regions", reason: "the SLA allows 4h down", evidence: "svc:main.tf:4", result: "applied", supersedes: ["3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f"] }, { session: "main", sessionId: "a1" }, new Date("2026-12-10T09:00:00.125Z"));
 		console.log(JSON.stringify({ taxonomy: m.TAXONOMY, decided }))`
 	out, err := exec.Command("node", "--input-type=commonjs", "-e", "(async () => { "+script+" })()", core).Output()
 	if err != nil {

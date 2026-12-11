@@ -74,9 +74,11 @@ tau efforts feedback new-service --events 3f9c --to main "use the org template"
 ```
 
 Only you choose which session works on which effort. Inside Pi, `/effort NAME` and
-`/effort off` do the same as `activate` and `deactivate`. A session started from one on
-an effort, such as a subagent, works on it too. Agents append decisions with the
-`effort_log` tool and cannot edit or delete an event. The
+`/effort off` do the same as `activate` and `deactivate`. A subagent works on its
+spawner's effort only when the spawner shares it. Agents append decisions with the
+`effort_log` tool and cannot edit or delete an event. Each decision is a choice in what
+the effort produces, such as the code or a design, with the option it rejected, the
+reason, and evidence that opens where the decision lives. The
 [reference](docs/reference.md#efforts) has the event format and the rules tau enforces.
 
 ## The terminal UI

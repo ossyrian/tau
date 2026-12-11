@@ -62,7 +62,7 @@ func (a *App) effortsCmd() *cobra.Command {
 		return nil
 	}}
 
-	activate := &cobra.Command{Use: "activate EFFORT SESSION", Short: "have a session and its subagents work on an effort", Args: cobra.ExactArgs(2), RunE: func(_ *cobra.Command, args []string) error {
+	activate := &cobra.Command{Use: "activate EFFORT SESSION", Short: "have a session, and the subagents it shares its effort with, work on an effort", Args: cobra.ExactArgs(2), RunE: func(_ *cobra.Command, args []string) error {
 		e, err := a.p.ActivateEffort(args[0], args[1])
 		if err != nil {
 			return err

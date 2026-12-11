@@ -188,12 +188,12 @@ A human's `user` is `$USER` on the host.
 
 | Type | Actor | Fields |
 |---|---|---|
-| `decided` | agent | `phase`: the workstream, a lowercase word or hyphenated words. `decision`: what was chosen or done, at most 160 characters. `evidence`: the artifact that shows it, qualified: `repo@sha`, `owner/repo#N`, `repo:path:line`, a URL, or `event ID` with the full id of an event of the log. `result`: the outcome, at most 80 characters. `supersedes`: the full ids of the decisions it replaces, `[]` when none. A decision that another supersedes no longer holds |
+| `decided` | agent | `phase`: the workstream, a lowercase word or hyphenated words. `decision`: the choice in what the effort produces, at most 160 characters. `rejected`: the option not taken, at most 160 characters. `reason`: why this option and not the rejected one, at most 200 characters. `evidence`: where the decision lives, qualified: `repo:path:line`, a URL, or `event ID` with the full id of an event of the log, with `repo@sha` or `owner/repo#N` beside them. `result`: how the decision was checked, and the outcome, at most 80 characters. `supersedes`: the full ids of the decisions it replaces, `[]` when none. A decision that another supersedes no longer holds |
 | `annotated` | human | `event`: the id of the event it is about. `verdict`: `"good"`, `"bad"`, or `null` for neutral. `comment`: may be `""`, except on a neutral annotation |
 | `commented` | human | `comment`: a remark on the effort as a whole |
 
 ```json
-{"id":"3f9c2a1e-…","ts":"…","type":"decided","actor":{"kind":"agent","session":"main","session_id":"01a2…"},"phase":"restack","decision":"…","evidence":"o/fabric@ce4efb1cd7","result":"pushed","supersedes":[]}
+{"id":"3f9c2a1e-…","ts":"…","type":"decided","actor":{"kind":"agent","session":"main","session_id":"01a2…"},"phase":"tools","decision":"Document tools take an allowlist","rejected":"a denylist","reason":"a new tool must not get document access by default","evidence":"fabric:tools/docs.py:40","result":"new test red, then green","supersedes":[]}
 {"id":"b81d07c4-…","ts":"…","type":"annotated","actor":{"kind":"human","user":"reuben"},"event":"3f9c2a1e-…","verdict":"bad","comment":""}
 ```
 
@@ -203,7 +203,8 @@ event and every line that names it. `tau efforts show` and the terminal UI show 
 first 8 characters of an id, and tau's commands take any prefix of at least 4
 characters that names only one event.
 A line that is not a fully formed event shows as one that is not an event. A `decided`
-event written before `supersedes` existed reads as one that supersedes none.
+event written before `supersedes` existed reads as one that supersedes none, and one
+written before `rejected` and `reason` existed reads with both empty.
 `tau efforts migrate NAME` rewrites a log from before events had types, once: each
 decision becomes a `decided` event with a new id, `line N` in its evidence becomes
 `event ID`, and the start lines go. Every event names the session that wrote it, so a
@@ -229,23 +230,30 @@ What enforces the rules:
   name and creation time. tmux keeps a session's creation time through a rename and
   gives a new session of the same name a new one. So a renamed session, or a later
   session under a reused name, never gets an effort that was not assigned to it.
-- **Subagents.** A session started from another one works on its effort. Each Pi puts
-  its own session, as `name@created`, at the front of `TAU_EFFORT_FROM` in its process
-  environment, and sets tmux's `update-environment` option so tmux copies the variable
-  into every session that one of Pi's commands starts. A session's effort is the first
+- **Subagents.** A subagent works on its spawner's effort only when the spawner shares
+  it: `subagent_create` and `subagent_run` take `effort: true`. The agent shares it with
+  a subagent that does part of the effort's work, and not with competing candidates,
+  such as an arena, or with reviewers. `subagent-sessions` sets `TAU_EFFORT_FROM` on
+  every subagent's tmux session: the spawner's chain of sessions, as `name@created`,
+  nearest first, or empty when it does not share. A session's effort is the first
   choice in that chain. A choice of no effort counts, so turning a session off turns
-  off the sessions started from it too. This holds however the subagent was
-  started, through `subagent-sessions` or a plain `tmux new-session`. The guard blocks
-  `bash` commands that name `TAU_EFFORT_FROM`.
+  off the subagents it shared its effort with too. A session started with a plain
+  `tmux new-session` works on no effort. The guard blocks `bash` commands that name
+  `TAU_EFFORT_FROM`.
 - **Reminder.** When 20 model calls pass with no decision logged by the session, and it wrote,
   edited or ran a command that is not a read since then, the extension tells
-  the agent to log any decision the log lacks, meaning something a later session needs
-  to know. A routine step is not one, even the last one. When nothing qualifies, the
-  agent carries on without logging.
+  the agent to log any decision the log lacks, meaning a choice in what the effort
+  produces. A step of the work, such as a rebase, a push or a reply, is not one. When
+  nothing qualifies, the agent carries on without logging.
 - **Writing.** The `efforts` extension's `effort_log` tool writes only `decided`
-  events. It checks each against the limits above, and refuses evidence that resolves
-  only inside the session: a SHA or `#N` with no repo, a path on the machine, or a
-  relative path with no repo. It refuses `event ID` when ID is not the full id of an
+  events. It checks each against the limits above. It refuses a `rejected` that names
+  no option, such as `none` or `n/a`: with no other option, there was no decision. It
+  refuses a decision that opens with a step of the work in the past tense, such as
+  "Rebased" or "Pushed". Both refusals match wording only; the tool description holds
+  the rule. It refuses evidence that resolves only inside the
+  session: a SHA or `#N` with no repo, a path on the machine, or a relative path with
+  no repo. It refuses evidence that is only commits and PRs, which hold more than the
+  decision. It refuses `event ID` when ID is not the full id of an
   event of the log. It refuses a `supersedes` id that is not a decision of the log, a
   decision that another already superseded (supersede the one that holds), or a
   decision of another phase. It refuses evidence that says it supersedes or replaces
@@ -266,7 +274,8 @@ What enforces the rules:
   control characters from what an agent wrote before they draw it. When a decision of
   the log supersedes another, they add a `SUPERSEDED BY` column with the id of the
   decision that replaced each one. In the terminal UI, the cursor on a decision that
-  no longer holds shows the decision that replaced it in bold yellow. Annotating a
+  no longer holds shows the decision that replaced it in bold yellow. A decision's `rejected`
+  and `reason` are not columns; `e` in the terminal UI shows them. Annotating a
   decision that no longer holds says which decision superseded it. The verdict stays in
   the log.
 
@@ -460,7 +469,8 @@ write a comment. A neutral annotation needs a comment. `c` comments on the effor
 or `space` marks an event. `f` writes feedback on the marked events, or on the event
 under the cursor, and then you choose the session to send it to, or a new one. In
 either pane, `e` shows the row under the cursor in full, as YAML, in a floating pane.
-`e` or `esc` closes it.
+A decision's `rejected` and `reason` show only there, to keep the table narrow. `e` or
+`esc` closes it.
 
 ## Pasting Images
 

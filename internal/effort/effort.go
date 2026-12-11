@@ -6,7 +6,8 @@
 //
 // The user, and only the user, chooses which session works on which effort:
 // tau, or /effort in Pi, writes one file per session to a state directory.
-// A subagent works on the effort of the session that spawned it.
+// A subagent works on the effort of the session that spawned it when that
+// session shares it.
 package effort
 
 import (
@@ -319,7 +320,8 @@ func (s *Store) Of(session string, created time.Time) (Effort, bool, error) {
 // For returns the effort a session works on: the nearest choice the user made
 // for it or for a session it was started from. chain is the session's
 // TAU_EFFORT_FROM, those sessions nearest first, as name@created. A choice of
-// no effort counts, so a deactivated session's subagents work on none. A
+// no effort counts, so the subagents a deactivated session shared its effort
+// with work on none. A
 // malformed link, or one that names a gone session, holds no choice.
 func (s *Store) For(session string, created time.Time, chain string) (Effort, bool, error) {
 	if a, ok, err := s.decided(session, created); ok || err != nil {

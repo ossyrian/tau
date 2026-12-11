@@ -6,11 +6,10 @@
  * tmux keeps it through a rename and gives a new session of the same name a
  * new one, so name@created names one session for good.
  *
- * TAU_EFFORT_FROM is the chain of sessions a session was started from,
- * nearest first, as name@created. Each Pi puts its own session at the front
- * of the chain in its process environment, and makes tmux copy the variable
- * into every session started from it (tmux's update-environment option). So
- * a subagent works on its spawner's effort however it was spawned.
+ * TAU_EFFORT_FROM is the chain of sessions a session takes its effort from,
+ * nearest first, as name@created. subagent-sessions sets it on a subagent
+ * only when the spawner shares its effort, so a subagent works on no effort
+ * unless its spawner chose to share it.
  *
  * Only node built-ins here, so the tests run on the host.
  */
@@ -23,7 +22,7 @@ import * as path from "node:path";
 export const LOG_FILE = /^\d{4}-\d{2}-\d{2}-([a-z0-9]+(?:-[a-z0-9]+)*)\.jsonl$/;
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const PHASE = /^[a-z][a-z0-9-]{0,23}$/;
-const LIMITS = { decision: 160, evidence: 200, result: 80 } as const;
+const LIMITS = { decision: 160, rejected: 160, reason: 200, evidence: 200, result: 80 } as const;
 
 /**
  * The fields of an effort log's events. Every event has the envelope's
@@ -34,7 +33,7 @@ export const TAXONOMY = {
 	envelope: ["id", "ts", "type", "actor"],
 	actors: { agent: ["kind", "session", "session_id"], human: ["kind", "user"] },
 	events: {
-		decided: { actor: "agent", fields: ["phase", "decision", "evidence", "result", "supersedes"] },
+		decided: { actor: "agent", fields: ["phase", "decision", "rejected", "reason", "evidence", "result", "supersedes"] },
 		annotated: { actor: "human", fields: ["event", "verdict", "comment"] },
 		commented: { actor: "human", fields: ["comment"] },
 	},
@@ -56,23 +55,6 @@ export function tmuxIdentity(): Identity | undefined {
 		return parseIdentity(out.trim());
 	} catch {
 		return undefined;
-	}
-}
-
-/**
- * Makes the tmux server copy TAU_EFFORT_FROM from whatever starts a session
- * into the new session. The option lives on the server, so this works on any
- * image; Pi sets it before its agent can start anything.
- */
-export function ensureTmuxCarriesChain(): void {
-	if (!process.env.TMUX) return;
-	const run = (args: string[]) => execFileSync("tmux", args, { encoding: "utf8", timeout: 1000, stdio: ["ignore", "pipe", "ignore"] });
-	try {
-		if (!run(["show-options", "-gv", "update-environment"]).split(/\s+/).includes("TAU_EFFORT_FROM")) {
-			run(["set-option", "-ga", "update-environment", "TAU_EFFORT_FROM"]);
-		}
-	} catch {
-		// outside tau's tmux there is nothing to carry the chain into
 	}
 }
 
@@ -153,12 +135,23 @@ export function effortName(file: string): string {
 	return LOG_FILE.exec(file)?.[1] ?? file;
 }
 
-export type EntryInput = { phase: string; decision: string; evidence: string; result: string; supersedes: string[] };
+export type EntryInput = { phase: string; decision: string; rejected: string; reason: string; evidence: string; result: string; supersedes: string[] };
+
+/** A rejected option that names none. */
+const NO_OPTION = /^\s*(none|nothing|n\/?a|-+|no (other )?(alternatives?|options?))\W*$/i;
+
+/**
+ * A decision that opens with a step of the work taken, in the past tense. Only
+ * the past tense: "Push notifications go through SNS" is a design decision.
+ * A tripwire for the common wording, not the rule; the tool description holds
+ * the rule.
+ */
+const PROCESS_STEP = /^\s*(re-?based|(force-?)?pushed|committed|amended|cherry-picked|posted|restarted)\b/i;
 
 /** Why entry cannot be logged, or undefined when it can. */
 export function checkEntry(entry: EntryInput): string | undefined {
-	const { phase, decision, evidence, result } = entry;
-	for (const [field, value] of Object.entries({ phase, decision, evidence, result })) {
+	const { phase, decision, rejected, reason, evidence, result } = entry;
+	for (const [field, value] of Object.entries({ phase, decision, rejected, reason, evidence, result })) {
 		if (/[\r\n\t]/.test(value)) return `${field} must be one line.`;
 		if (!value.trim()) return `${field} is empty.`;
 	}
@@ -166,8 +159,14 @@ export function checkEntry(entry: EntryInput): string | undefined {
 	for (const [field, max] of Object.entries(LIMITS)) {
 		const value = entry[field as keyof typeof LIMITS];
 		if (value.length > max) {
-			return `${field} is ${value.length} characters, and the limit is ${max}. Log the decision only. Put the reason in code, a test or a commit, and point evidence at it.`;
+			return `${field} is ${value.length} characters, and the limit is ${max}. Say only what the user needs to agree with the decision or overturn it; the detail belongs where evidence points.`;
 		}
+	}
+	if (NO_OPTION.test(rejected)) {
+		return "rejected names no option, so this is not a decision. A decision chooses between options that were open. If none was, it is a step of the work, and it does not go in the log.";
+	}
+	if (PROCESS_STEP.test(decision)) {
+		return "The decision records how the work moved: a rebase, push, commit, post or restart. The log holds decisions about the artifact the effort makes: the code, the design or the document. Log the choice in the artifact, or log nothing.";
 	}
 	return checkEvidence(entry.evidence);
 }
@@ -175,7 +174,10 @@ export function checkEntry(entry: EntryInput): string | undefined {
 export const QUALIFIED =
 	"Evidence must resolve for a session that is not this one, in any repo. Qualify each artifact: a commit as repo@sha, a PR as owner/repo#N, a file as repo:path:line, a run or anything else as its URL, an event of this log as event ID.";
 
-/** Refuses an artifact that only resolves inside this session, and a supersession written as evidence. */
+/**
+ * Refuses an artifact that only resolves inside this session, evidence that
+ * is only whole commits or PRs, and a supersession written as evidence.
+ */
 function checkEvidence(evidence: string): string | undefined {
 	if (/\b(supersed|replac)\w*\s+event\b/i.test(evidence)) {
 		return "Name the decisions this one replaces in supersedes, not in evidence. Evidence is the artifact that shows this decision.";
@@ -196,6 +198,13 @@ function checkEvidence(evidence: string): string | undefined {
 			return `${token} is a path with no repo; write it as repo:path:line. ${QUALIFIED}`;
 		}
 	}
+	const artifacts = tokens.filter((t) => t !== "");
+	const commit = (t: string) => /^[\w.-]+(\/[\w.-]+)*@[0-9a-f]{7,40}$/i.test(t);
+	const pr = (t: string) => /^[\w.-]+(\/[\w.-]+)*#\d+$/.test(t);
+	if (artifacts.every((t) => commit(t) || pr(t))) {
+		const whole = artifacts.some(pr) ? "a whole PR" : "a whole commit";
+		return `${evidence} names ${whole}, which holds more than this decision. Point at where the decision lives, so the user can open it and judge it: repo:path:line, or the URL of a diff line, review comment or doc section. A commit or PR may come along with it.`;
+	}
 	return undefined;
 }
 
@@ -210,6 +219,8 @@ export function decidedEvent(entry: EntryInput, author: Author, now: Date, id: s
 		actor: { kind: "agent", session: author.session, session_id: author.sessionId },
 		phase: entry.phase,
 		decision: entry.decision,
+		rejected: entry.rejected,
+		reason: entry.reason,
 		evidence: entry.evidence,
 		result: entry.result,
 		supersedes: entry.supersedes,
@@ -376,7 +387,7 @@ function mentionsLogs(text: string, home: string): boolean {
 /** Why a bash command may not run, or undefined. Reading a log is fine; changing one is not. */
 export function guardBash(command: string, home: string): string | undefined {
 	if (command.includes("TAU_EFFORT_FROM")) {
-		return "TAU_EFFORT_FROM is set by tau and tmux: a session started from this one works on its effort. Only the user changes which effort a session works on.";
+		return "TAU_EFFORT_FROM is set by subagent-sessions: a subagent works on this session's effort when subagent_create or subagent_run gets effort: true. Only the user changes which effort a session works on.";
 	}
 	if (command.includes("send-keys") && command.includes("/effort")) return STATE_REASON;
 	if (!CHANGES.test(command)) return undefined;

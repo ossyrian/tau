@@ -30,7 +30,15 @@ import {
 } from "./core.ts";
 
 const HOME = "/home/pi";
-const entry = { phase: "infra", decision: "one region", evidence: "svc:infra/main.tf:4", result: "applied", supersedes: [] as string[] };
+const entry = {
+	phase: "infra",
+	decision: "The service runs in one region",
+	rejected: "two regions with failover",
+	reason: "the SLA allows 4h of downtime and failover doubles the cost",
+	evidence: "svc:infra/main.tf:4",
+	result: "plan applied",
+	supersedes: [] as string[],
+};
 const at = new Date("2026-12-10T09:00:00Z");
 
 describe("chainFor", () => {
@@ -126,16 +134,32 @@ describe("checkEntry", () => {
 		{ name: "a line break", change: { result: "ok\nmore" }, error: /one line/ },
 		{ name: "a phase that is not a word", change: { phase: "Infra Work" }, error: /phase/ },
 		{ name: "start, which is no longer reserved", change: { phase: "start" }, error: undefined },
-		{ name: "a commit with its repo", change: { evidence: "fabric@ce4efb1cd7" }, error: undefined },
-		{ name: "a PR with its repo", change: { evidence: "humanitylabs/fabric#3810" }, error: undefined },
+		{ name: "a rejected option that is too long", change: { rejected: "x".repeat(161) }, error: /rejected.*160/ },
+		{ name: "a reason that is too long", change: { reason: "x".repeat(201) }, error: /reason.*200/ },
+		{ name: "no rejected option", change: { rejected: "N/A" }, error: /not a decision/ },
+		{ name: "none rejected", change: { rejected: "none." }, error: /not a decision/ },
+		{ name: "an empty reason", change: { reason: "" }, error: /reason is empty/ },
+		{ name: "a rebase", change: { decision: "Rebased PR 3810 onto main" }, error: /how the work moved/ },
+		{ name: "a push", change: { decision: "force-pushed the stack" }, error: /how the work moved/ },
+		{ name: "a posted reply", change: { decision: "Posted reply to the review" }, error: /how the work moved/ },
+		{ name: "a design that merges modules", change: { decision: "Merge the two clients into one module" }, error: undefined },
+		{ name: "a design about push notifications", change: { decision: "Push notifications go through SNS" }, error: undefined },
+		{ name: "a design about the commit log", change: { decision: "Commit log entries are immutable" }, error: undefined },
+		{ name: "a design about post-processing", change: { decision: "Post-processing runs in the worker" }, error: undefined },
+		{ name: "a design about restarts", change: { decision: "Restart policy is on-failure" }, error: undefined },
+		{ name: "a commit with its repo and the place it changed", change: { evidence: "fabric@ce4efb1cd7 fabric:tools/ctx.py:40" }, error: undefined },
+		{ name: "a commit alone", change: { evidence: "fabric@ce4efb1cd7" }, error: /a whole commit/ },
+		{ name: "a PR alone", change: { evidence: "humanitylabs/fabric#3810" }, error: /a whole PR/ },
+		{ name: "a PR and a commit alone", change: { evidence: "o/fabric#3810, fabric@ce4efb1cd7" }, error: /a whole/ },
+		{ name: "a review comment", change: { evidence: "https://github.com/o/fabric/pull/3810#discussion_r4878471165" }, error: undefined },
 		{ name: "a URL", change: { evidence: "https://github.com/o/svc/actions/runs/9" }, error: undefined },
 		{ name: "a host path", change: { evidence: "github.com/o/svc" }, error: undefined },
 		{ name: "a supersession written as evidence", change: { evidence: "supersedes event 3f9c2a1e" }, error: /in supersedes, not in evidence/ },
-		{ name: "a replacement written as evidence", change: { evidence: "fabric@ce4efb1cd7, replaces event 3f9c2a1e" }, error: /in supersedes/ },
+		{ name: "a replacement written as evidence", change: { evidence: "fabric:a.py:1, replaces event 3f9c2a1e" }, error: /in supersedes/ },
 		{ name: "an event by its full id", change: { evidence: "event 3f9c2a1e-0b4d-4c1a-9e2f-7a6b5c4d3e2f" }, error: undefined },
 		{ name: "several qualified artifacts", change: { evidence: "fabric@01389422fc, fabric:tools/ctx.py:40" }, error: undefined },
 		{ name: "a bare commit", change: { evidence: "ce4efb1cd7" }, error: /ce4efb1cd7.*repo@sha/ },
-		{ name: "a bare commit among others", change: { evidence: "fabric#3810 01389422fc" }, error: /01389422fc/ },
+		{ name: "a bare commit among others", change: { evidence: "fabric:a.py:1 01389422fc" }, error: /01389422fc/ },
 		{ name: "a bare PR", change: { evidence: "PR #3810" }, error: /#3810.*owner\/repo#N/ },
 		{ name: "a worktree path", change: { evidence: "/srv/shared/workspace/fabric/.treehouse/fabric-b2bb4e/4/fabric" }, error: /path on this machine/ },
 		{ name: "a home path", change: { evidence: "~/notes/plan.md" }, error: /path on this machine/ },

@@ -44,7 +44,7 @@ var (
 	envelope    = []string{"id", "ts", "type", "actor"}
 	actorFields = map[string][]string{Agent: {"kind", "session", "session_id"}, Human: {"kind", "user"}}
 	eventSpecs  = map[string]eventSpec{
-		Decided:   {Agent, []string{"phase", "decision", "evidence", "result", "supersedes"}},
+		Decided:   {Agent, []string{"phase", "decision", "rejected", "reason", "evidence", "result", "supersedes"}},
 		Annotated: {Human, []string{"event", "verdict", "comment"}},
 		Commented: {Human, []string{"comment"}},
 	}
@@ -57,9 +57,11 @@ type Event struct {
 	TS    time.Time
 	Type  string
 	Actor Actor
-	// Phase, Decision, Evidence, Result and Supersedes belong to a decided
-	// event.
-	Phase, Decision, Evidence, Result string
+	// Phase, Decision, Rejected, Reason, Evidence, Result and Supersedes
+	// belong to a decided event. Rejected is the option the decision did not
+	// take, and Reason is why. A decision from before they existed has
+	// neither.
+	Phase, Decision, Rejected, Reason, Evidence, Result string
 	// Supersedes are the ids of the decisions a decided event replaces. They
 	// no longer hold.
 	Supersedes []string
@@ -124,7 +126,8 @@ func (e Event) fields() []field {
 		if supersedes == nil {
 			supersedes = []string{}
 		}
-		return append(out, field{"phase", e.Phase}, field{"decision", e.Decision}, field{"evidence", e.Evidence}, field{"result", e.Result}, field{"supersedes", supersedes})
+		return append(out, field{"phase", e.Phase}, field{"decision", e.Decision}, field{"rejected", e.Rejected}, field{"reason", e.Reason},
+			field{"evidence", e.Evidence}, field{"result", e.Result}, field{"supersedes", supersedes})
 	case Annotated:
 		var verdict any
 		if e.Verdict != Neutral {
@@ -229,9 +232,14 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 	if !ok {
 		return fmt.Errorf("no event type %q", out.Type)
 	}
-	if _, ok := raw["supersedes"]; out.Type == Decided && !ok {
-		// A decided event from before supersedes existed replaces nothing.
-		raw["supersedes"] = json.RawMessage("[]")
+	if out.Type == Decided {
+		// A decided event from before supersedes existed replaces nothing, and
+		// one from before rejected and reason existed names neither.
+		for key, missing := range map[string]string{"supersedes": "[]", "rejected": `""`, "reason": `""`} {
+			if _, ok := raw[key]; !ok {
+				raw[key] = json.RawMessage(missing)
+			}
+		}
 	}
 	if err := exactKeys(raw, append(slices.Clone(envelope), spec.Fields...)); err != nil {
 		return err
@@ -246,7 +254,7 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 	strs := map[*string]json.RawMessage{
 		&out.ID: raw["id"], &out.Actor.Kind: actor["kind"], &out.Actor.Session: actor["session"],
 		&out.Actor.SessionID: actor["session_id"], &out.Actor.User: actor["user"],
-		&out.Phase: raw["phase"], &out.Decision: raw["decision"], &out.Evidence: raw["evidence"],
+		&out.Phase: raw["phase"], &out.Decision: raw["decision"], &out.Rejected: raw["rejected"], &out.Reason: raw["reason"], &out.Evidence: raw["evidence"],
 		&out.Result: raw["result"], &out.Event: raw["event"], &out.Comment: raw["comment"],
 	}
 	for dst, msg := range strs {
@@ -303,8 +311,9 @@ func exactKeys(raw map[string]json.RawMessage, want []string) error {
 var Columns = []string{"ID", "TIME", "BY", "TYPE", "PHASE", "WHAT", "EVIDENCE", "RESULT"}
 
 // Cells are an event's columns up to RESULT, with escape sequences, control
-// characters and line breaks removed. The time is in loc. An annotation's
-// WHAT is its verdict and comment, and its EVIDENCE is the event it is about.
+// characters and line breaks removed. The time is in loc. A decision's
+// rejected option and reason show only in full, in YAML. An annotation's WHAT is its
+// verdict and comment, and its EVIDENCE is the event it is about.
 // Log.Cells adds SUPERSEDED BY, which needs the rest of the log.
 func (e Event) Cells(loc *time.Location) []string {
 	cells := []string{Short(e.ID), e.TS.In(loc).Format("01-02 15:04"), clean(e.Actor.Name()), e.Type}
