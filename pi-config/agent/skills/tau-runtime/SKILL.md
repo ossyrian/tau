@@ -13,7 +13,7 @@ Only these host-mounted paths survive a restart. Write durable things there.
 |------|-------|
 | `~/.pi/agent/` | your config and skills |
 | `/workspace/` | the user's projects at `/workspace/<name>` |
-| `~/scripts/` | reusable scripts; `~/scripts/INDEX.md` lists them |
+| `~/scripts/` | reusable scripts |
 | `~/share/` | files for the user |
 | `~/.treehouse/` | treehouse worktree pools |
 
