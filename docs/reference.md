@@ -594,7 +594,9 @@ the type-aware rules then run in every repo.
 - **On commit.** Git runs every hook through `/opt/tau/git-hooks/dispatch`, because
   `/etc/gitconfig` sets `core.hooksPath` to its directory. The dispatcher runs the
   repo's own hook, or `pre-commit run` when the repo has a `.pre-commit-config.yaml`
-  but no installed hook. A failure there fails the commit. On `pre-commit`, it then runs
+  but no installed hook. A failure there fails the commit. When a hook fails because it
+  cannot find a command, the dispatcher prints the `PATH` that hooks run with and tells
+  the agent to ask you to add the tool as a package. On `pre-commit`, it then runs
   `tau-rules commit`, which prints your rules' findings on the changed lines and lets
   the commit through. `pre-commit install` refuses while `core.hooksPath` is set, and
   is not needed.

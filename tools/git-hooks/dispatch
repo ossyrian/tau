@@ -3,15 +3,28 @@ hook=$(basename "$0")
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
 hooks=$common/hooks
 
+run() {
+	out=$("$@" 2>&1)
+	status=$?
+	[ -n "$out" ] && printf '%s\n' "$out"
+	if [ "$status" -ne 0 ] && printf '%s' "$out" | grep -qi 'not found'; then
+		echo "tau: hooks run as the git proxy's user with PATH=$PATH, not the agent's PATH." \
+			"A tool the agent installed for itself is not there. Ask the user to add it as a" \
+			"package in the tau config.yaml and run tau build. Do not skip the hooks."
+	fi
+	return "$status"
+}
+
 if [ "$hook" != pre-commit ]; then
 	[ -x "$hooks/$hook" ] || exit 0
-	exec "$hooks/$hook" "$@"
+	run "$hooks/$hook" "$@"
+	exit
 fi
 
 if [ -x "$hooks/pre-commit" ]; then
-	"$hooks/pre-commit" "$@" || exit
+	run "$hooks/pre-commit" "$@" || exit
 elif [ -f .pre-commit-config.yaml ] && command -v pre-commit >/dev/null 2>&1; then
-	pre-commit run --hook-stage pre-commit || exit
+	run pre-commit run --hook-stage pre-commit || exit
 fi
 
 if command -v tau-rules >/dev/null 2>&1; then
