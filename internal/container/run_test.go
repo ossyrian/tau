@@ -62,7 +62,6 @@ func TestRunArgsHoldNoCredentialsAndNoEnvFile(t *testing.T) {
 	}
 }
 
-// The git proxy can enter only the workspace, so a pool elsewhere breaks git.
 // A repo's treehouse.toml replaces the user config and its root, but not the
 // environment.
 func TestRunArgsKeepTreehousePoolsInsideTheRepo(t *testing.T) {
