@@ -151,7 +151,7 @@ tau            # with -i / on a terminal: the interactive interface
 | `/workspace/` | ✅ Yes | Project copies and live mounts (host `~/.tau/workspace`) |
 | `~/scripts/` | ✅ Yes | Shell scripts (host `~/.tau/scripts`) |
 | `~/share/` | ✅ Yes | File dropbox to the host (host `~/.tau/share`) — the way to hand files back |
-| `~/.treehouse/` | ✅ Yes | Treehouse worktree pools (host `~/.tau/treehouse`) |
+| `~/.treehouse/` | ✅ Yes | Treehouse state; the pools are in each repo (host `~/.tau/treehouse`) |
 | `~/efforts/` | ✅ Yes | Effort logs (host `~/.tau/efforts`) |
 | `~/.effort/` | ✅ Yes | The effort each session works on (host `~/.tau/.effort`); written by `/effort` and `tau` |
 | `~/.pi/agent/subagents/` | ✅ Yes | Subagent transcripts, so a restart can resume them; each is deleted 30 days after its last activity |
@@ -309,7 +309,9 @@ The workflow:
 
 1. Clone with plain `git clone https://github.com/org/repo` (auth is automatic).
 2. Use **treehouse** for pooled, disposable worktrees — pool off container-local
-   clones only. The pool lives in the repo (`root = "."`), so git can reach it. Hook config lives at `~/.pi/agent/treehouse/config.toml`
+   clones only. The container sets `TREEHOUSE_ROOT=.`, so the pool is in the repo's
+   `.treehouse/` and git can reach it. This setting wins over a `root` in a repo's
+   `treehouse.toml`. Hook config lives at `~/.pi/agent/treehouse/config.toml`
    (persistent, host-editable at `pi-config/agent/treehouse/`).
 3. Commit on a branch, push it, and open a PR with `gh pr create`. The agent stops at
    the open PR — the user reviews and merges it.

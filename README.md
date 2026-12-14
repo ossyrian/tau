@@ -173,7 +173,7 @@ not track any of it.
 | `share/` | `~/share` | files the agent gives you |
 | `efforts/` | `~/efforts` | effort logs |
 | `.effort/` | `~/.effort` | the effort each session works on |
-| `treehouse/` | `~/.treehouse` | git worktree pools |
+| `treehouse/` | `~/.treehouse` | treehouse state (pools are in each repo) |
 | `secrets/` | | proxy secrets, never mounted |
 | `profiles/NAME/` | | the same layout for another profile |
 

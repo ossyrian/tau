@@ -54,7 +54,8 @@ type Spec struct {
 func RunArgs(s Spec, warn io.Writer) []string {
 	// no-new-privileges: a setuid binary cannot raise a process above its user,
 	// so one profile's user cannot become another's.
-	a := []string{"run", "-d", "--name", s.Name, "--security-opt", "no-new-privileges", "-e", "TAU_PORTS=" + s.Ports}
+	a := []string{"run", "-d", "--name", s.Name, "--security-opt", "no-new-privileges",
+		"-e", "TAU_PORTS=" + s.Ports, "-e", "TREEHOUSE_ROOT=."}
 	a = append(a, PortArgs(s.Ports)...)
 	for _, m := range s.Profiles {
 		a = append(a, memberArgs(m, s.Home, warn)...)
