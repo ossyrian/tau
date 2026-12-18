@@ -174,8 +174,8 @@ func TestEachWorkspaceHasItsOwnDirectoryAndGroup(t *testing.T) {
 			}
 		})
 	}
-	// Debian allows group names of up to 32 characters.
-	if g := longest.WorkspaceFor(false).Group; len(g) > 32 {
-		t.Errorf("group %q is longer than 32 characters", g)
+	const debianMaxGroupName = 32
+	if g := longest.WorkspaceFor(false).Group; len(g) > debianMaxGroupName {
+		t.Errorf("group %q is longer than Debian allows", g)
 	}
 }
