@@ -175,7 +175,7 @@ func TestAProxyUserCanOwnItsSocketForTheClientsGroup(t *testing.T) {
 	}
 }
 
-func TestOnlyAnAgentDirectoryProxyUserJoinsTheSharedGroup(t *testing.T) {
+func TestTheSetupScriptGivesEachProxyUserTheWorkspaceGroupsItNeeds(t *testing.T) {
 	f := &fakeDocker{}
 	supervisor(t, f).Start()
 	var script string
@@ -192,8 +192,13 @@ func TestOnlyAnAgentDirectoryProxyUserJoinsTheSharedGroup(t *testing.T) {
 		}
 		return ""
 	}
-	if !strings.Contains(line("tx-git"), "shared") || strings.Contains(line("tx-aws-dev"), "shared") || strings.Contains(line("tx-tf"), "shared") {
-		t.Errorf("git: %q aws-dev: %q tf: %q", line("tx-git"), line("tx-aws-dev"), line("tx-tf"))
+	if !strings.HasSuffix(line("tx-git"), " 'tau-shared tau-ws-work'") {
+		t.Errorf("git: %q", line("tx-git"))
+	}
+	for _, u := range []string{"tx-aws-dev", "tx-tf"} {
+		if !strings.HasSuffix(line(u), " ''") {
+			t.Errorf("%s: %q", u, line(u))
+		}
 	}
 }
 

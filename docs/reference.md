@@ -27,11 +27,11 @@ The **default** profile uses `~/.tau/` itself and user `pi`. Another profile `NA
 - Adding a profile or a root package needs `tau build` then `tau restart`.
 - `tau build` covers every profile and refuses while any profile has unresolved drift.
 
-`workspaces.mode` in a profile's `config.yaml` is `isolated` (default: its own workspace under its home) or `shared` (the default profile's workspace, via the `tau-shared` group). A profile with an isolated workspace cannot read the shared one.
+`workspaces.mode` in a profile's `config.yaml` is `isolated` (default: a workspace of its own, via its own `tau-ws-NAME` group) or `shared` (the default profile's workspace, via the `tau-shared` group). A profile with an isolated workspace cannot read the shared one.
 
 ## Workspaces
 
-A profile's workspace is the directory the agent works in. It is a bind mount of a host directory, so you and the agent see the same files. The agent sees it at `/workspace`.
+A profile's workspace is the directory the agent works in. It is a bind mount of a host directory, so you and the agent see the same files. The agent sees the shared workspace at `/workspace`, and the workspace of an isolated profile `NAME` at `/srv/profiles/NAME/workspace`.
 
 ```yaml
 workspaces:
@@ -56,10 +56,10 @@ Each entry is one of two kinds:
 
 Which workspace a profile gets:
 
-- **`isolated`** (the default for a named profile): its own `workspace/` under its profile directory, mounted in its own mode-700 home. No other profile can read it.
+- **`isolated`** (the default for a named profile): its own `workspace/` under its profile directory, mounted at `/srv/profiles/NAME/workspace`. Only the group `tau-ws-NAME` can enter it: the profile's user, and the user of each `runs_in: agent_directory` proxy the profile activates. No other profile can read it. Moving it there from the profile's home needs `tau build` and `tau restart`.
 - **`shared`**: the default profile's workspace. Every shared profile and the default profile see the same files. `tau profiles workspaces NAME shared|isolated` sets it; it needs `tau build` and `tau restart`.
 
-Each profile has its own `workspaces.live` list. A proxy with `runs_in: agent_directory` runs only from inside the shared workspace, so it runs any hook planted in a live directory mounted there.
+Each profile has its own `workspaces.live` list. A proxy with `runs_in: agent_directory` runs only inside the workspace of the profile that calls it, so it runs any hook planted in a live directory mounted there.
 
 ## Proxies
 
@@ -128,7 +128,7 @@ tau proxies reload                          # push stored variables and choices;
 
 Hidden packages install as root into `/opt/tau/proxy-packages/<name>`, mode 750, group `tau-proxies`. Profile users are not in that group, so they can neither run nor read the software. The build fails if a proxy's `binary` is missing after the install. A proxy runs with an empty environment plus its own variables, in a private temp directory.
 
-**What this protects against.** The goal is to keep credentials out of the agent's context and environment. It does not stop an agent that deliberately runs code as the proxy user. For `runs_in: agent_directory`, the proxy runs whatever the agent left in that directory (git hooks, `.git/config` helpers), with the credentials in its environment. Rely on narrowly scoped credentials and on the service (GitHub branch protection, IAM) for the real limits. With `workspaces.mode: shared` between profiles that hold different credentials, those credentials are only as separate as the shared files.
+**What this protects against.** The goal is to keep credentials out of the agent's context and environment. It does not stop an agent that deliberately runs code as the proxy user. For `runs_in: agent_directory`, the proxy runs whatever the agent left in that directory (git hooks, `.git/config` helpers), with the credentials in its environment. Rely on narrowly scoped credentials and on the service (GitHub branch protection, IAM) for the real limits. A proxy's user can enter the workspace of every profile that activates it, and nothing else. So with `workspaces.mode: shared` between profiles that hold different credentials, or with one `agent_directory` proxy active in two profiles, those profiles are only as separate as the files the proxy can reach. Give each profile its own `git` and `gh` proxies to keep them apart.
 
 ## Container Lifecycle
 

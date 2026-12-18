@@ -19,7 +19,7 @@ func TestEachProfileMountsItsWorkspaceWhereItsModeSays(t *testing.T) {
 	want := map[string]struct{ host, dest, live string }{
 		"default": {filepath.Join(root, "workspace"), container.SharedWorkspace, "/src/proj"},
 		"work":    {"", container.SharedWorkspace, "/src/mine"},
-		"play":    {filepath.Join(root, "profiles", "play", "workspace"), "/home/p-play/workspace", "~/dev/other"},
+		"play":    {filepath.Join(root, "profiles", "play", "workspace"), "/srv/profiles/play/workspace", "~/dev/other"},
 	}
 	for _, m := range ms {
 		w := want[m.Profile.Name]
@@ -54,7 +54,7 @@ func TestEachProfilesWorkspaceStoreWorksOnItsOwnDirectoryAndMount(t *testing.T) 
 	if work.Root != def.Root || work.Mount != "/workspace" || work.Dir != filepath.Join(root, "profiles", "work") {
 		t.Errorf("shared profile: %+v", work)
 	}
-	if play.Root != filepath.Join(root, "profiles", "play", "workspace") || play.Mount != "/home/p-play/workspace" {
+	if play.Root != filepath.Join(root, "profiles", "play", "workspace") || play.Mount != "/srv/profiles/play/workspace" {
 		t.Errorf("isolated profile: %+v", play)
 	}
 	if def.Clone == nil || def.Merge == nil {

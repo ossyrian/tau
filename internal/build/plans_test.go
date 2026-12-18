@@ -21,7 +21,7 @@ func prof(t *testing.T, name string) profile.Profile {
 func plansOf(t *testing.T, names ...string) []ProfilePlan {
 	var out []ProfilePlan
 	for _, n := range names {
-		out = append(out, ProfilePlan{Profile: prof(t, n), Entries: []config.Entry{
+		out = append(out, ProfilePlan{Profile: prof(t, n), Workspace: prof(t, n).WorkspaceFor(false), Entries: []config.Entry{
 			entry("tool-"+n, config.Package{Script: []string{"echo " + n}, As: config.AsUser}),
 			entry("sys-"+n, config.Package{Script: []string{"echo sys " + n}}),
 		}})

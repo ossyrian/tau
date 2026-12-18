@@ -73,14 +73,14 @@ func TestRunArgsKeepTreehousePoolsInsideTheRepo(t *testing.T) {
 func TestRunArgsMountEveryProfileUnderItsOwnHome(t *testing.T) {
 	s := baseSpec(t)
 	w := prof(t, s.Home, "work")
-	s.Profiles = append(s.Profiles, Member{Profile: w, Workspace: w.Workspace(), WorkspaceDest: w.Home() + "/workspace"})
+	s.Profiles = append(s.Profiles, Member{Profile: w, Workspace: w.Workspace(), WorkspaceDest: w.WorkspaceFor(false).Dir})
 	a := RunArgs(s, &strings.Builder{})
 	for _, seq := range [][]string{
 		{"-v", w.PiDir() + ":/home/p-work/.pi"},
 		{"-v", w.Scripts() + ":/home/p-work/scripts"},
 		{"-v", w.Share() + ":/home/p-work/share"},
 		{"-v", w.Treehouse() + ":/home/p-work/.treehouse"},
-		{"-v", w.Workspace() + ":/home/p-work/workspace"},
+		{"-v", w.Workspace() + ":/srv/profiles/work/workspace"},
 		{"-v", w.Efforts() + ":/home/p-work/efforts"},
 		{"-v", w.EffortState() + ":/home/p-work/.effort"},
 	} {

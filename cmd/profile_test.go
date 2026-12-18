@@ -135,7 +135,7 @@ func TestSelectingAProfileSwitchesTheServices(t *testing.T) {
 		h.app.Run(args)
 		picked = append(picked, h.app.p.Name+":"+h.app.p.Sessions.User+":"+h.app.p.Workspaces.Mount)
 	}
-	if strings.Join(picked, ",") != "default:pi:/workspace,work:p-work:/home/p-work/workspace" {
+	if strings.Join(picked, ",") != "default:pi:/workspace,work:p-work:/srv/profiles/work/workspace" {
 		t.Errorf("picked %v", picked)
 	}
 }

@@ -54,6 +54,35 @@ func (p Profile) Share() string       { return filepath.Join(p.Dir, "share") }
 func (p Profile) Treehouse() string   { return filepath.Join(p.Dir, "treehouse") }
 func (p Profile) Workspace() string   { return filepath.Join(p.Dir, "workspace") }
 
+// SharedWorkspaceDir is where the default profile's workspace is mounted in
+// the container, and SharedGroup is the group that may enter it. The
+// Dockerfile creates both. The group of every other workspace starts with
+// WorkspaceGroupPrefix.
+const (
+	SharedWorkspaceDir   = "/srv/shared/workspace"
+	SharedGroup          = "tau-shared"
+	WorkspaceGroupPrefix = "tau-ws-"
+)
+
+// Workspace is where a profile's agent works in the container. Its parent
+// directory is open only to Group, so a user outside the group cannot reach
+// the files.
+type Workspace struct {
+	Dir   string
+	Group string
+}
+
+// WorkspaceFor is the profile's workspace: the shared one for the default
+// profile and for a profile that chose it, else one of its own. Its own sits
+// outside its home, so a proxy that runs in it can enter it without entering
+// the home.
+func (p Profile) WorkspaceFor(shared bool) Workspace {
+	if shared || p.Name == Default {
+		return Workspace{Dir: SharedWorkspaceDir, Group: SharedGroup}
+	}
+	return Workspace{Dir: "/srv/profiles/" + p.Name + "/workspace", Group: WorkspaceGroupPrefix + p.Name}
+}
+
 // Efforts holds the effort logs. The container mounts it read/write.
 func (p Profile) Efforts() string { return filepath.Join(p.Dir, "efforts") }
 

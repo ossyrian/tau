@@ -114,7 +114,8 @@ func (t *Tau) Profile(name string) (*Profile, error) {
 	if open, ok := t.open[p.Name]; ok {
 		return open, nil
 	}
-	host, dest, _ := workspaceOf(p)
+	host, ws, _ := workspaceOf(p)
+	dest := ws.Dir
 	if host == "" {
 		def, _ := t.Profiles.Get(profile.Default)
 		host = def.Workspace()
@@ -160,19 +161,19 @@ func (t *Tau) All() ([]*Profile, error) {
 
 // workspaceOf says where a profile's workspace comes from and where it is
 // mounted. The default profile owns the shared workspace; another profile
-// either uses it or has a workspace of its own under its home.
-func workspaceOf(p profile.Profile) (host, dest string, err error) {
-	if p.Name == profile.Default {
-		return p.Workspace(), container.SharedWorkspace, nil
-	}
+// either uses it or has a workspace of its own. host is empty when the
+// profile uses the shared workspace, which the default profile mounts.
+func workspaceOf(p profile.Profile) (host string, ws profile.Workspace, err error) {
 	w, err := config.LoadWorkspaces(p.Dir)
 	if err != nil {
-		return "", "", err
+		return "", profile.Workspace{}, err
 	}
-	if w.Mode == config.WorkspaceShared {
-		return "", container.SharedWorkspace, nil
+	shared := p.Name != profile.Default && w.Mode == config.WorkspaceShared
+	ws = p.WorkspaceFor(shared)
+	if shared {
+		return "", ws, nil
 	}
-	return p.Workspace(), p.Home() + "/workspace", nil
+	return p.Workspace(), ws, nil
 }
 
 // agentDir is where a workspace mounted at dest appears to the agent: anyone
@@ -265,7 +266,7 @@ func (t *Tau) members() ([]container.Member, error) {
 	}
 	out := make([]container.Member, len(profiles))
 	for i, p := range profiles {
-		host, dest, err := workspaceOf(p)
+		host, ws, err := workspaceOf(p)
 		if err != nil {
 			return nil, fmt.Errorf("profile %q: %w", p.Name, err)
 		}
@@ -273,7 +274,7 @@ func (t *Tau) members() ([]container.Member, error) {
 		if err != nil {
 			return nil, fmt.Errorf("profile %q: %w", p.Name, err)
 		}
-		out[i] = container.Member{Profile: p, Workspace: host, WorkspaceDest: dest, Live: w.Live}
+		out[i] = container.Member{Profile: p, Workspace: host, WorkspaceDest: ws.Dir, Live: w.Live}
 	}
 	return out, nil
 }
@@ -302,11 +303,11 @@ func (t *Tau) supervisor() (*proxy.Supervisor, error) {
 		if err != nil {
 			return nil, fmt.Errorf("profile %q: %w", p.Name, err)
 		}
-		_, dest, err := workspaceOf(p)
+		_, ws, err := workspaceOf(p)
 		if err != nil {
 			return nil, fmt.Errorf("profile %q: %w", p.Name, err)
 		}
-		members[i] = proxy.Member{Profile: p, Active: with.Active, SharedWorkspace: dest == container.SharedWorkspace}
+		members[i] = proxy.Member{Profile: p, Active: with.Active, Workspace: ws}
 	}
 	return &proxy.Supervisor{
 		D: t.Docker, Container: t.ContainerName,

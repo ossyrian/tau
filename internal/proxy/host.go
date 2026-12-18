@@ -16,8 +16,8 @@ type Member struct {
 	Profile profile.Profile
 	// Active names the proxies the profile may call.
 	Active []string
-	// SharedWorkspace is true when the profile uses the shared workspace.
-	SharedWorkspace bool
+	// Workspace is where the profile's agent works.
+	Workspace profile.Workspace
 }
 
 // Host works out what to tell the servers. It runs on the host.
@@ -46,9 +46,22 @@ func (h Host) Used() []string {
 // is declared.
 func (h Host) Check() error { return CheckUIDs(h.Proxies.Names()) }
 
-// NeedsSharedGroup is true when the proxy's user must reach the shared workspace.
-func (h Host) NeedsSharedGroup(name string) bool {
-	return h.Proxies.Defs[name].InAgentDirectory()
+// WorkspaceGroups lists, in order, the groups the proxy's user must be in: one
+// per workspace of a profile that chose the proxy, if it runs in the agent's
+// directory. A hook the agent leaves in a repo runs as this user, so it must
+// reach no workspace of a profile that did not choose the proxy.
+func (h Host) WorkspaceGroups(name string) []string {
+	if !h.Proxies.Defs[name].InAgentDirectory() {
+		return nil
+	}
+	var out []string
+	for _, m := range h.Members {
+		if slices.Contains(m.Active, name) && !slices.Contains(out, m.Workspace.Group) {
+			out = append(out, m.Workspace.Group)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Bootstrap builds the document for one proxy's server: the proxy with its
@@ -69,12 +82,9 @@ func (h Host) Bootstrap(name string, mint bool) (Config, error) {
 		if !slices.Contains(m.Active, name) {
 			continue
 		}
-		if def.InAgentDirectory() && !m.SharedWorkspace {
-			continue // its workspace is private to it, so the proxy cannot reach it
-		}
 		b.Users[m.Profile.UID] = []string{name}
 		if def.InAgentDirectory() {
-			b.Roots[m.Profile.UID] = []string{SharedWorkspacePath}
+			b.Roots[m.Profile.UID] = []string{m.Workspace.Dir}
 		}
 	}
 	return b, nil

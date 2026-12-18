@@ -152,3 +152,30 @@ func TestSecretsAreSharedAndLiveInTheRoot(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestEachWorkspaceHasItsOwnDirectoryAndGroup(t *testing.T) {
+	set := Set{Root: "/r"}
+	def, _ := set.Get(Default)
+	work, _ := set.Get("work")
+	longest, _ := set.Get(strings.Repeat("a", 24))
+	tests := []struct {
+		name string
+		got  Workspace
+		want Workspace
+	}{
+		{"the default profile has the shared workspace", def.WorkspaceFor(false), Workspace{Dir: "/srv/shared/workspace", Group: "tau-shared"}},
+		{"a shared profile has the shared workspace", work.WorkspaceFor(true), Workspace{Dir: "/srv/shared/workspace", Group: "tau-shared"}},
+		{"an isolated profile has its own", work.WorkspaceFor(false), Workspace{Dir: "/srv/profiles/work/workspace", Group: "tau-ws-work"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("got %+v, want %+v", tt.got, tt.want)
+			}
+		})
+	}
+	// Debian allows group names of up to 32 characters.
+	if g := longest.WorkspaceFor(false).Group; len(g) > 32 {
+		t.Errorf("group %q is longer than 32 characters", g)
+	}
+}

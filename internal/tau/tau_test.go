@@ -287,7 +287,7 @@ func TestASharedProfileWorksInTheDefaultProfilesWorkspace(t *testing.T) {
 		t.Errorf("root %s, sessions start in %s", work.Workspaces.Root, work.Sessions.Workspace)
 	}
 	play := f.newProfile("play", "")
-	if play.Workspaces.Root != play.Workspace() || play.Sessions.Workspace != "/home/p-play/workspace" {
+	if play.Workspaces.Root != play.Workspace() || play.Sessions.Workspace != "/srv/profiles/play/workspace" {
 		t.Errorf("root %s, sessions start in %s", play.Workspaces.Root, play.Sessions.Workspace)
 	}
 }

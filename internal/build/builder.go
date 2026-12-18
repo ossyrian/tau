@@ -75,7 +75,7 @@ func (b *Builder) Plan(profiles []ProfileConfig) (Plan, error) {
 		if err != nil {
 			return Plan{}, err
 		}
-		plans = append(plans, ProfilePlan{Profile: p.Profile, Entries: entries, SharedWorkspace: ws.Mode == config.WorkspaceShared})
+		plans = append(plans, ProfilePlan{Profile: p.Profile, Entries: entries, Workspace: p.Profile.WorkspaceFor(ws.Mode == config.WorkspaceShared)})
 	}
 	section, err := RenderPlans(plans)
 	if err != nil {

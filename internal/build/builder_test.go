@@ -186,7 +186,7 @@ func TestPlanNamesTheProfileWhoseConfigIsBroken(t *testing.T) {
 	}
 }
 
-func TestASharedWorkspaceProfileJoinsTheSharedGroup(t *testing.T) {
+func TestEachProfileJoinsTheGroupOfItsWorkspace(t *testing.T) {
 	def := named(t, "default", "")
 	shared := named(t, "work", "workspaces:\n  mode: shared\n")
 	isolated := named(t, "play", "")
@@ -199,6 +199,17 @@ func TestASharedWorkspaceProfileJoinsTheSharedGroup(t *testing.T) {
 	}
 	if strings.Contains(p.Dockerfile, SharedGroup+" p-play") {
 		t.Error("an isolated profile joined the shared group")
+	}
+	for _, want := range []string{
+		"groupadd -r tau-ws-play && usermod -aG tau-ws-play p-play",
+		"install -d -m 2770 -o root -g tau-ws-play /srv/profiles/play",
+	} {
+		if !strings.Contains(p.Dockerfile, want) {
+			t.Errorf("an isolated profile has no workspace of its own: missing %q in:\n%s", want, p.Dockerfile)
+		}
+	}
+	if strings.Contains(p.Dockerfile, "tau-ws-work") {
+		t.Error("a shared profile got a workspace of its own")
 	}
 	if alone, _ := (&Builder{Repo: repoWith(t, df)}).Plan([]ProfileConfig{def, named(t, "work", ""), isolated}); alone.Hash == p.Hash {
 		t.Error("the workspace mode is not in the hash")

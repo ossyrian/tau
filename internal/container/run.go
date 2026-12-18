@@ -16,7 +16,7 @@ import (
 // SharedWorkspace is where the shared workspace is mounted. Its parent is
 // readable only by the group tau-shared, so a profile with an isolated
 // workspace cannot see it. /workspace links here.
-const SharedWorkspace = "/srv/shared/workspace"
+const SharedWorkspace = profile.SharedWorkspaceDir
 
 // Member is one profile in the container.
 type Member struct {

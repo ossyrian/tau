@@ -35,9 +35,9 @@ func proxies() config.Proxies {
 
 func members(t *testing.T) []Member {
 	return []Member{
-		{Profile: prof(t, "default"), Active: []string{"aws-dev", "git"}, SharedWorkspace: true},
-		{Profile: prof(t, "work"), Active: []string{"aws-prod", "git"}, SharedWorkspace: false},
-		{Profile: prof(t, "play"), Active: []string{"tf"}, SharedWorkspace: true},
+		{Profile: prof(t, "default"), Active: []string{"aws-dev", "git"}, Workspace: prof(t, "default").WorkspaceFor(false)},
+		{Profile: prof(t, "work"), Active: []string{"aws-prod", "git"}, Workspace: prof(t, "work").WorkspaceFor(false)},
+		{Profile: prof(t, "play"), Active: []string{"tf"}, Workspace: prof(t, "play").WorkspaceFor(true)},
 	}
 }
 
@@ -101,21 +101,41 @@ func TestEachProfileMayCallOnlyTheProxiesItChose(t *testing.T) {
 	}
 }
 
-func TestAnAgentDirectoryProxyIsCallableOnlyByProfilesWithTheSharedWorkspace(t *testing.T) {
+func TestAnAgentDirectoryProxyRunsOnlyInTheWorkspaceOfTheCaller(t *testing.T) {
 	h := newHost(t)
 	git, _ := h.Bootstrap("git", false)
 	work := prof(t, "work") // isolated workspace, chose git
-	if _, ok := git.Users[work.UID]; ok {
-		t.Errorf("an isolated profile may call git: %v", git.Users)
-	}
-	if !reflect.DeepEqual(git.Users[1000], []string{"git"}) {
+	if !reflect.DeepEqual(git.Users, map[int][]string{1000: {"git"}, work.UID: {"git"}}) {
 		t.Errorf("users %v", git.Users)
 	}
-	if !reflect.DeepEqual(git.Roots[1000], []string{SharedWorkspacePath}) {
-		t.Errorf("roots %v", git.Roots)
+	want := map[int][]string{1000: {"/srv/shared/workspace"}, work.UID: {"/srv/profiles/work/workspace"}}
+	if !reflect.DeepEqual(git.Roots, want) {
+		t.Errorf("roots %v, want %v", git.Roots, want)
 	}
 	if !git.Proxies["git"].InWorkspace {
 		t.Error("InWorkspace unset")
+	}
+}
+
+func TestAProxyUserJoinsTheWorkspaceGroupsOfTheProfilesThatChoseIt(t *testing.T) {
+	h := newHost(t)
+	h.Proxies.Defs["git-play"] = config.Proxy{SystemBinary: "/usr/bin/git", AgentCommand: "git", RunsIn: config.AgentDirectory}
+	h.Members = append(h.Members, Member{Profile: prof(t, "solo"), Active: []string{"git-play"}, Workspace: prof(t, "solo").WorkspaceFor(false)})
+	tests := []struct {
+		name  string
+		proxy string
+		want  []string
+	}{
+		{"chosen by a shared and an isolated profile", "git", []string{"tau-shared", "tau-ws-work"}},
+		{"chosen by one isolated profile", "git-play", []string{"tau-ws-solo"}},
+		{"runs in an empty directory", "aws-dev", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := h.WorkspaceGroups(tt.proxy); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

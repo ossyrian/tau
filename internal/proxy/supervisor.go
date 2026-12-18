@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ossyrian/tau/internal/profile"
 	"github.com/ossyrian/tau/internal/shell"
 )
 
@@ -37,27 +38,32 @@ func (s *Supervisor) exec(stdin io.Reader, user string, args ...string) (string,
 }
 
 // setupScript makes what the servers need: a user and a socket directory for
-// each used proxy, and none for anything else. It prints the name of every
-// proxy whose user changed groups: a running server keeps the groups it
-// started with, so those servers have to be started again.
+// each used proxy, and none for anything else. Each user is put in the
+// workspace groups it needs and taken out of the others. The script prints the
+// name of every proxy whose user changed groups: a running server keeps the
+// groups it started with, so those servers have to be started again.
 func (s *Supervisor) setupScript(used []string) string {
 	var b strings.Builder
 	b.WriteString("set -e\n")
-	b.WriteString("ensure() { # name user uid shared\n")
+	b.WriteString("ensure() { # name user uid workspace-groups\n")
 	b.WriteString("  if ! id -u \"$2\" >/dev/null 2>&1; then\n")
 	b.WriteString("    useradd -r -u \"$3\" -g " + PackagesGroup + " -G " + ClientsGroup + " -d /nonexistent -s /usr/sbin/nologin \"$2\"\n")
 	b.WriteString("  fi\n")
-	b.WriteString("  in=no; id -nG \"$2\" | tr ' ' '\\n' | grep -qx " + SharedGroup + " && in=yes\n")
-	b.WriteString("  if [ \"$4\" = shared ] && [ $in = no ]; then usermod -aG " + SharedGroup + " \"$2\"; echo \"$1\"; fi\n")
-	b.WriteString("  if [ \"$4\" != shared ] && [ $in = yes ]; then gpasswd -d \"$2\" " + SharedGroup + " >/dev/null; echo \"$1\"; fi\n")
+	b.WriteString("  changed=no\n")
+	b.WriteString("  for g in $(id -nG \"$2\"); do\n")
+	b.WriteString("    case \"$g\" in " + profile.SharedGroup + "|" + profile.WorkspaceGroupPrefix + "*) ;; *) continue;; esac\n")
+	b.WriteString("    case \" $4 \" in *\" $g \"*) ;; *) gpasswd -d \"$2\" \"$g\" >/dev/null; changed=yes;; esac\n")
+	b.WriteString("  done\n")
+	b.WriteString("  have=\" $(id -nG \"$2\") \"\n")
+	b.WriteString("  for g in $4; do\n")
+	b.WriteString("    case \"$have\" in *\" $g \"*) ;; *) usermod -aG \"$g\" \"$2\"; changed=yes;; esac\n")
+	b.WriteString("  done\n")
+	b.WriteString("  if [ $changed = yes ]; then echo \"$1\"; fi\n")
 	b.WriteString("  install -d -m 0750 -o \"$2\" -g " + ClientsGroup + " " + SocketDir + "/\"$1\"\n")
 	b.WriteString("}\n")
 	for _, n := range used {
-		shared := "private"
-		if s.Host.NeedsSharedGroup(n) {
-			shared = "shared"
-		}
-		fmt.Fprintf(&b, "ensure %s %s %d %s\n", shell.Quote(n), shell.Quote(UserFor(n)), UIDFor(n), shared)
+		groups := strings.Join(s.Host.WorkspaceGroups(n), " ")
+		fmt.Fprintf(&b, "ensure %s %s %d %s\n", shell.Quote(n), shell.Quote(UserFor(n)), UIDFor(n), shell.Quote(groups))
 	}
 	// Anything else in the socket directory belongs to a proxy that is gone.
 	b.WriteString("for d in " + SocketDir + "/*; do\n  [ -d \"$d\" ] || continue\n  n=${d##*/}\n  case \" $keep \" in *\" $n \"*) continue;; esac\n")

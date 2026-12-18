@@ -15,9 +15,7 @@ const (
 	// PackagesGroup may read the hidden packages. Proxy users are in it; profile
 	// users are not.
 	PackagesGroup = "tau-proxies"
-	// SharedGroup reaches the shared workspace.
-	SharedGroup = "tau-shared"
-	SocketDir   = "/run/tau-proxy"
+	SocketDir     = "/run/tau-proxy"
 	// ShimDir holds a small script per command the agent types; it comes first
 	// on the agent's PATH.
 	ShimDir = "/opt/tau/shims"
@@ -26,8 +24,6 @@ const (
 	// ServerPath is the PATH a proxied program runs with when its package gives
 	// it none of its own.
 	ServerPath = "/usr/local/bin:/usr/bin:/bin"
-	// SharedWorkspacePath is where the shared workspace is mounted.
-	SharedWorkspacePath = "/srv/shared/workspace"
 )
 
 // UserFor is the container user a proxy's server runs as. Each proxy has its
