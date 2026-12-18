@@ -32,7 +32,7 @@ type fake struct {
 var tmuxPrefix = []string{"exec", "-u", "pi", "tau", "tmux", "-L", "tau", "-f", "/etc/tau/tmux.conf"}
 
 func (f *fake) Exec(stdin io.Reader, args ...string) (string, error) {
-	body := ""
+	var body string
 	if stdin != nil {
 		b, _ := io.ReadAll(stdin)
 		body = string(b)
@@ -624,9 +624,8 @@ func TestShellOpensZshAsTheProfileUserWithTheSessionEnvironmentFromAPrivateFile(
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
-	// A bare KEY line would make docker copy that variable from the host.
 	if f.envFiles[0] != "A=1\nTOKEN=-x=y\n" {
-		t.Errorf("env file %q", f.envFiles[0])
+		t.Errorf("env file %q: a bare KEY line makes docker copy that variable from the host", f.envFiles[0])
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the env file outlived the shell: %v", err)

@@ -250,7 +250,7 @@ func (d *Docker) tmuxList(out io.Writer, user string, argv []string, stdin strin
 func unquote(line string) []string {
 	var words []string
 	var w strings.Builder
-	inWord, quoted := false, false
+	var inWord, quoted bool
 	for i := 0; i < len(line); i++ {
 		c := line[i]
 		switch {

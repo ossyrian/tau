@@ -162,16 +162,23 @@ func (m *Manager) CreateWith(name, prompt string) (string, error) {
 		}
 		return name, nil
 	}
-	// One tmux call sets the global environment and then makes the session,
-	// so the server exists and the session starts with the variables.
-	script := m.envScript(vars)
-	call := slices.Concat(m.execArgs("-i"), tmuxArgs, []string{"source-file", "-", ";"}, args)
-	if _, err := m.D.Exec(strings.NewReader(script), call...); err != nil {
-		// tmux makes the session even when a line of the script fails.
-		m.tmux("kill-session", "-t", "="+name)
-		return "", fmt.Errorf("env: %w", err)
+	if err := m.createWithEnv(name, args, vars); err != nil {
+		return "", err
 	}
 	return name, nil
+}
+
+// createWithEnv runs one tmux call that sets the global environment from vars
+// and then runs newSession, so the server exists and the session starts with
+// the variables. tmux makes the session even when a line of the script fails,
+// so a failure kills it.
+func (m *Manager) createWithEnv(name string, newSession []string, vars []envfile.Var) error {
+	call := slices.Concat(m.execArgs("-i"), tmuxArgs, []string{"source-file", "-", ";"}, newSession)
+	if _, err := m.D.Exec(strings.NewReader(m.envScript(vars)), call...); err != nil {
+		m.tmux("kill-session", "-t", "="+name)
+		return fmt.Errorf("env: %w", err)
+	}
+	return nil
 }
 
 // env returns the profile's variables; nil when there is no EnvFile, and
@@ -191,21 +198,21 @@ func (m *Manager) env() ([]envfile.Var, error) {
 }
 
 // envKeysVar names the global tmux variable that records which variables
-// shareEnv set, so a key since removed from .env can be unset.
+// envScript set, so a key since removed from .env can be unset.
 const envKeysVar = "TAU_ENV_KEYS"
 
 // envScript returns the tmux commands that make vars the server's global
 // environment. tmux gives a new session only that environment plus its own
 // -e flags, so a session started from inside another (a subagent) gets them
 // too. A key that an earlier script set and vars no longer holds is unset.
+// Reading the marker fails when no script set it or no server runs, and then
+// there is nothing to unset.
 func (m *Manager) envScript(vars []envfile.Var) string {
 	keys := make([]string, len(vars))
 	for i, v := range vars {
 		keys[i] = v.Key
 	}
 	var b strings.Builder
-	// An unset marker is an error to tmux, or there is no server yet: either
-	// way nothing was shared before.
 	if out, err := m.tmux("show-environment", "-g", envKeysVar); err == nil {
 		_, old, _ := strings.Cut(strings.TrimSpace(out), "=")
 		for _, k := range strings.Split(old, ",") {
