@@ -690,6 +690,8 @@ The image holds only what Tau needs: zsh, tmux, curl, socat, Node, Pi, treehouse
 2. **Proxies** — credentials live in memory of a separate OS user; the agent gets output only
 3. **Ephemeral storage** — credentials live on tmpfs, wiped on container recreate
 
+**A profile's own variables** are the ones `tau env set` writes to the profile's `.env`. The profile's agent has them in its environment and can read them. Other profiles cannot read them. Tau sends them to tmux on stdin, and to `tau shell` in a mode-600 file that it deletes when the shell exits. Tau never puts them on a command line, because any user in the container can read a command line with `ps`.
+
 **Scope the credentials you give a proxy.** A proxy keeps the agent from reading them, not from using them: if the profile behind `env_from` can write to production, so can the agent.
 
 ## Quick Reference

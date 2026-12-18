@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -24,11 +25,25 @@ type fake struct {
 	failOn   string // tmux subcommand that fails
 	// globalKeys is what `show-environment -g TAU_ENV_KEYS` prints; "" means unset.
 	globalKeys string
+	stdin      []string // what each call got on stdin, by call
+	envFiles   []string // the --env-file contents each Run saw while it ran
 }
 
 var tmuxPrefix = []string{"exec", "-u", "pi", "tau", "tmux", "-L", "tau", "-f", "/etc/tau/tmux.conf"}
 
-func (f *fake) Output(args ...string) (string, error) {
+func (f *fake) Exec(stdin io.Reader, args ...string) (string, error) {
+	body := ""
+	if stdin != nil {
+		b, _ := io.ReadAll(stdin)
+		body = string(b)
+	}
+	f.stdin = append(f.stdin, body)
+	return f.output(args)
+}
+
+func (f *fake) Output(args ...string) (string, error) { return f.Exec(nil, args...) }
+
+func (f *fake) output(args []string) (string, error) {
 	f.calls = append(f.calls, args)
 	if len(args) >= 2 && args[0] == "container" && args[1] == "inspect" {
 		if f.running {
@@ -40,6 +55,9 @@ func (f *fake) Output(args ...string) (string, error) {
 		return f.preview, nil
 	}
 	sub := args[len(tmuxPrefix)]
+	if args[1] == "-i" {
+		sub = args[len(tmuxPrefix)+1]
+	}
 	if sub == f.failOn {
 		return "", errors.New("tmux " + sub + " failed")
 	}
@@ -64,6 +82,13 @@ func (f *fake) Output(args ...string) (string, error) {
 
 func (f *fake) Run(args ...string) error {
 	f.attached = append(f.attached, args)
+	if i := slices.Index(args, "--env-file"); i >= 0 {
+		b, err := os.ReadFile(args[i+1])
+		if err != nil {
+			return err
+		}
+		f.envFiles = append(f.envFiles, string(b))
+	}
 	return nil
 }
 
@@ -465,43 +490,38 @@ func TestASessionStartsInTheProfilesWorkspace(t *testing.T) {
 	}
 }
 
-func TestASessionGetsTheProfilesVariablesInOrder(t *testing.T) {
-	f := &fake{running: true, hasErr: errors.New("none")}
-	m, _ := newMgr(f)
-	m.EnvFile = envFile(t, "A=1", "B=two words")
-	if _, err := m.Create("w"); err != nil {
-		t.Fatal(err)
+// tmuxStdin is the tmux call that read commands on stdin, and what it read.
+func tmuxStdin(f *fake) ([]string, string) {
+	for i, c := range f.calls {
+		if slices.Contains(c, "source-file") {
+			return c, f.stdin[i]
+		}
 	}
-	if !f.did(f.tmux("new-session", "-d", "-s", "w", "-e", "A=1", "-e", "B=two words", "pi")) {
-		t.Errorf("calls: %v", f.calls)
-	}
+	return nil, ""
 }
 
-func TestTheProfilesVariablesAlsoGoToTheServersGlobalEnvironment(t *testing.T) {
+func TestTheProfilesVariablesReachTmuxOnStdinAndNeverInAnArgument(t *testing.T) {
 	f := &fake{running: true, hasErr: errors.New("none")}
 	m, _ := newMgr(f)
-	m.EnvFile = envFile(t, "A=1", "TOKEN=-x=y")
+	m.EnvFile = envFile(t, "A=1", "TOKEN=-x=y 'q' $HOME")
 	if _, err := m.Create("w"); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range [][]string{
-		f.tmux("set-environment", "-g", "--", "A", "1"),
-		f.tmux("set-environment", "-g", "--", "TOKEN", "-x=y"), // value kept whole, even with "-" and "="
-		f.tmux("set-environment", "-g", "--", "TAU_ENV_KEYS", "A,TOKEN"),
-	} {
-		if !f.did(want) {
-			t.Errorf("missing %v in %v", want, f.calls)
-		}
-	}
-	// The server exists only after new-session, so sharing must follow it.
-	var order []string
 	for _, c := range f.calls {
-		if len(c) > len(tmuxPrefix) {
-			order = append(order, c[len(tmuxPrefix)])
+		if strings.Contains(strings.Join(c, " "), "-x=y") {
+			t.Errorf("a value is in an argument list: %q", c)
 		}
 	}
-	if i, j := slices.Index(order, "new-session"), slices.Index(order, "set-environment"); i < 0 || j < i {
-		t.Errorf("order: %v", order)
+	call, script := tmuxStdin(f)
+	want := slices.Concat([]string{"exec", "-i"}, tmuxPrefix[1:], []string{"source-file", "-", ";", "new-session", "-d", "-s", "w", "pi"})
+	if !reflect.DeepEqual(call, want) {
+		t.Errorf("call %q\nwant %q", call, want)
+	}
+	wantScript := "set-environment -g -- 'A' '1'\n" +
+		"set-environment -g -- 'TOKEN' '-x=y '\\''q'\\'' $HOME'\n" +
+		"set-environment -g -- 'TAU_ENV_KEYS' 'A,TOKEN'\n"
+	if script != wantScript {
+		t.Errorf("script %q\nwant   %q", script, wantScript)
 	}
 }
 
@@ -512,16 +532,17 @@ func TestAKeyRemovedFromEnvIsUnsetGlobally(t *testing.T) {
 	if _, err := m.Create("w"); err != nil {
 		t.Fatal(err)
 	}
-	if !f.did(f.tmux("set-environment", "-g", "-u", "GONE")) {
-		t.Errorf("GONE not unset: %v", f.calls)
+	_, script := tmuxStdin(f)
+	if !strings.HasPrefix(script, "set-environment -gu -- 'GONE'\n") {
+		t.Errorf("GONE not unset first: %q", script)
 	}
-	if f.did(f.tmux("set-environment", "-g", "-u", "A")) {
+	if strings.Contains(script, "-gu -- 'A'") {
 		t.Error("a kept key was unset")
 	}
 }
 
 func TestAFailureSharingTheEnvironmentKillsTheNewSession(t *testing.T) {
-	f := &fake{running: true, hasErr: errors.New("none"), failOn: "set-environment"}
+	f := &fake{running: true, hasErr: errors.New("none"), failOn: "source-file"}
 	m, _ := newMgr(f)
 	m.EnvFile = envFile(t, "A=1")
 	if _, err := m.Create("w"); err == nil {
@@ -538,10 +559,11 @@ func TestNoEnvFuncMeansNothingIsShared(t *testing.T) {
 	if _, err := m.Create("w"); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range f.calls {
-		if len(c) > len(tmuxPrefix) && c[len(tmuxPrefix)] == "set-environment" {
-			t.Errorf("unexpected %v", c)
-		}
+	if call, _ := tmuxStdin(f); call != nil {
+		t.Errorf("unexpected %v", call)
+	}
+	if !f.did(f.tmux("new-session", "-d", "-s", "w", "pi")) {
+		t.Errorf("no session: %v", f.calls)
 	}
 }
 
@@ -553,7 +575,7 @@ func TestAnEnvErrorStopsTheSession(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	for _, c := range f.calls {
-		if len(c) > len(tmuxPrefix) && c[len(tmuxPrefix)] == "new-session" {
+		if slices.Contains(c, "new-session") {
 			t.Error("a session was started with a broken .env")
 		}
 	}
@@ -569,7 +591,7 @@ func TestASessionsPathHasTheShimsFirstAndItsOwnHome(t *testing.T) {
 	// tmux ignores -e PATH, so the path is set by the command that tmux runs.
 	var cmd string
 	for _, c := range f.calls {
-		if len(c) > len(tmuxPrefix) && c[len(tmuxPrefix)] == "new-session" {
+		if slices.Contains(c, "new-session") {
 			cmd = c[len(c)-1]
 		}
 	}
@@ -582,20 +604,32 @@ func TestASessionsPathHasTheShimsFirstAndItsOwnHome(t *testing.T) {
 	}
 }
 
-func TestShellArgsOpenZshAsTheProfileUserWithTheSessionEnvironment(t *testing.T) {
+func TestShellOpensZshAsTheProfileUserWithTheSessionEnvironmentFromAPrivateFile(t *testing.T) {
 	f := &fake{running: true}
 	m, _ := newMgr(f)
 	m.Home = "/home/pi"
 	m.Workspace = "/workspace"
-	m.EnvFile = envFile(t, "A=1")
-	got, err := m.ShellArgs()
-	if err != nil {
+	m.EnvFile = envFile(t, "A=1", "TOKEN=-x=y", "BARE")
+	if err := m.Shell(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"exec", "-it", "-e", "A=1", "-e", "PATH=" + Path("/home/pi"), "-w", "/workspace", "-e", "TAU_WORKSPACE=/workspace",
+	got := f.attached[0]
+	i := slices.Index(got, "--env-file")
+	if i < 0 {
+		t.Fatalf("no --env-file: %q", got)
+	}
+	path := got[i+1]
+	want := []string{"exec", "-it", "--env-file", path, "-e", "PATH=" + Path("/home/pi"), "-w", "/workspace", "-e", "TAU_WORKSPACE=/workspace",
 		"-u", "pi", "tau", "sh", "-c", "umask 002 && exec zsh"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	// A bare KEY line would make docker copy that variable from the host.
+	if f.envFiles[0] != "A=1\nTOKEN=-x=y\n" {
+		t.Errorf("env file %q", f.envFiles[0])
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the env file outlived the shell: %v", err)
 	}
 }
 
@@ -615,7 +649,7 @@ func TestShellRunsOnTheTerminalAndNeedsARunningContainer(t *testing.T) {
 func TestShellFailsWhenTheEnvironmentCannotBeRead(t *testing.T) {
 	m, _ := newMgr(&fake{running: true})
 	m.EnvFile = t.TempDir()
-	if _, err := m.ShellArgs(); err == nil || !strings.HasPrefix(err.Error(), "env: ") {
+	if err := m.Shell(); err == nil || !strings.HasPrefix(err.Error(), "env: ") {
 		t.Errorf("got %v", err)
 	}
 }

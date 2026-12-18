@@ -725,10 +725,13 @@ s1
 --- docker
 docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
 docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "has-session" "-t" "=s1"
-docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "new-session" "-d" "-s" "s1" "-e" "API_TOKEN=abcdefgh" "-c" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "umask 002 && exec env PATH='/opt/tau/shims:/home/pi/.local/bin:/home/pi/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' pi"
 docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "show-environment" "-g" "TAU_ENV_KEYS"
-docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "set-environment" "-g" "--" "API_TOKEN" "abcdefgh"
-docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "set-environment" "-g" "--" "TAU_ENV_KEYS" "API_TOKEN"
+docker "exec" "-i" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "source-file" "-" ";" "new-session" "-d" "-s" "s1" "-c" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "umask 002 && exec env PATH='/opt/tau/shims:/home/pi/.local/bin:/home/pi/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' pi"
+<<<
+set-environment -g -- 'API_TOKEN' 'abcdefgh'
+set-environment -g -- 'TAU_ENV_KEYS' 'API_TOKEN'
+
+>>>
 docker "exec" "-it" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "attach" "-t" "=s1"
 
 $  tau sessions new --name s2
@@ -739,10 +742,13 @@ s2
 --- docker
 docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
 docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "has-session" "-t" "=s2"
-docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "new-session" "-d" "-s" "s2" "-e" "API_TOKEN=abcdefgh" "-c" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "umask 002 && exec env PATH='/opt/tau/shims:/home/pi/.local/bin:/home/pi/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' pi"
 docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "show-environment" "-g" "TAU_ENV_KEYS"
-docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "set-environment" "-g" "--" "API_TOKEN" "abcdefgh"
-docker "exec" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "set-environment" "-g" "--" "TAU_ENV_KEYS" "API_TOKEN"
+docker "exec" "-i" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "source-file" "-" ";" "new-session" "-d" "-s" "s2" "-c" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "umask 002 && exec env PATH='/opt/tau/shims:/home/pi/.local/bin:/home/pi/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' pi"
+<<<
+set-environment -g -- 'API_TOKEN' 'abcdefgh'
+set-environment -g -- 'TAU_ENV_KEYS' 'API_TOKEN'
+
+>>>
 docker "exec" "-it" "-u" "pi" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "attach" "-t" "=s2"
 
 $  tau new s1
@@ -770,9 +776,12 @@ w1
 --- docker
 docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
 docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "has-session" "-t" "=w1"
-docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "new-session" "-d" "-s" "w1" "-c" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "umask 002 && exec env PATH='/opt/tau/shims:/home/p-work/.local/bin:/home/p-work/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' pi"
 docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "show-environment" "-g" "TAU_ENV_KEYS"
-docker "exec" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "set-environment" "-g" "--" "TAU_ENV_KEYS" ""
+docker "exec" "-i" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "source-file" "-" ";" "new-session" "-d" "-s" "w1" "-c" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "umask 002 && exec env PATH='/opt/tau/shims:/home/p-work/.local/bin:/home/p-work/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' pi"
+<<<
+set-environment -g -- 'TAU_ENV_KEYS' ''
+
+>>>
 docker "exec" "-it" "-u" "p-work" "tau" "tmux" "-L" "tau" "-f" "/etc/tau/tmux.conf" "attach" "-t" "=w1"
 
 $  tau list
@@ -842,7 +851,7 @@ $  tau shell
 --- exit 0
 --- docker
 docker "container" "inspect" "-f" "{{.State.Running}}" "tau"
-docker "exec" "-it" "-e" "API_TOKEN=abcdefgh" "-e" "PATH=/opt/tau/shims:/home/pi/.local/bin:/home/pi/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "-w" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "-u" "pi" "tau" "sh" "-c" "umask 002 && exec zsh"
+docker "exec" "-it" "--env-file" "$ROOT/tau-env-N/env" "-e" "PATH=/opt/tau/shims:/home/pi/.local/bin:/home/pi/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "-w" "/workspace" "-e" "TAU_WORKSPACE=/workspace" "-u" "pi" "tau" "sh" "-c" "umask 002 && exec zsh"
 
 $  tau proxies reload
 --- stdout

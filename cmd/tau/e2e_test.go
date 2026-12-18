@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -154,6 +155,7 @@ func newFixture(t *testing.T) *fixture {
 		env: []string{
 			"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
 			"HOME=" + home,
+			"TMPDIR=" + root,
 			"TAU_REPO=" + repo,
 			"FAKE_DOCKER_LOG=" + log,
 			"FAKE_DOCKER_STATE=" + filepath.Join(root, "docker.json"),
@@ -316,6 +318,9 @@ var script = []struct {
 	{nil, []string{"-i"}},
 }
 
+// tempName matches the random part of a temporary directory's name.
+var tempName = regexp.MustCompile(`(tau-env-)[0-9]+`)
+
 func TestCLITranscriptMatchesGolden(t *testing.T) {
 	f := newFixture(t)
 	var b strings.Builder
@@ -325,6 +330,7 @@ func TestCLITranscriptMatchesGolden(t *testing.T) {
 	b.WriteString("=== files under HOME\n")
 	b.WriteString(tree(t, f.home))
 	got := strings.ReplaceAll(b.String(), f.root, "$ROOT")
+	got = tempName.ReplaceAllString(got, "${1}N")
 
 	golden := filepath.Join("testdata", "e2e.golden")
 	if *update {

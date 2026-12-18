@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,6 +29,8 @@ import (
 type Docker interface {
 	// Output runs `docker <args>` and returns its stdout.
 	Output(args ...string) (string, error)
+	// Exec is Output with stdin.
+	Exec(stdin io.Reader, args ...string) (string, error)
 	// Run runs `docker <args>` attached to the terminal.
 	Run(args ...string) error
 }
@@ -45,9 +49,10 @@ type Manager struct {
 	// PATH that holds the shim directory and this home's own bin directories.
 	Home string
 	// EnvFile holds the profile's variables for a new session. They reach
-	// only sessions started afterwards. A new session also copies them into
-	// the tmux server's global environment, so any session started from
-	// inside it (a subagent) inherits them without being told.
+	// only sessions started afterwards. They go into the tmux server's global
+	// environment, so any session started from inside one (a subagent)
+	// inherits them without being told. They never go in an argument list:
+	// another profile's user can read any process's arguments.
 	EnvFile string
 	// Workspace is the directory a new session starts in. It is also passed to
 	// the session as TAU_WORKSPACE, so tools find the profile's workspace.
@@ -130,14 +135,11 @@ func (m *Manager) CreateWith(name, prompt string) (string, error) {
 	if _, err := m.tmux("has-session", "-t", "="+name); err == nil {
 		return "", fmt.Errorf("session %q already exists", name)
 	}
-	args := []string{"new-session", "-d", "-s", name}
 	vars, err := m.env()
 	if err != nil {
 		return "", err
 	}
-	for _, kv := range vars {
-		args = append(args, "-e", kv)
-	}
+	args := []string{"new-session", "-d", "-s", name}
 	if m.Workspace != "" {
 		args = append(args, "-c", m.Workspace, "-e", "TAU_WORKSPACE="+m.Workspace)
 	}
@@ -153,22 +155,28 @@ func (m *Manager) CreateWith(name, prompt string) (string, error) {
 		// group and must be able to write what the agent wrote.
 		cmd = "umask 002 && exec env PATH=" + shell.Quote(Path(m.Home)) + " " + cmd
 	}
-	if _, err := m.tmux(append(args, cmd)...); err != nil {
-		return "", err
-	}
-	if vars != nil {
-		// The server exists only once a session does, so this follows new-session.
-		if err := m.shareEnv(vars); err != nil {
-			m.tmux("kill-session", "-t", "="+name) // no half-configured session
-			return "", fmt.Errorf("env: %w", err)
+	args = append(args, cmd)
+	if vars == nil {
+		if _, err := m.tmux(args...); err != nil {
+			return "", err
 		}
+		return name, nil
+	}
+	// One tmux call sets the global environment and then makes the session,
+	// so the server exists and the session starts with the variables.
+	script := m.envScript(vars)
+	call := slices.Concat(m.execArgs("-i"), tmuxArgs, []string{"source-file", "-", ";"}, args)
+	if _, err := m.D.Exec(strings.NewReader(script), call...); err != nil {
+		// tmux makes the session even when a line of the script fails.
+		m.tmux("kill-session", "-t", "="+name)
+		return "", fmt.Errorf("env: %w", err)
 	}
 	return name, nil
 }
 
-// env returns the profile's variables as KEY=VALUE; nil when there is no
-// EnvFile, and empty but not nil when the file holds none.
-func (m *Manager) env() ([]string, error) {
+// env returns the profile's variables; nil when there is no EnvFile, and
+// empty but not nil when the file holds none.
+func (m *Manager) env() ([]envfile.Var, error) {
 	if m.EnvFile == "" {
 		return nil, nil
 	}
@@ -176,45 +184,41 @@ func (m *Manager) env() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("env: %w", err)
 	}
-	out := make([]string, len(vars))
-	for i, v := range vars {
-		out[i] = v.Key + "=" + v.Value
+	if vars == nil {
+		vars = []envfile.Var{}
 	}
-	return out, nil
+	return vars, nil
 }
 
 // envKeysVar names the global tmux variable that records which variables
 // shareEnv set, so a key since removed from .env can be unset.
 const envKeysVar = "TAU_ENV_KEYS"
 
-// shareEnv makes vars the tmux server's global environment. tmux gives a new
-// session only that environment plus its own -e flags, so without this a
-// session started from inside another (a subagent) would lose them.
-func (m *Manager) shareEnv(vars []string) error {
+// envScript returns the tmux commands that make vars the server's global
+// environment. tmux gives a new session only that environment plus its own
+// -e flags, so a session started from inside another (a subagent) gets them
+// too. A key that an earlier script set and vars no longer holds is unset.
+func (m *Manager) envScript(vars []envfile.Var) string {
 	keys := make([]string, len(vars))
-	for i, kv := range vars {
-		keys[i], _, _ = strings.Cut(kv, "=")
+	for i, v := range vars {
+		keys[i] = v.Key
 	}
-	// An unset marker is an error to tmux and means nothing was shared yet.
+	var b strings.Builder
+	// An unset marker is an error to tmux, or there is no server yet: either
+	// way nothing was shared before.
 	if out, err := m.tmux("show-environment", "-g", envKeysVar); err == nil {
 		_, old, _ := strings.Cut(strings.TrimSpace(out), "=")
 		for _, k := range strings.Split(old, ",") {
 			if k != "" && !slices.Contains(keys, k) {
-				if _, err := m.tmux("set-environment", "-g", "-u", k); err != nil {
-					return err
-				}
+				fmt.Fprintf(&b, "set-environment -gu -- %s\n", shell.Quote(k))
 			}
 		}
 	}
-	for _, kv := range vars {
-		k, v, _ := strings.Cut(kv, "=")
-		// "--" so a value starting with "-" is not read as a flag.
-		if _, err := m.tmux("set-environment", "-g", "--", k, v); err != nil {
-			return err
-		}
+	for _, v := range vars {
+		fmt.Fprintf(&b, "set-environment -g -- %s %s\n", shell.Quote(v.Key), shell.Quote(v.Value))
 	}
-	_, err := m.tmux("set-environment", "-g", "--", envKeysVar, strings.Join(keys, ","))
-	return err
+	fmt.Fprintf(&b, "set-environment -g -- %s %s\n", shell.Quote(envKeysVar), shell.Quote(strings.Join(keys, ",")))
+	return b.String()
 }
 
 type row struct {
@@ -465,20 +469,29 @@ func (m *Manager) Attach(name string) error {
 	return m.run(args...)
 }
 
-// ShellArgs returns the docker arguments for an interactive zsh as the
-// profile's user, in the directory and with the PATH and variables a new
-// session gets.
-func (m *Manager) ShellArgs() ([]string, error) {
+// Shell opens an interactive zsh as the profile's user, in the directory and
+// with the PATH and variables a new session gets. The variables reach docker
+// in a file only this user can read, removed when the shell ends.
+func (m *Manager) Shell() error {
 	if err := m.needRunning(); err != nil {
-		return nil, err
+		return err
 	}
 	vars, err := m.env()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	flags := []string{"-it"}
-	for _, kv := range vars {
-		flags = append(flags, "-e", kv)
+	if vars != nil {
+		dir, err := os.MkdirTemp("", "tau-env-")
+		if err != nil {
+			return fmt.Errorf("env: %w", err)
+		}
+		defer os.RemoveAll(dir)
+		path := filepath.Join(dir, "env")
+		if err := os.WriteFile(path, []byte(dockerEnvFile(vars)), 0o600); err != nil {
+			return fmt.Errorf("env: %w", err)
+		}
+		flags = append(flags, "--env-file", path)
 	}
 	if m.Home != "" {
 		flags = append(flags, "-e", "PATH="+Path(m.Home))
@@ -488,16 +501,17 @@ func (m *Manager) ShellArgs() ([]string, error) {
 	}
 	// umask 002, as in Create: the git proxy must be able to write what the
 	// shell writes.
-	return append(m.execArgs(flags...), "sh", "-c", "umask 002 && exec zsh"), nil
+	return m.D.Run(append(m.execArgs(flags...), "sh", "-c", "umask 002 && exec zsh")...)
 }
 
-// Shell opens an interactive zsh in the container.
-func (m *Manager) Shell() error {
-	args, err := m.ShellArgs()
-	if err != nil {
-		return err
+// dockerEnvFile writes vars as KEY=value lines. Every line has "=": docker
+// copies a bare KEY from the host's environment.
+func dockerEnvFile(vars []envfile.Var) string {
+	var b strings.Builder
+	for _, v := range vars {
+		b.WriteString(v.Key + "=" + v.Value + "\n")
 	}
-	return m.D.Run(args...)
+	return b.String()
 }
 
 // AttachNew connects the terminal to the session just made by Create.

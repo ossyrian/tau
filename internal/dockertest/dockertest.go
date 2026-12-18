@@ -86,7 +86,7 @@ func (d *Docker) Exec(stdin io.Reader, args ...string) (string, error) {
 		return "", Error(d.Fail)
 	}
 	var out strings.Builder
-	err := d.handle(&out, args)
+	err := d.handle(&out, args, in)
 	return out.String(), err
 }
 
@@ -136,7 +136,7 @@ func (d *Docker) init() {
 	}
 }
 
-func (d *Docker) handle(out io.Writer, args []string) error {
+func (d *Docker) handle(out io.Writer, args []string, stdin string) error {
 	d.init()
 	st := &d.State
 	switch {
@@ -172,7 +172,7 @@ func (d *Docker) handle(out io.Writer, args []string) error {
 			}
 		}
 	case args[0] == "exec":
-		return d.exec(out, args[1:])
+		return d.exec(out, args[1:], stdin)
 	}
 	return nil
 }
@@ -191,14 +191,14 @@ func (d *Docker) inspect(out io.Writer) {
 	}})
 }
 
-func (d *Docker) exec(out io.Writer, args []string) error {
+func (d *Docker) exec(out io.Writer, args []string, stdin string) error {
 	user := "root"
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		switch args[0] {
 		case "-u":
 			user = args[1]
 			args = args[2:]
-		case "-e", "-w":
+		case "-e", "-w", "--env-file":
 			args = args[2:]
 		default:
 			args = args[1:]
@@ -210,7 +210,7 @@ func (d *Docker) exec(out io.Writer, args []string) error {
 	argv := args[1:]
 	switch argv[0] {
 	case "tmux":
-		return d.tmux(out, user, argv[5:])
+		return d.tmuxList(out, user, argv[5:], stdin)
 	case "sh":
 		if len(argv) > 2 && strings.Contains(argv[2], "list-sessions") {
 			for _, s := range d.State.Sessions[user] {
@@ -223,6 +223,62 @@ func (d *Docker) exec(out io.Writer, args []string) error {
 		}
 	}
 	return nil
+}
+
+// tmuxList runs a command list, split on ";" as tmux does. `source-file -`
+// runs each line of stdin as a command.
+func (d *Docker) tmuxList(out io.Writer, user string, argv []string, stdin string) error {
+	for cmd := range strings.SplitSeq(strings.Join(argv, "\x00"), "\x00;\x00") {
+		words := strings.Split(cmd, "\x00")
+		if len(words) == 2 && words[0] == "source-file" && words[1] == "-" {
+			for line := range strings.Lines(stdin) {
+				if err := d.tmux(out, user, unquote(strings.TrimSpace(line))); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if err := d.tmux(out, user, words); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unquote splits a line into words as tmux and sh do for single quotes and
+// backslashes.
+func unquote(line string) []string {
+	var words []string
+	var w strings.Builder
+	inWord, quoted := false, false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case quoted && c == '\'':
+			quoted = false
+		case quoted:
+			w.WriteByte(c)
+		case c == '\'':
+			quoted, inWord = true, true
+		case c == '\\' && i+1 < len(line):
+			i++
+			w.WriteByte(line[i])
+			inWord = true
+		case c == ' ':
+			if inWord {
+				words = append(words, w.String())
+				w.Reset()
+				inWord = false
+			}
+		default:
+			w.WriteByte(c)
+			inWord = true
+		}
+	}
+	if inWord {
+		words = append(words, w.String())
+	}
+	return words
 }
 
 func (d *Docker) tmux(out io.Writer, user string, argv []string) error {
@@ -277,8 +333,12 @@ func (d *Docker) setEnv(user string, argv []string) {
 		env = map[string]string{}
 		d.State.Env[user] = env
 	}
-	if argv[0] == "-u" {
-		delete(env, argv[1])
+	if argv[0] == "-u" || argv[0] == "-gu" {
+		argv = argv[1:]
+		if argv[0] == "--" {
+			argv = argv[1:]
+		}
+		delete(env, argv[0])
 		return
 	}
 	if argv[0] == "--" {
